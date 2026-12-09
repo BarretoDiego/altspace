@@ -1,0 +1,81 @@
+import Foundation
+import CoreGraphics
+import ApplicationServices
+
+/// Global shortcuts through a session event tap, the way AltTab and Spacepal do it:
+/// it can claim combinations the system already uses (⌥Tab, ⌃Space) and swallow them.
+final class HotKeys {
+    struct Binding {
+        let keyCode: CGKeyCode
+        let flags: CGEventFlags
+        let id: String
+        let action: () -> Void
+    }
+
+    static let shared = HotKeys()
+    private var bindings: [Binding] = []
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+
+    private init() {}
+
+    var isTrusted: Bool { AXIsProcessTrusted() }
+
+    @discardableResult
+    func requestAccess() -> Bool {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        return AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    func start(_ bindings: [Binding]) {
+        self.bindings = bindings
+        guard tap == nil else { return }
+
+        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let callback: CGEventTapCallBack = { _, type, event, context in
+            guard let context else { return Unmanaged.passUnretained(event) }
+            let hotKeys = Unmanaged<HotKeys>.fromOpaque(context).takeUnretainedValue()
+            return hotKeys.handle(type: type, event: event)
+        }
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                options: .defaultTap, eventsOfInterest: CGEventMask(mask),
+                                callback: callback, userInfo: userInfo)
+        guard let tap else { return }
+        source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        // The system disables a tap that takes too long; put it back.
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        let flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
+
+        if type == .keyUp {
+            // Swallow the release of any key we own, even if the modifiers came up first,
+            // so the system never sees half of a combination we claimed.
+            let owned = bindings.contains { $0.keyCode == code }
+            return owned ? nil : Unmanaged.passUnretained(event)
+        }
+
+        let binding = bindings.first { $0.keyCode == code && $0.flags == flags }
+        guard let binding else { return Unmanaged.passUnretained(event) }
+        DispatchQueue.main.async { binding.action() }
+        return nil
+    }
+}
+
+enum Keys {
+    // ANSI key codes for the number row, 1 through 0.
+    static let digits: [CGKeyCode] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+    static let tab: CGKeyCode = 48
+    static let space: CGKeyCode = 49
+    static let o: CGKeyCode = 31
+    static let f: CGKeyCode = 3
+    static let j: CGKeyCode = 38
+}

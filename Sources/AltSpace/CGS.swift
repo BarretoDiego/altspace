@@ -1,0 +1,262 @@
+import Foundation
+import AppKit
+import CoreGraphics
+import Carbon
+
+typealias CGSSpaceID = UInt64
+typealias CGSConnectionID = UInt32
+
+/// Still exported by HIServices, but marked unavailable in the modern SDK header.
+@_silgen_name("GetProcessForPID")
+private func GetProcessForPIDCompat(_ pid: pid_t, _ psn: UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+
+/// One Space as the WindowServer knows it.
+struct SpaceRef: Identifiable, Equatable, Hashable {
+    let id: CGSSpaceID
+    /// Global 1-based number across every display, in Mission Control order.
+    let index: Int
+    let displayUUID: String
+    let displayName: String
+    let isFullscreen: Bool
+
+    var key: String { "\(displayUUID)#\(index)" }
+    var number: Int { index }
+}
+
+struct DisplaySpaces: Identifiable, Equatable, Hashable {
+    let uuid: String
+    let name: String
+    let currentSpaceID: CGSSpaceID
+    let spaceIDs: [CGSSpaceID]
+    var id: String { uuid }
+}
+
+struct WindowInfo: Identifiable, Equatable {
+    let id: CGWindowID
+    let pid: pid_t
+    let app: String
+    let title: String
+    /// Global Quartz coordinates (origin top-left of the main display).
+    let frame: CGRect
+    let spaceIDs: [CGSSpaceID]
+}
+
+/// Reads and drives the WindowServer through the private SkyLight functions macOS has exposed
+/// for years. No root, no SIP changes: the same calls Spacepal and yabai-style tools rely on.
+final class CGS {
+    static let shared = CGS()
+
+    private let handle: UnsafeMutableRawPointer?
+    private let mainConnection: @convention(c) () -> CGSConnectionID
+    private let copyManagedDisplaySpaces: @convention(c) (CGSConnectionID) -> CFArray
+    private let getCurrentSpace: @convention(c) (CGSConnectionID, CFString) -> CGSSpaceID
+    private let setCurrentSpaceFn: @convention(c) (CGSConnectionID, CFString, CGSSpaceID) -> Int32
+    private let copyWindowsInSpaces: @convention(c) (CGSConnectionID, Int, CFArray, Int, UnsafeMutablePointer<Int>, UnsafeMutablePointer<Int>) -> CFArray
+    private let moveWindowsFn: (@convention(c) (CGSConnectionID, CFArray, CGSSpaceID) -> Int32)?
+    private let setFrontProcess: (@convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32) -> Int32)?
+    private let legacyCapture: (@convention(c) (CGSConnectionID, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>)?
+
+    /// Options that surface every window a Space holds: invisible ones plus screen-saver level.
+    private let windowListOptions = 1 | 2 | 4
+
+    private init() {
+        let path = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
+        handle = dlopen(path, RTLD_NOW)
+        guard let h = handle else { fatalError("SkyLight is not available") }
+
+        func require<T>(_ name: String) -> T {
+            guard let p = dlsym(h, name) else { fatalError("missing \(name)") }
+            return unsafeBitCast(p, to: T.self)
+        }
+        func optional<T>(_ name: String) -> T? {
+            dlsym(h, name).map { unsafeBitCast($0, to: T.self) }
+        }
+
+        mainConnection = require("SLSMainConnectionID")
+        copyManagedDisplaySpaces = require("CGSCopyManagedDisplaySpaces")
+        getCurrentSpace = require("CGSManagedDisplayGetCurrentSpace")
+        setCurrentSpaceFn = require("SLSManagedDisplaySetCurrentSpace")
+        copyWindowsInSpaces = require("CGSCopyWindowsWithOptionsAndTags")
+        moveWindowsFn = optional("SLSMoveWindowsToManagedSpace")
+        setFrontProcess = optional("_SLPSSetFrontProcessWithOptions")
+        legacyCapture = optional("CGSHWCaptureWindowList")
+    }
+
+    var connection: CGSConnectionID { mainConnection() }
+
+    // MARK: - Topology
+
+    /// Every display and its Spaces, in Mission Control order, with a single global numbering.
+    func displays() -> [DisplaySpaces] {
+        let raw = copyManagedDisplaySpaces(connection) as? [[String: Any]] ?? []
+        let screensByUUID = Dictionary(
+            uniqueKeysWithValues: NSScreen.screens.compactMap { screen -> (String, NSScreen)? in
+                guard let uuid = screen.displayUUID else { return nil }
+                return (uuid, screen)
+            }
+        )
+        var result: [DisplaySpaces] = []
+        for display in raw {
+            var uuid = display["Display Identifier"] as? String ?? ""
+            if uuid == "Main", let main = NSScreen.main?.displayUUID { uuid = main }
+            let spaces = display["Spaces"] as? [[String: Any]] ?? []
+            let ids: [CGSSpaceID] = spaces.compactMap { ($0["id64"] as? NSNumber)?.uint64Value }
+            guard !ids.isEmpty else { continue }
+            let current = ((display["Current Space"] as? [String: Any])?["id64"] as? NSNumber)?.uint64Value
+                ?? getCurrentSpace(connection, uuid as CFString)
+            let name = screensByUUID[uuid]?.localizedName ?? "Display"
+            result.append(DisplaySpaces(uuid: uuid, name: name, currentSpaceID: current, spaceIDs: ids))
+        }
+        return result
+    }
+
+    /// Flat list of Spaces with global numbering and fullscreen flags.
+    func spaces() -> [SpaceRef] {
+        let displays = self.displays()
+        let raw = copyManagedDisplaySpaces(connection) as? [[String: Any]] ?? []
+        var index = 1
+        var out: [SpaceRef] = []
+        for display in displays {
+            let rawSpaces = raw.first { d in
+                var uuid = d["Display Identifier"] as? String ?? ""
+                if uuid == "Main" { uuid = display.uuid }
+                return uuid == display.uuid
+            }?["Spaces"] as? [[String: Any]] ?? []
+            for (offset, id) in display.spaceIDs.enumerated() {
+                let type = (rawSpaces[safe: offset]?["type"] as? NSNumber)?.intValue ?? 0
+                out.append(SpaceRef(id: id, index: index, displayUUID: display.uuid,
+                                    displayName: display.name, isFullscreen: type == 4))
+                index += 1
+            }
+        }
+        return out
+    }
+
+    func currentSpaceID(on displayUUID: String) -> CGSSpaceID? {
+        displays().first { $0.uuid == displayUUID }?.currentSpaceID
+    }
+
+    func switchTo(spaceID: CGSSpaceID, on displayUUID: String) -> Int32 {
+        setCurrentSpaceFn(connection, displayUUID as CFString, spaceID)
+    }
+
+    /// Window ids per Space, queried one Space at a time and inverted (this is how the
+    /// per-window space membership is obtained today; CGSCopySpacesForWindows returns nothing).
+    func windowSpaceMap(spaceIDs: [CGSSpaceID]) -> [CGWindowID: [CGSSpaceID]] {
+        var map: [CGWindowID: [CGSSpaceID]] = [:]
+        for spaceID in spaceIDs {
+            var setTags = 0
+            var clearTags = 0
+            let list = copyWindowsInSpaces(connection, 0, [NSNumber(value: spaceID)] as CFArray,
+                                           windowListOptions, &setTags, &clearTags)
+            for case let number as NSNumber in (list as? [Any] ?? []) {
+                map[CGWindowID(number.uint32Value), default: []].append(spaceID)
+            }
+        }
+        return map
+    }
+
+    // MARK: - Windows
+
+    func windows(spaceMap: [CGWindowID: [CGSSpaceID]]) -> [WindowInfo] {
+        let raw = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        var out: [WindowInfo] = []
+        for window in raw {
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let wid = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid != myPID,
+                  let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: boundsDict),
+                  frame.width >= 80, frame.height >= 60
+            else { continue }
+            let app = window[kCGWindowOwnerName as String] as? String ?? "?"
+            let title = window[kCGWindowName as String] as? String ?? ""
+            guard !Self.hiddenOwners.contains(app) else { continue }
+            guard !(title.isEmpty && Self.quietOwners.contains(app)) else { continue }
+            guard let spaces = spaceMap[wid], !spaces.isEmpty else { continue }
+            out.append(WindowInfo(id: wid, pid: pid, app: app, title: title, frame: frame, spaceIDs: spaces))
+        }
+        // Top-most first per Space, as returned by the WindowServer.
+        return out
+    }
+
+    /// Panels, HUDs and permission dialogs are not windows anyone wants to switch to.
+    private static let hiddenOwners: Set<String> = [
+        "Window Server", "Dock", "Control Center", "Notification Center", "Spotlight",
+        "SystemUIServer", "TextInputMenuAgent", "Wallpaper", "AirPlayUIAgent",
+        "universalAccessAuthWarn", "Screenshot", "loginwindow", "AltSpace",
+    ]
+    private static let quietOwners: Set<String> = [
+        "Finder", "Safari", "Google Chrome",
+    ]
+
+    /// Brings a window forward, switching Spaces first when it lives somewhere else.
+    @discardableResult
+    func focus(window: WindowInfo, spaces: [SpaceRef]) -> Bool {
+        if let target = spaces.first(where: { window.spaceIDs.contains($0.id) }) {
+            if currentSpaceID(on: target.displayUUID) != target.id {
+                _ = switchTo(spaceID: target.id, on: target.displayUUID)
+            }
+        }
+        let app = NSRunningApplication(processIdentifier: window.pid)
+        app?.activate(options: [.activateIgnoringOtherApps])
+        guard let setFrontProcess else { return app != nil }
+        var psn = ProcessSerialNumber()
+        guard GetProcessForPIDCompat(window.pid, &psn) == noErr else { return app != nil }
+        return setFrontProcess(&psn, window.id, 0x200) == 0
+    }
+
+    /// Best-effort: hand a window to another Space. Returns the WindowServer code.
+    func move(windowID: CGWindowID, to spaceID: CGSSpaceID) -> Int32 {
+        guard let moveWindowsFn else { return -1 }
+        return moveWindowsFn(connection, [NSNumber(value: windowID)] as CFArray, spaceID)
+    }
+
+    /// Legacy window capture straight from the WindowServer. Works without Screen Recording in
+    /// many setups and is the fallback when ScreenCaptureKit is not permitted.
+    func captureLegacy(windowID: CGWindowID) -> CGImage? {
+        guard let capture = legacyCapture else { return nil }
+        var wid = windowID
+        let options: UInt32 = (1 << 11) | (1 << 8) | (1 << 19)
+        let result = capture(connection, &wid, 1, options).takeRetainedValue()
+        return ((result as? [CGImage]) ?? []).first
+    }
+
+    func frontWindow() -> WindowInfo? {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for window in raw {
+            guard (window[kCGWindowLayer as String] as? Int) == 0,
+                  let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid == front,
+                  let wid = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: boundsDict), frame.width > 80
+            else { continue }
+            return WindowInfo(id: wid, pid: pid,
+                              app: window[kCGWindowOwnerName as String] as? String ?? "?",
+                              title: window[kCGWindowName as String] as? String ?? "",
+                              frame: frame, spaceIDs: [])
+        }
+        return nil
+    }
+}
+
+// MARK: - Helpers
+
+extension NSScreen {
+    var displayUUID: String? {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        let id = CGDirectDisplayID(truncating: number)
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
