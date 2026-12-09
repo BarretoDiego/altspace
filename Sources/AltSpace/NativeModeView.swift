@@ -124,11 +124,11 @@ struct NativeModeView: View {
                                 symbol: symbol(space)
                             )
                             .id(space.id)
-                            .onTapGesture(count: 2) {
+                            // Mission Control's rule: one click on a thumbnail takes you there.
+                            .onTapGesture {
                                 onSelect(index)
                                 onCommit()
                             }
-                            .onTapGesture { onSelect(index) }
                             .onHover { inside in
                                 if inside {
                                     hovered = space.id

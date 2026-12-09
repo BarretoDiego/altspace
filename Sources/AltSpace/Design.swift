@@ -13,7 +13,7 @@ enum Design {
     static let sectionGap: CGFloat = 30
     static let inset: CGFloat = 32
     static let minCardWidth: CGFloat = 300
-    static let maxCardWidth: CGFloat = 620
+    static let maxCardWidth: CGFloat = 820
     /// Cards are 16:10, like the screens they describe.
     static let cardAspect: CGFloat = 1.6
 
@@ -70,8 +70,10 @@ struct PanelSurface: View {
             } else {
                 VisualEffect(material: .hudWindow, blending: .behindWindow)
             }
+            // Every user of PanelSurface is an overlay on top of live content, so the scrim is
+            // always dark: a light sheet over a desktop makes previews and text unreadable.
             Rectangle()
-                .fill(scheme == .dark ? Color.black.opacity(0.62) : Color.white.opacity(0.74))
+                .fill(Color.black.opacity(0.70))
 
             if let accent {
                 RadialGradient(colors: [accent.opacity(scheme == .dark ? 0.20 : 0.16), .clear],

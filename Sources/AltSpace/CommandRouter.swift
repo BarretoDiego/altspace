@@ -73,6 +73,9 @@ final class CommandRouter {
         case "setup":
             Panels.shared.showSetup()
 
+        case "settings":
+            SettingsWindow.shared.show()
+
         case "rename":
             guard let space = resolve(argument), let to = value("to") else { return }
             store.rename(space, to: to)

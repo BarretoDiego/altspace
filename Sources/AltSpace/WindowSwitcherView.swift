@@ -4,12 +4,18 @@ import AppKit
 /// ⌥Tab: every window, not only every app — AltTab's job, merged with Spacepal's map of
 /// which Space each window lives on.
 struct WindowSwitcherView: View {
+    /// When set, only this app's windows are listed (App Exposé).
+    var appFilter: pid_t? = nil
     @ObservedObject private var model = SpacesModel.shared
     @ObservedObject private var store = Store.shared
     @ObservedObject private var thumbs = Thumbnails.shared
     @FocusState private var focused: Bool
 
-    private var rows: [WindowInfo] { model.filteredWindows() }
+    private var rows: [WindowInfo] {
+        let all = model.filteredWindows()
+        guard let appFilter else { return all }
+        return all.filter { $0.pid == appFilter }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,8 +25,7 @@ struct WindowSwitcherView: View {
             footer
         }
         .frame(width: 940, height: 600)
-        .background(Design.backdrop)
-        .background(Color.black.opacity(0.6))
+        .background(PanelSurface())
         .onAppear {
             model.filter = ""
             model.selection = 0

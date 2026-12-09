@@ -24,7 +24,7 @@ final class SpacesModel: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.refresh() }
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard Panels.shared.isVisible else { return }
             self?.refresh()
             self?.prefetchThumbnails()
@@ -132,10 +132,21 @@ final class SpacesModel: ObservableObject {
             history.append(current)
             if history.count > 20 { history.removeFirst() }
         }
-        let result = CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID)
-        HotkeyLog.write("switch result=\(result) to=\(space.number)")
+        let from = currentSpace
+        // Our own panels must be out of the frame before the transition captures the screen.
+        Panels.shared.closeAll(animated: false)
+
+        var result: Int32 = 0
+        SpaceTransition.shared.perform(from: from, to: space) {
+            result = CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID)
+            // The WindowServer occasionally drops a switch issued while a panel is animating out;
+            // verify against the real state instead of trusting the return code.
+            if CGS.shared.currentSpaceID(on: space.displayUUID) != space.id {
+                result = CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID)
+            }
+        }
+        HotkeyLog.write("switch to=\(space.number) display=\(space.displayUUID.prefix(8)) result=\(result) landed=\(CGS.shared.currentSpaceID(on: space.displayUUID) == space.id)")
         refresh()
-        Panels.shared.closeAll()
     }
 
     func switchTo(number: Int) {

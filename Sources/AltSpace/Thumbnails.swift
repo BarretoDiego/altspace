@@ -10,7 +10,9 @@ final class Thumbnails: ObservableObject {
     @Published private(set) var revision = 0
     private var cache: [CGWindowID: (image: CGImage, at: Date)] = [:]
     private var inFlight: Set<CGWindowID> = []
-    private let ttl: TimeInterval = 1.5
+    /// Long enough that a 3-second refresh does not re-capture every window on the machine.
+    private let ttl: TimeInterval = 4.0
+    private let queue = DispatchQueue(label: "app.altspace.thumbs", qos: .userInitiated)
 
     private init() {}
 

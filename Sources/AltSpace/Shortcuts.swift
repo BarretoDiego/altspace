@@ -80,6 +80,11 @@ final class ShortcutStore: ObservableObject {
         var list: [Shortcut] = [
             .init(id: "switcher", title: "Window switcher", group: "Windows",
                   keyCode: 48, carbonFlags: UInt32(optionKey), requiresTap: true, enabled: true),
+            // ⌘Tab replaces the system app switcher with ours (AltTab's whole point).
+            .init(id: "switcherCommand", title: "Window switcher (replaces ⌘Tab)", group: "Windows",
+                  keyCode: 48, carbonFlags: UInt32(cmdKey), requiresTap: true, enabled: true),
+            .init(id: "overviewControl", title: "Spaces overview (⌃Tab)", group: "Spaces",
+                  keyCode: 48, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
             .init(id: "overview", title: "Spaces overview", group: "Spaces",
                   keyCode: 48, carbonFlags: UInt32(optionKey) | UInt32(shiftKey), requiresTap: true, enabled: true),
             .init(id: "quickSwitch", title: "Quick switch by name", group: "Spaces",
@@ -88,6 +93,8 @@ final class ShortcutStore: ObservableObject {
                   keyCode: 31, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
             .init(id: "findWindow", title: "Find any window", group: "Windows",
                   keyCode: 3, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
+            .init(id: "appExpose", title: "App Exposé (this app's windows)", group: "Mission Control",
+                  keyCode: 125, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
             .init(id: "missionControlF3", title: "Take over Mission Control (F3)", group: "Mission Control",
                   keyCode: 99, carbonFlags: 0, requiresTap: true, enabled: true),
             .init(id: "missionControlUp", title: "Take over Mission Control (⌃↑)", group: "Mission Control",

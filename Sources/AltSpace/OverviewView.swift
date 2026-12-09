@@ -3,26 +3,32 @@ import AppKit
 import ApplicationServices
 
 struct OverviewView: View {
+    /// When set, this panel draws only the Spaces of that display (one panel per screen).
+    var displayUUID: String? = nil
+    var nativeMode: Bool = false
+
     @ObservedObject private var model = SpacesModel.shared
     @ObservedObject private var store = Store.shared
     @FocusState private var filterFocused: Bool
     @State private var renaming: String?
     @State private var appeared = false
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("Overview.nativeMode") private var nativeMode = false
-
     var body: some View {
         Group {
             if nativeMode {
                 NativeModeView(
-                    spaces: model.visibleSpaces,
+                    spaces: localSpaces,
                     windows: { model.windows(on: $0) },
                     name: { store.name(for: $0) },
                     color: { store.color(for: $0) },
                     symbol: { store.symbol(for: $0) },
                     currentID: model.currentSpace?.id,
-                    selection: model.selection,
-                    onSelect: { model.selection = $0 },
+                    selection: localSelection,
+                    onSelect: { local in
+                        guard localSpaces.indices.contains(local) else { return }
+                        let space = localSpaces[local]
+                        if let global = model.visibleSpaces.firstIndex(of: space) { model.selection = global }
+                    },
                     onCommit: { switchToSelected() },
                     canvas: { model.canvas(for: $0) }
                 )
@@ -286,9 +292,24 @@ struct OverviewView: View {
         let spaces: [SpaceRef]
     }
 
+    /// Selection expressed inside this panel's list, so a per-display strip highlights the right card.
+    private var localSelection: Int {
+        guard displayUUID != nil,
+              model.visibleSpaces.indices.contains(model.selection),
+              let local = localSpaces.firstIndex(of: model.visibleSpaces[model.selection])
+        else { return model.selection }
+        return local
+    }
+
+    /// Spaces of this panel's display (all of them when the panel is not per-display).
+    private var localSpaces: [SpaceRef] {
+        guard let displayUUID else { return model.visibleSpaces }
+        return model.visibleSpaces.filter { $0.displayUUID == displayUUID }
+    }
+
     private var groupedDisplays: [DisplayGroup] {
-        let visible = model.visibleSpaces
-        var displays = model.displays
+        let visible = localSpaces
+        var displays = displayUUID.map { uuid in model.displays.filter { $0.uuid == uuid } } ?? model.displays
         #if DEBUG
         if ProcessInfo.processInfo.environment["ALTSPACE_UI_ONE_DISPLAY"] == "1" {
             displays = Array(displays.prefix(1))

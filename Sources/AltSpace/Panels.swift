@@ -13,9 +13,14 @@ final class Panels {
     enum Mode { case overview, quickSwitch, switcher, setup }
     private(set) var mode: Mode?
     private var windows: [Mode: AltPanel] = [:]
+    /// Overview runs one panel per display, so each screen keeps its own geometry.
+    private var overviewPanels: [String: AltPanel] = [:]
+    private var switcherAppFilter: pid_t?
     private var monitor: Any?
 
-    var isVisible: Bool { windows.values.contains { $0.isVisible } }
+    /// Our own bookkeeping, not `NSWindow.isVisible`: a panel at the screen-saver level can
+    /// report false while it is still on screen, which made the toggle reopen instead of close.
+    var isVisible: Bool { !windows.isEmpty || !overviewPanels.isEmpty }
 
     /// True while a shortcut is being held open (AltTab-style cycling).
     private(set) var isHolding = false
@@ -30,13 +35,73 @@ final class Panels {
 
     // MARK: - Show
 
+    /// Opens the overview if it is not already open. Safe to call repeatedly.
+    func ensureOverview() {
+        guard overviewPanels.isEmpty else { return }
+        showOverview()
+    }
+
+    /// App Exposé: only the windows of the app in front, which is what the MX button asks for.
+    func showAppExpose() {
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        showSwitcher(appFilter: pid)
+    }
+
     func toggleOverview() {
-        if windows[.overview]?.isVisible == true { closeAll(); return }
-        show(.overview, size: nil, level: .screenSaver)
+        if !overviewPanels.isEmpty { closeAll(); return }
+        showOverview()
+    }
+
+    /// One surface per display. The grid groups Spaces by display, so a single window spanning
+    /// two screens would lay every group out against the combined width and look wrong.
+    private func showOverview() {
+        closeAll()
+        let model = SpacesModel.shared
+        model.refresh()
+        model.filter = ""
+        model.selection = 0
+        Thumbnails.shared.clear()
+        mode = .overview
+
+        let native = UserDefaults.standard.bool(forKey: "Overview.nativeMode")
+        let currentUUID = model.currentSpace?.displayUUID
+        var keyPanel: AltPanel?
+
+        for screen in NSScreen.screens {
+            guard let uuid = screen.displayUUID else { continue }
+            let panel = makePanel()
+            overviewPanels[uuid] = panel
+            panel.level = .screenSaver
+            panel.appearance = NSAppearance(named: .darkAqua)
+            panel.contentView = NSHostingView(rootView: OverviewView(displayUUID: uuid, nativeMode: native))
+            panel.contentView?.wantsLayer = true
+            panel.setFrame(screen.frame, display: true)
+            panel.alphaValue = 1
+            panel.orderFront(nil)
+            if uuid == currentUUID { keyPanel = panel }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        (keyPanel ?? overviewPanels.values.first)?.makeKeyAndOrderFront(nil)
+        HotkeyLog.write("showOverview: \(overviewPanels.count) panels")
+        model.prefetchThumbnails()
+    }
+
+    private func makePanel() -> AltPanel {
+        let panel = AltPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .utilityWindow
+        panel.isReleasedWhenClosed = false
+        return panel
     }
 
     func toggleQuickSwitch() {
-        if windows[.quickSwitch]?.isVisible == true { closeAll(); return }
+        if windows[.quickSwitch] != nil { closeAll(); return }
         show(.quickSwitch, size: NSSize(width: 460, height: 380), level: .popUpMenu)
     }
 
@@ -52,7 +117,7 @@ final class Panels {
             return
         }
         switch mode {
-        case .overview: present(.overview, size: nil)
+        case .overview: showOverview()
         case .switcher: present(.switcher, size: NSSize(width: 940, height: 600))
         case .quickSwitch: present(.quickSwitch, size: NSSize(width: 460, height: 380))
         case .setup: present(.setup, size: NSSize(width: 460, height: 430))
@@ -71,16 +136,16 @@ final class Panels {
         isHolding = false
         let mode = holdMode
         holdMode = nil
-        guard let mode, let panel = windows[mode], panel.isVisible else { return }
+        guard let mode else { return }
 
         switch mode {
         case .overview:
             let visible = SpacesModel.shared.visibleSpaces
             let index = SpacesModel.shared.selection
-            panel.orderOut(nil)
-            self.mode = nil
+            closeAll()
             if visible.indices.contains(index) { SpacesModel.shared.switchTo(visible[index]) }
         case .switcher:
+            guard let panel = windows[mode] else { closeAll(); return }
             let rows = SpacesModel.shared.filteredWindows()
             let index = SpacesModel.shared.selection
             panel.orderOut(nil)
@@ -98,15 +163,20 @@ final class Panels {
     }
 
     func showSetup() {
-        if windows[.setup]?.isVisible == true {
-            windows[.setup]?.makeKeyAndOrderFront(nil)
+        if let existing = windows[.setup] {
+            existing.makeKeyAndOrderFront(nil)
             return
         }
         show(.setup, size: NSSize(width: 460, height: 430), level: .floating)
     }
 
     func toggleSwitcher() {
-        if windows[.switcher]?.isVisible == true { closeAll(); return }
+        if windows[.switcher] != nil { closeAll(); return }
+        showSwitcher(appFilter: nil)
+    }
+
+    private func showSwitcher(appFilter: pid_t?) {
+        switcherAppFilter = appFilter
         show(.switcher, size: NSSize(width: 940, height: 600), level: .popUpMenu)
     }
 
@@ -123,24 +193,36 @@ final class Panels {
         model.selection = 0
         Thumbnails.shared.clear()
 
-        let panel: AltPanel
-        if let existing = windows[mode] {
-            panel = existing
-        } else {
-            panel = AltPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: false)
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = true
-            panel.isMovableByWindowBackground = false
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            panel.hidesOnDeactivate = false
-            panel.animationBehavior = .utilityWindow
-            windows[mode] = panel
+        // Panels are created per show and destroyed on close: window levels above Mission
+        // Control do not always survive a plain `orderOut`, and a stale panel is a frozen
+        // screenshot stuck over the desktop.
+        if let existing = windows.removeValue(forKey: mode) {
+            existing.orderOut(nil)
+            existing.contentView = nil
+            existing.close()
         }
+        let panel = AltPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .utilityWindow
+        // We keep our own reference; letting AppKit release it on close double-frees.
+        panel.isReleasedWhenClosed = false
+        windows[mode] = panel
 
         let screen = NSScreen.screens.first { $0.displayUUID == model.currentSpace?.displayUUID } ?? NSScreen.main
         let screenFrame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Overlays sit over live content: a light scrim washes out previews and text. Keep the
+        // app's dark glass identity regardless of the system appearance, like Mission Control.
+        // Set on every show, because panels are reused.
+        if mode != .setup {
+            panel.appearance = NSAppearance(named: .darkAqua)
+        }
 
         switch mode {
         case .overview:
@@ -151,7 +233,7 @@ final class Panels {
             panel.contentView = NSHostingView(rootView: QuickSwitchView())
         case .switcher:
             panel.level = .popUpMenu
-            panel.contentView = NSHostingView(rootView: WindowSwitcherView())
+            panel.contentView = NSHostingView(rootView: WindowSwitcherView(appFilter: switcherAppFilter))
         case .setup:
             panel.level = .floating
             panel.contentView = NSHostingView(rootView: SetupView(openOverview: { [weak self] in
@@ -164,7 +246,16 @@ final class Panels {
 
         var frame: NSRect
         if mode == .overview {
-            frame = screenFrame
+            let native = UserDefaults.standard.bool(forKey: "Overview.nativeMode")
+            if native {
+                // Native style is a per-display experience, like Mission Control: one strip and
+                // one big preview on the display you are looking at.
+                frame = screenFrame
+            } else {
+                // The grid groups Spaces per display, so it covers every screen at once.
+                frame = NSScreen.screens.reduce(CGRect.null) { $0.union($1.frame) }
+                if frame.isNull { frame = screenFrame }
+            }
         } else {
             var resolved = size ?? NSSize(width: 500, height: 400)
             // Setup carries a variable number of rows: measure the content instead of
@@ -184,6 +275,7 @@ final class Panels {
         panel.contentView?.layer?.cornerRadius = mode == .overview ? 0 : Design.panelRadius
         panel.contentView?.layer?.masksToBounds = true
 
+        panel.alphaValue = 1
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         self.mode = mode
@@ -192,13 +284,23 @@ final class Panels {
         if mode == .overview { SpacesModel.shared.prefetchThumbnails() }
     }
 
-    func closeAll() {
-        for panel in windows.values where panel.isVisible {
-            panel.orderOut(nil)
-        }
+    func closeAll(animated: Bool = true) {
+        // Panels are ordered out immediately. Window-level alpha animations on borderless
+        // accessory-app windows proved unreliable (they left panels on screen), and the
+        // SpaceTransition overlay already carries the animation that matters.
+        _ = animated
+        let visible = windows.values.filter { $0.isVisible } + overviewPanels.values.filter { $0.isVisible }
+        overviewPanels.removeAll()
         mode = nil
         isHolding = false
         holdMode = nil
+        HotkeyLog.write("closeAll: \(visible.count) visible, \(overviewPanels.count) overview after clear")
+        visible.forEach { panel in
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
+        windows.removeAll()
     }
 
     // MARK: - Keys
@@ -208,6 +310,9 @@ final class Panels {
         switch event.keyCode {
         case 53: // esc
             closeAll()
+            // If we opened on top of Mission Control, leaving it open underneath would look
+            // like the panel vanished into a frozen screen.
+            MissionControlOverlay.shared.dismissNativeIfVisible()
             return true
         case 36, 76: // return / enter
             if mode == .overview {

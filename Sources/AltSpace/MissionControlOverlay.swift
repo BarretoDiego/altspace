@@ -104,17 +104,21 @@ final class MissionControlOverlay {
         lastReplacementAt = now
         hideAll()
 
-        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        // Draw on top of Mission Control instead of dismissing it first: pressing Escape here
+        // made the native collapse animation play under our panel, which read as a glitch.
+        // The native overlay closes by itself the moment a Space is actually switched.
+        // `ensure`, never `toggle`: the detector fires every 120 ms while Mission Control is up,
+        // and toggling turned that into an open/close loop.
+        Panels.shared.ensureOverview()
+    }
+
+    /// Close the native overlay if it is still on screen (used when the person cancels).
+    func dismissNativeIfVisible() {
+        guard isMissionControlVisible(), let source = CGEventSource(stateID: .hidSystemState) else { return }
         let escape = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
         let escapeUp = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)
         escape?.post(tap: .cghidEventTap)
         escapeUp?.post(tap: .cghidEventTap)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            if !Panels.shared.isVisible {
-                Panels.shared.toggleOverview()
-            }
-        }
     }
 
     /// Re-reads topology and redraws. Cheap; safe to call on every Space change.

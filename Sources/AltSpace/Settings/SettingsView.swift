@@ -210,6 +210,8 @@ private struct GeneralSettingsView: View {
     @State private var restoreOnLaunch = Preferences.restoreOnLaunch
     @State private var restoreOnDisplayChange = Preferences.restoreOnDisplayChange
     @State private var autosave = Preferences.autosaveSeconds
+    @State private var animateSpaceSwitch = Preferences.animateSpaceSwitch
+    @State private var takeOverNative = Preferences.takeOverNative
     @State private var replaceNative = MissionControlOverlay.replaceNative
     @State private var overlayEnabled = MissionControlOverlay.enabled
     @State private var loginStatus = LoginItem.status
@@ -232,9 +234,21 @@ private struct GeneralSettingsView: View {
                 }
             }
 
+            group("Space switching") {
+                SettingsCard {
+                    SettingsToggleRow("Animate Space changes",
+                                      detail: "Slide the desktop frame when AltSpace changes a Space. Turn off for the hard cut.",
+                                      isOn: $animateSpaceSwitch)
+                }
+            }
+
             group("Mission Control") {
                 SettingsCard {
                     VStack(spacing: 12) {
+                        SettingsToggleRow("Disable native Mission Control",
+                                          detail: "Turns off the Dock hot corners and gestures that open Apple's Mission Control, and gives them back when AltSpace quits.",
+                                          isOn: $takeOverNative)
+                        Divider().opacity(0.55)
                         SettingsToggleRow("Replace native Mission Control",
                                           detail: "Dismiss Apple's Mission Control and open AltSpace's overview instead.",
                                           isOn: $replaceNative)
@@ -255,6 +269,11 @@ private struct GeneralSettingsView: View {
         .onChange(of: restoreOnLaunch) { _, value in Preferences.restoreOnLaunch = value }
         .onChange(of: restoreOnDisplayChange) { _, value in Preferences.restoreOnDisplayChange = value }
         .onChange(of: autosave) { _, value in Preferences.autosaveSeconds = value }
+        .onChange(of: animateSpaceSwitch) { _, value in Preferences.animateSpaceSwitch = value }
+        .onChange(of: takeOverNative) { _, value in
+            Preferences.takeOverNative = value
+            if value { NativeTakeover.takeOver() } else { NativeTakeover.restore() }
+        }
         .onChange(of: replaceNative) { _, value in MissionControlOverlay.replaceNative = value }
         .onChange(of: overlayEnabled) { _, value in MissionControlOverlay.enabled = value }
         .onAppear { loginStatus = LoginItem.status }

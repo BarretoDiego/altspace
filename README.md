@@ -10,15 +10,21 @@ _research/              # checkouts de leitura: spacepal-mcp (MIT) e alt-tab-mac
 
 ## O que já funciona
 
-| Recurso | Atalho | Estado |
+Todos os atalhos são **configuráveis** em Ajustes → Atalhos (com gravador de combinação e detecção de conflito), e persistem em `shortcuts.json`.
+
+| Recurso | Atalho padrão | Estado |
 |---|---|---|
 | Trocar de Space **sem animação/slide** | `⌃⌥1` … `⌃⌥0` | funciona |
-| Overview de todos os Spaces, todas as telas, com previews reais das janelas | `⌥Tab` | funciona |
+| Switcher de janelas (estilo AltTab, segura para ciclar) | `⌘Tab` e `⌥Tab` | funciona |
+| Overview de Spaces, grade ou **modo nativo** | `⌥⇧Tab` e `⌃Tab` | funciona |
+| Tomar o gesto do Mission Control | `F3`, `⌃↑` | funciona |
 | Nome, ícone e cor por Space, salvos localmente | — | funciona |
 | Buscar Space por nome, app ou título de janela no overview | digitar | funciona |
 | Renomear no lugar (double-click no nome) | — | funciona |
 | Trocar por nome, estilo Spotlight | `⌃Space` | funciona (precisa de Acessibilidade) |
 | Switcher de **todas as janelas** (AltTab), com o Space de cada uma | `⌃⌥F` | funciona |
+| **Ajustes completos**: atalhos, layout, perfis, permissões, diagnóstico | menu → Ajustes… (⌘,) | funciona |
+| **Layout persistente por arranjo de monitores** (salva sozinho, restaura ao ligar/trocar monitor) | Organise → Restore… | funciona |
 | Menu bar com o nome do Space atual e lista de Spaces | — | funciona |
 | Enviar a janela da frente para outro Space | `⌃⌥⇧1` … `⌃⌥⇧0` | implementado, **bloqueado pela API** (ver Pendências) |
 

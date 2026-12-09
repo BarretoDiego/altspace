@@ -27,6 +27,18 @@ enum Preferences {
         set { defaults.set(newValue, forKey: "layout.autosaveSeconds") }
     }
 
+    /// Disable the Dock's hot corners and Mission Control gestures while AltSpace runs.
+    static var takeOverNative: Bool {
+        get { defaults.object(forKey: "native.takeOver") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "native.takeOver") }
+    }
+
+    /// Slide the desktop frame when a Space is changed from AltSpace.
+    static var animateSpaceSwitch: Bool {
+        get { defaults.object(forKey: "space.animateSwitch") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "space.animateSwitch") }
+    }
+
     /// A snapshot older than this is not trusted for an automatic restore.
     static var snapshotMaxAge: TimeInterval {
         get {
@@ -109,8 +121,18 @@ final class DisplayLayoutKeeper {
         autosave = timer
 
         if Preferences.restoreOnLaunch {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.restoreCurrentArrangement(reason: "launch")
+            // Late enough that the menu bar and the first interaction are settled, and skipped
+            // entirely while a panel is open: moving windows under the person is worse than
+            // restoring a minute later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self else { return }
+                if Panels.shared.isVisible {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                        self.restoreCurrentArrangement(reason: "launch (deferred)")
+                    }
+                    return
+                }
+                self.restoreCurrentArrangement(reason: "launch")
             }
         }
         saveNow(reason: "start")
