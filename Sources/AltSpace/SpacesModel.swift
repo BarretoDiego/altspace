@@ -15,6 +15,9 @@ final class SpacesModel: ObservableObject {
 
     private var windowSpaceMap: [CGWindowID: [CGSSpaceID]] = [:]
     private var timer: Timer?
+    /// Spaces visited before the current one, most recent last.
+    private var history: [SpaceRef] = []
+    private var lastWrittenAt: Date = .distantPast
 
     private init() {
         refresh()
@@ -74,49 +77,177 @@ final class SpacesModel: ObservableObject {
         self.windowSpaceMap = map
         self.windows = windows
         if selection >= visibleSpaces.count { selection = max(0, visibleSpaces.count - 1) }
+        writeStateFile()
+    }
+
+    /// Metadata changed outside a refresh; make the mirror on disk tell the truth now.
+    func invalidateState() {
+        lastWrittenAt = .distantPast
+        writeStateFile()
+    }
+
+    // MARK: - State file
+
+    /// Mirror of what the app knows, for the MCP server, Shortcuts and scripts.
+    /// Cheap enough to rewrite on every refresh, but throttled to twice a second.
+    private func writeStateFile() {
+        let now = Date()
+        guard now.timeIntervalSince(lastWrittenAt) > 0.5 else { return }
+        lastWrittenAt = now
+        let payload: [String: Any] = [
+            "current": currentSpace.map { Store.shared.name(for: $0) } ?? "",
+            "displays": displays.map { display in
+                [
+                    "uuid": display.uuid,
+                    "name": display.name,
+                    "spaces": spaces.filter { $0.displayUUID == display.uuid }.map { space in
+                        [
+                            "id": space.id,
+                            "number": space.number,
+                            "name": Store.shared.name(for: space),
+                            "symbol": Store.shared.symbol(for: space),
+                            "color": Store.shared.meta(for: space).color ?? "",
+                            "note": Store.shared.meta(for: space).note ?? "",
+                            "isCurrent": space.id == display.currentSpaceID,
+                            "isFullscreen": space.isFullscreen,
+                            "apps": Array(Set(windows(on: space).map(\WindowInfo.app))).sorted(),
+                            "windows": windows(on: space).map { window in
+                                ["pid": window.pid, "app": window.app, "title": window.title]
+                            },
+                        ] as [String: Any]
+                    },
+                ] as [String: Any]
+            },
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/AltSpace/state.json")
+        try? data.write(to: url, options: .atomic)
     }
 
     // MARK: - Actions
 
     func switchTo(_ space: SpaceRef, follow: Bool = false) {
-        _ = CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID)
+        if let current = currentSpace, current.id != space.id {
+            history.append(current)
+            if history.count > 20 { history.removeFirst() }
+        }
+        let result = CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID)
+        HotkeyLog.write("switch result=\(result) to=\(space.number)")
         refresh()
         Panels.shared.closeAll()
     }
 
     func switchTo(number: Int) {
-        guard let space = spaces.first(where: { $0.number == number }) else { return }
+        guard let space = spaces.first(where: { $0.number == number }) else {
+            HotkeyLog.write("jump \(number): no space (have \(spaces.count))")
+            return
+        }
+        HotkeyLog.write("jump \(number): id=\(space.id) display=\(space.displayUUID) current=\(currentSpace?.number ?? -1)")
         switchTo(space)
     }
 
+    /// Go to the Space the window lives on, then raise it. If the window is already on the
+    /// visible Space, only raise it — never jump to another Space that also lists it.
     func focus(_ window: WindowInfo) {
-        // Give the Space switch a moment to land before raising the window.
         Panels.shared.closeAll()
-        if let target = spaces.first(where: { window.spaceIDs.contains($0.id) }) {
-            if CGS.shared.currentSpaceID(on: target.displayUUID) != target.id {
-                _ = CGS.shared.switchTo(spaceID: target.id, on: target.displayUUID)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    CGS.shared.focus(window: window, spaces: self.spaces)
-                }
-                return
-            }
+        guard let target = CGS.targetSpace(for: window, spaces: spaces) else {
+            CGS.shared.focus(window: window, spaces: spaces)
+            return
         }
-        CGS.shared.focus(window: window, spaces: spaces)
+        guard CGS.shared.currentSpaceID(on: target.displayUUID) != target.id else {
+            CGS.shared.focus(window: window, spaces: spaces)
+            return
+        }
+        _ = CGS.shared.switchTo(spaceID: target.id, on: target.displayUUID)
+        waitForSpace(target, attempts: 0) { [weak self] in
+            guard let self else { return }
+            CGS.shared.focus(window: window, spaces: self.spaces)
+        }
     }
 
+    /// The switch is synchronous on this macOS, but the WindowServer settles a beat later;
+    /// poll the real state instead of guessing with a fixed delay.
+    private func waitForSpace(_ target: SpaceRef, attempts: Int, then action: @escaping () -> Void) {
+        if CGS.shared.currentSpaceID(on: target.displayUUID) == target.id || attempts >= 12 {
+            action()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.waitForSpace(target, attempts: attempts + 1, then: action)
+        }
+    }
+
+    /// Steps the highlighted card, clamped, for hold-to-cycle.
+    func advanceSelection(by delta: Int) {
+        let count = visibleSpaces.count
+        guard count > 0 else { return }
+        selection = min(max(0, selection + delta), count - 1)
+    }
+
+    /// Move through the Spaces in Mission Control order, staying on the current display.
+    func step(by delta: Int) {
+        let order = spaces.filter { $0.displayUUID == currentSpace?.displayUUID }
+        guard !order.isEmpty else { return }
+        let index = order.firstIndex { $0.id == currentSpace?.id } ?? 0
+        let next = (index + delta + order.count) % order.count
+        switchTo(order[next])
+    }
+
+    /// Back to the Space you were on before, like ⌃⌥Tab in Spacepal.
+    func goBack() {
+        guard let previous = history.popLast() else { return }
+        _ = CGS.shared.switchTo(spaceID: previous.id, on: previous.displayUUID)
+        refresh()
+        Panels.shared.closeAll()
+    }
+
+    /// Opens a link in a brand-new window, so it lands on the Space shown now instead of
+    /// on whichever Space holds the browser's last used window.
+    func openInNewWindow(_ url: URL) {
+        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: url) else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let name = browser.deletingPathExtension().lastPathComponent
+        let chromiumLike = ["Chrome", "Chromium", "Brave", "Edge", "Vivaldi", "Opera", "Arc", "Dia", "Comet", "Thorium"]
+        if chromiumLike.contains(where: { name.localizedCaseInsensitiveContains($0) }) {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.arguments = ["--new-window", url.absoluteString]
+            NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: configuration)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Hands the front window to another Space. `WindowMover` knows the two doors that still
+    /// exist on this macOS: a process-wide assignment when the app owns one window, and a real
+    /// titlebar drag otherwise.
     func moveFrontWindow(to space: SpaceRef) -> Bool {
         guard let window = CGS.shared.frontWindow() else { return false }
-        let result = CGS.shared.move(windowID: window.id, to: space.id)
+        let result = WindowMover.move(window.id, to: space.id, displayUUID: space.displayUUID)
         refresh()
-        return result == 0
+        if case .success = result { return true }
+        HotkeyLog.write("move window failed: \(result)")
+        return false
     }
 
     // MARK: - Thumbnails
 
-    /// The windows worth showing on a Space card: the biggest few, top-most first.
+    /// The windows worth showing on a Space card: top-most first, only the ones that actually
+    /// intersect that Space's display (an app can own windows on two screens).
     func cardWindows(for space: SpaceRef, limit: Int = 4) -> [WindowInfo] {
-        let list = windows(on: space)
+        let bounds = CGS.shared.displayBounds(uuid: space.displayUUID)
+        let list = windows(on: space).filter { window in
+            guard let bounds else { return true }
+            return window.frame.intersects(bounds.insetBy(dx: -2, dy: -2))
+        }
         return Array(list.prefix(limit))
+    }
+
+    /// The rectangle a card should normalise against, in Quartz coordinates.
+    func canvas(for space: SpaceRef) -> CGRect? {
+        CGS.shared.displayBounds(uuid: space.displayUUID)
     }
 
     func prefetchThumbnails(maxPixels: CGFloat = 900) {

@@ -1,0 +1,40 @@
+{
+  "name": "altspace-mcp",
+  "version": "0.1.0",
+  "description": "Servidor MCP para o AltSpace: listar, trocar e renomear Spaces do macOS e mover janelas entre eles, de qualquer cliente MCP.",
+  "mcpName": "app.altspace/altspace",
+  "type": "module",
+  "bin": {
+    "altspace-mcp": "index.js"
+  },
+  "files": [
+    "index.js",
+    "lib/",
+    "README.md",
+    "server.json"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "macos",
+    "spaces",
+    "mission-control",
+    "altspace",
+    "claude"
+  ],
+  "author": "AltSpace",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "test": "node test/driver.mjs && node test/smoke.mjs"
+  }
+}

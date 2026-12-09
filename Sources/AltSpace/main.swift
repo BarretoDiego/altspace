@@ -7,10 +7,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let model = SpacesModel.shared
     private let store = Store.shared
 
+    func applicationWillTerminate(_ notification: Notification) {
+        DisplayLayoutKeeper.shared.stop()
+        MissionControlOverlay.shared.stop()
+        TimeTracker.shared.stop()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         setUpStatusItem()
+        CommandRouter.shared.install()
         registerHotKeys()
+
+        // Show setup on every launch while something is missing, not only the first time:
+        // a rebuild resets the grants, and silence there looks like a broken app.
+        let missing = PermissionAudit.shared.audit().contains { $0.level == .missing }
+        if missing || !UserDefaults.standard.bool(forKey: "didShowSetup") {
+            UserDefaults.standard.set(true, forKey: "didShowSetup")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { Panels.shared.showSetup() }
+        }
 
         if !HotKeys.shared.isTrusted {
             HotKeys.shared.requestAccess()
@@ -23,6 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         observeSpaceChanges()
+        TimeTracker.shared.start()
+        MissionControlOverlay.shared.start()
+        DisplayLayoutKeeper.shared.start()
+        writeHealth()
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.writeHealth() }
 
         // Previews need Screen Recording; ask lazily from the overview instead of at launch,
         // because requesting it up front makes the WindowServer refuse the no-permission capture path.
@@ -36,6 +56,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if arguments.contains("--quick") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { Panels.shared.toggleQuickSwitch() }
         }
+    }
+
+    /// What the app itself sees, from the app's own TCC identity. A shell-run `--doctor`
+    /// inherits the terminal's grants, so this file is the honest answer for the installed app.
+    private func writeHealth() {
+        let payload: [String: Any] = [
+            "accessibility": HotKeys.shared.isTrusted,
+            "eventTap": HotKeys.shared.isInstalled,
+            "carbonHotKeys": CarbonHotKeys.shared.registered,
+            "screenRecording": CGPreflightScreenCaptureAccess(),
+            "captureWorks": (model.windows.first.flatMap { CGS.shared.captureLegacy(windowID: $0.id) }) != nil,
+            "signing": PermissionAudit.isAdHoc ? "ad-hoc" : "stable",
+            "bundle": Bundle.main.bundlePath,
+            "updatedAt": ISO8601DateFormatter().string(from: Date()),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/AltSpace/health.json")
+        try? data.write(to: url, options: .atomic)
     }
 
     // MARK: - Status item
@@ -115,11 +154,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(rename)
         }
 
-        let permissions = NSMenuItem(title: HotKeys.shared.isTrusted ? "Permissions granted" : "Grant permissions…",
-                                     action: #selector(openPermissions), keyEquivalent: "")
-        permissions.target = self
-        permissions.isEnabled = !HotKeys.shared.isTrusted
-        menu.addItem(permissions)
+            let hotkeySummary = NSMenuItem(title: "Shortcuts: \(CarbonHotKeys.shared.registered) system-wide\(HotKeys.shared.isInstalled ? " + ⌥Tab, ⌃Space" : " (⌥Tab/⌃Space need Accessibility)")",
+                                       action: nil, keyEquivalent: "")
+        hotkeySummary.isEnabled = false
+        menu.addItem(hotkeySummary)
+
+        let organise = NSMenuItem(title: "Organise", action: nil, keyEquivalent: "")
+        let organiseMenu = NSMenu()
+        add(organiseMenu, "Save window layout now", "", #selector(saveLayout))
+        add(organiseMenu, "Restore window layout now", "", #selector(restoreLayout))
+        let autoRestore = NSMenuItem(title: "Restore layout on launch", action: #selector(toggleRestoreOnLaunch), keyEquivalent: "")
+        autoRestore.target = self
+        autoRestore.state = Preferences.restoreOnLaunch ? .on : .off
+        organiseMenu.addItem(autoRestore)
+        let autoDisplays = NSMenuItem(title: "Restore layout when monitors change", action: #selector(toggleRestoreOnDisplays), keyEquivalent: "")
+        autoDisplays.target = self
+        autoDisplays.state = Preferences.restoreOnDisplayChange ? .on : .off
+        organiseMenu.addItem(autoDisplays)
+        organiseMenu.addItem(.separator())
+        let profileRoot = NSMenuItem(title: "Apply profile", action: nil, keyEquivalent: "")
+        let profileMenu = NSMenu()
+        for profile in SpaceProfiles.shared.templates() {
+            let item = NSMenuItem(title: profile.name, action: #selector(applyProfile(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = profile
+            profileMenu.addItem(item)
+        }
+        profileMenu.addItem(.separator())
+        add(profileMenu, "Capture current as profile…", "now", #selector(captureProfile))
+        profileRoot.submenu = profileMenu
+        organiseMenu.addItem(profileRoot)
+        organiseMenu.addItem(.separator())
+        let mission = NSMenuItem(title: "Names in Mission Control", action: #selector(toggleMissionControl), keyEquivalent: "")
+        mission.target = self
+        mission.state = MissionControlOverlay.shared.isRunning ? .on : .off
+        organiseMenu.addItem(mission)
+        organise.submenu = organiseMenu
+        menu.addItem(organise)
+
+        let timeRoot = NSMenuItem(title: "Time today", action: nil, keyEquivalent: "")
+        let timeMenu = NSMenu()
+        for space in model.spaces {
+            let seconds = TimeTracker.shared.seconds(onSpace: space.key, today: true)
+            let item = NSMenuItem(title: "\(store.name(for: space)) — \(TimeTracker.format(seconds))", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            timeMenu.addItem(item)
+        }
+        timeRoot.submenu = timeMenu
+        menu.addItem(timeRoot)
+        menu.addItem(.separator())
+
+        if !Permissions.shared.conflicts.isEmpty {
+            let names = Permissions.shared.conflicts.compactMap { $0.localizedName }.joined(separator: ", ")
+            let warning = NSMenuItem(title: "⚠︎ \(names) is holding ⌥Tab and ⌃⌥1–0 — quit it",
+                                     action: #selector(quitConflicts), keyEquivalent: "")
+            warning.target = self
+            menu.addItem(warning)
+        }
+
+        let missing = PermissionAudit.shared.audit().filter { $0.level != .granted }.count
+        let setup = NSMenuItem(title: missing == 0 ? "Setup and permissions — all granted"
+                                                   : "Permissions: \(missing) to review…",
+                               action: #selector(openSetup), keyEquivalent: "")
+        setup.target = self
+        menu.addItem(setup)
 
         let quit = NSMenuItem(title: "Quit AltSpace", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
@@ -161,6 +259,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func openSetup() { Panels.shared.showSetup() }
+
+    @objc private func saveLayout() {
+        DisplayLayoutKeeper.shared.saveNow(reason: "menu")
+        DisplayLayoutKeeper.shared.saveManual()
+        notify("Layout saved", "Windows are remembered per Space, per monitor arrangement.")
+    }
+
+    @objc private func restoreLayout() {
+        DisplayLayoutKeeper.shared.restoreCurrentArrangement(reason: "menu")
+        notify("Restoring layout", "Windows are being put back on the Spaces they were on.")
+    }
+
+    @objc private func toggleRestoreOnLaunch() {
+        Preferences.restoreOnLaunch.toggle()
+    }
+
+    @objc private func toggleRestoreOnDisplays() {
+        Preferences.restoreOnDisplayChange.toggle()
+    }
+
+    @objc private func applyProfile(_ sender: NSMenuItem) {
+        guard let profile = sender.representedObject as? SpaceProfile else { return }
+        let report = SpaceProfiles.shared.apply(profile: profile)
+        notify("Profile “\(profile.name)”", report.summary)
+        updateStatusButton()
+    }
+
+    @objc private func captureProfile() {
+        let alert = NSAlert()
+        alert.messageText = "Capture this setup as a profile"
+        alert.informativeText = "Names, icons and colours of every Space are saved under this name."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.placeholderString = "Profile name"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Capture")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty {
+            _ = SpaceProfiles.shared.capture(name: field.stringValue)
+            notify("Profile captured", "“\(field.stringValue)” is ready to apply.")
+        }
+    }
+
+    @objc private func toggleMissionControl() {
+        if MissionControlOverlay.shared.isRunning {
+            MissionControlOverlay.shared.stop()
+        } else {
+            MissionControlOverlay.shared.start()
+        }
+    }
+
+    private func notify(_ title: String, _ body: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = body
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    @objc private func quitConflicts() {
+        Permissions.shared.quitConflicts()
+        updateStatusButton()
+    }
+
     @objc private func openPermissions() {
         HotKeys.shared.requestAccess()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -170,36 +334,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Hot keys
 
+    /// Used by --doctor: registration happens before the run loop in that mode.
+    func registerShortcutsForDiagnostics() { registerHotKeys() }
+
     private func registerHotKeys() {
-        var bindings: [HotKeys.Binding] = []
+        let ctrlOpt = CarbonHotKeys.control | CarbonHotKeys.option
+        let ctrlOptShift = ctrlOpt | CarbonHotKeys.shift
 
-        bindings.append(.init(keyCode: Keys.tab, flags: [.maskAlternate], id: "overview") {
-            Panels.shared.toggleOverview()
-        })
-        bindings.append(.init(keyCode: Keys.space, flags: [.maskControl], id: "quickSwitch") {
-            Panels.shared.toggleQuickSwitch()
-        })
-        bindings.append(.init(keyCode: Keys.o, flags: [.maskControl, .maskAlternate], id: "overview2") {
-            Panels.shared.toggleOverview()
-        })
-        bindings.append(.init(keyCode: Keys.f, flags: [.maskControl, .maskAlternate], id: "find") {
-            Panels.shared.toggleSwitcher()
-        })
-
+        // These work with no permission at all: nothing else uses them.
+        var carbon: [CarbonHotKeys.Binding] = [
+            .init(keyCode: UInt32(Keys.o), carbonModifiers: ctrlOpt) { Panels.shared.toggleOverview() },
+            .init(keyCode: UInt32(Keys.f), carbonModifiers: ctrlOpt) { Panels.shared.toggleSwitcher() },
+        ]
         for (offset, keyCode) in Keys.digits.enumerated() {
             let number = offset + 1
-            bindings.append(.init(keyCode: keyCode, flags: [.maskControl, .maskAlternate], id: "jump\(number)") { [weak self] in
+            carbon.append(.init(keyCode: UInt32(keyCode), carbonModifiers: ctrlOpt) { [weak self] in
                 self?.model.switchTo(number: number)
                 self?.updateStatusButton()
             })
-            bindings.append(.init(keyCode: keyCode, flags: [.maskControl, .maskAlternate, .maskShift], id: "send\(number)") { [weak self] in
+            carbon.append(.init(keyCode: UInt32(keyCode), carbonModifiers: ctrlOptShift) { [weak self] in
                 guard let self, let space = self.model.spaces.first(where: { $0.number == number }) else { return }
-                let ok = self.model.moveFrontWindow(to: space)
-                if !ok { self.warnWindowMove() }
+                if !self.model.moveFrontWindow(to: space) { self.warnWindowMove() }
             })
         }
+        CarbonHotKeys.shared.install(carbon)
 
-        HotKeys.shared.start(bindings)
+        // System-owned combinations (⌥Tab, ⌃Space) can only be claimed with an event tap,
+        // which needs Accessibility. Everything else keeps working without it.
+        HotKeys.shared.onFlagsChanged = { flags in
+            // ⌥ released with the overview still open: commit the highlighted Space.
+            if !flags.contains(.maskAlternate), Panels.shared.isHolding {
+                Panels.shared.commitHold()
+            }
+        }
+        HotKeys.shared.start([
+            // ⌥Tab is the AltTab gesture: every window, held open until ⌥ is released.
+            .init(keyCode: Keys.tab, flags: [.maskAlternate], id: "switcherTab") {
+                Panels.shared.beginOrAdvanceHold(.switcher)
+            },
+            // Mission Control's own gestures now belong to AltSpace.
+            .init(keyCode: 99, flags: [], id: "f3") {
+                if MissionControlOverlay.replaceNative { Panels.shared.toggleOverview() }
+            },
+            .init(keyCode: 126, flags: [.maskControl], id: "ctrlUp") {
+                if MissionControlOverlay.replaceNative { Panels.shared.toggleOverview() }
+            },
+            // ⌥⇧Tab is the Spacepal gesture: the Spaces grid.
+            .init(keyCode: Keys.tab, flags: [.maskAlternate, .maskShift], id: "overviewTab") {
+                Panels.shared.beginOrAdvanceHold(.overview)
+            },
+            .init(keyCode: Keys.space, flags: [.maskControl], id: "quickSwitch") { Panels.shared.toggleQuickSwitch() },
+        ])
     }
 
     private func warnWindowMove() {
@@ -214,6 +399,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
+
+if CommandLine.arguments.contains("--doctor") {
+    NSApp.setActivationPolicy(.accessory)
+    // The probe switches a Space to prove the API works; put the person back where they were.
+    // `exit()` does not run `defer`, so the restore is explicit at the end of the probe.
+    let originalSpaces = CGS.shared.displays().map { ($0.uuid, $0.currentSpaceID) }
+    delegate.registerShortcutsForDiagnostics()
+    let model = SpacesModel.shared
+    model.refresh()
+    print("bundle:", Bundle.main.bundlePath)
+    print("accessibility:", HotKeys.shared.isTrusted)
+    print("screenRecording:", CGPreflightScreenCaptureAccess())
+    print("spaces:", model.spaces.count, "windows:", model.windows.count, "displays:", model.displays.count)
+    print("eventTapInstalled:", HotKeys.shared.isInstalled)
+    print("carbonHotKeys:", CarbonHotKeys.shared.registered)
+    for capability in PermissionAudit.shared.auditIncludingAutomation() {
+        print("[\(capability.level.rawValue)] \(capability.title): \(capability.proof)")
+    }
+    print("signing:", PermissionAudit.isAdHoc ? "ad-hoc (grants reset on rebuild)" : "stable identity")
+    if let space = model.spaces.first(where: { $0.number != model.currentSpace?.number }) {
+        print("switchAPI:", CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID) == 0 ? "ok" : "failed")
+    }
+    print("captureAPI:", CGS.shared.captureLegacy(windowID: model.windows.first?.id ?? 0) != nil ? "ok" : "denied")
+    for (uuid, id) in originalSpaces { _ = CGS.shared.switchTo(spaceID: id, on: uuid) }
+    exit(0)
+}
 
 if CommandLine.arguments.contains("--selftest") {
     let model = SpacesModel.shared

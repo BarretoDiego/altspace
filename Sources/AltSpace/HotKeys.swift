@@ -16,10 +16,17 @@ final class HotKeys {
     private var bindings: [Binding] = []
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    /// Keys whose keyDown we swallowed, so their keyUp is swallowed too and nothing leaks.
+    private var swallowed: Set<CGKeyCode> = []
 
     private init() {}
 
+    /// Called for every modifier change while the tap is installed, so a panel opened by a
+    /// held shortcut can commit when the modifier comes up.
+    var onFlagsChanged: ((CGEventFlags) -> Void)?
+
     var isTrusted: Bool { AXIsProcessTrusted() }
+    var isInstalled: Bool { tap != nil }
 
     @discardableResult
     func requestAccess() -> Bool {
@@ -31,7 +38,9 @@ final class HotKeys {
         self.bindings = bindings
         guard tap == nil else { return }
 
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let mask = (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
+            | (1 << CGEventType.flagsChanged.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let hotKeys = Unmanaged<HotKeys>.fromOpaque(context).takeUnretainedValue()
@@ -53,18 +62,26 @@ final class HotKeys {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
+        if type == .flagsChanged {
+            let flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
+            HotkeyLog.write("flags \(flags.rawValue)")
+            onFlagsChanged?(flags)
+            return Unmanaged.passUnretained(event)
+        }
+
         let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
 
         if type == .keyUp {
-            // Swallow the release of any key we own, even if the modifiers came up first,
-            // so the system never sees half of a combination we claimed.
-            let owned = bindings.contains { $0.keyCode == code }
-            return owned ? nil : Unmanaged.passUnretained(event)
+            // Swallow the release only for keys we actually took, so Tab/Space/digits
+            // keep working normally everywhere else.
+            return swallowed.remove(code) != nil ? nil : Unmanaged.passUnretained(event)
         }
 
         let binding = bindings.first { $0.keyCode == code && $0.flags == flags }
         guard let binding else { return Unmanaged.passUnretained(event) }
+        swallowed.insert(code)
+        HotkeyLog.write("tap fire id=\(binding.id)")
         DispatchQueue.main.async { binding.action() }
         return nil
     }

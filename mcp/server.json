@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "app.altspace/altspace",
+  "title": "AltSpace",
+  "description": "Liste, troque e renomeie os Spaces do macOS e mova janelas entre eles. Precisa do app AltSpace aberto.",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "altspace-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

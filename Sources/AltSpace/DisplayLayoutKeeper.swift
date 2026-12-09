@@ -1,0 +1,224 @@
+import Foundation
+import AppKit
+import CoreGraphics
+
+/// Preferences that must survive a restart, in one place.
+enum Preferences {
+    private static let defaults = UserDefaults.standard
+
+    /// Put every window back where it was when the app starts.
+    static var restoreOnLaunch: Bool {
+        get { defaults.object(forKey: "layout.restoreOnLaunch") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "layout.restoreOnLaunch") }
+    }
+
+    /// Put windows back when a monitor is plugged in again or unplugged.
+    static var restoreOnDisplayChange: Bool {
+        get { defaults.object(forKey: "layout.restoreOnDisplayChange") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "layout.restoreOnDisplayChange") }
+    }
+
+    /// How often the current arrangement is snapshotted while the app runs.
+    static var autosaveSeconds: TimeInterval {
+        get {
+            let value = defaults.double(forKey: "layout.autosaveSeconds")
+            return value >= 15 ? value : 45
+        }
+        set { defaults.set(newValue, forKey: "layout.autosaveSeconds") }
+    }
+
+    /// A snapshot older than this is not trusted for an automatic restore.
+    static var snapshotMaxAge: TimeInterval {
+        get {
+            let value = defaults.double(forKey: "layout.snapshotMaxAge")
+            return value > 0 ? value : 60 * 60 * 24 * 7
+        }
+        set { defaults.set(newValue, forKey: "layout.snapshotMaxAge") }
+    }
+}
+
+/// Keeps one window-layout snapshot per monitor arrangement and puts it back when that exact
+/// arrangement returns — after a reboot, after unplugging a display, after waking.
+///
+/// The identity of an arrangement is its display signature: the sorted display UUIDs plus how
+/// many Spaces each one has. Space numbers shift when a monitor leaves, so a snapshot is only
+/// ever applied to the arrangement it was taken on.
+final class DisplayLayoutKeeper {
+    static let shared = DisplayLayoutKeeper()
+
+    private var observers: [NSObjectProtocol] = []
+    private var autosave: Timer?
+    private var settleWork: DispatchWorkItem?
+    private var lastSignature: String?
+    private var lastSaveAt: Date = .distantPast
+    private var isRestoring = false
+    private(set) var isRunning = false
+
+    private init() {}
+
+    // MARK: - Identity of an arrangement
+
+    /// e.g. "9F84F0C1…:4|F5EE2458…:2" — sorted so the order of connection does not matter.
+    static func signature() -> String {
+        CGS.shared.displays()
+            .map { "\($0.uuid):\($0.spaceIDs.count)" }
+            .sorted()
+            .joined(separator: "|")
+    }
+
+    /// Snapshots live in their own folder, named by a stable 64-bit hash of the arrangement —
+    /// readable in a bug report and free of collisions between similar arrangements.
+    private let layouts = Layouts(directory: Layouts.defaultDirectory
+        .appendingPathComponent("layouts", isDirectory: true))
+
+    private static func snapshotName(for signature: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325   // FNV-1a
+        for byte in signature.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return String(format: "auto-%016llx", hash)
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        lastSignature = Self.signature()
+
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                            object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleSettle(reason: "displays changed")
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification,
+                                            object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleSettle(reason: "woke up")
+        })
+        // A window moved by the user is worth keeping even if no display changed.
+        observers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                            object: nil, queue: .main) { [weak self] _ in
+            self?.saveSoon()
+        })
+
+        let timer = Timer(timeInterval: Preferences.autosaveSeconds, repeats: true) { [weak self] _ in
+            self?.saveNow(reason: "autosave")
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        autosave = timer
+
+        if Preferences.restoreOnLaunch {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.restoreCurrentArrangement(reason: "launch")
+            }
+        }
+        saveNow(reason: "start")
+    }
+
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        autosave?.invalidate()
+        autosave = nil
+        settleWork?.cancel()
+        saveNow(reason: "quit")
+    }
+
+    // MARK: - Save
+
+    /// Debounced: a single display change fires several notifications.
+    private func saveSoon() {
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveNow(reason: "change") }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
+    func saveNow(reason: String) {
+        guard !isRestoring else { return }
+        let now = Date()
+        guard reason == "quit" || now.timeIntervalSince(lastSaveAt) > 2 else { return }
+        lastSaveAt = now
+
+        let signature = Self.signature()
+        lastSignature = signature
+        let name = Self.snapshotName(for: signature)
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                let count = try self.layouts.save(name: name)
+                HotkeyLog.write("layout saved (\(reason)) \(count) windows on \(signature)")
+            } catch {
+                HotkeyLog.write("layout save failed (\(reason)): \(error)")
+            }
+        }
+    }
+
+    // MARK: - Restore
+
+    /// Wait for the WindowServer to settle after a display change, then put things back.
+    private func scheduleSettle(reason: String) {
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let signature = Self.signature()
+            if signature != self.lastSignature {
+                // A new arrangement: snapshot it so the next return to it has something to apply.
+                HotkeyLog.write("arrangement changed \(self.lastSignature ?? "-") → \(signature)")
+                self.lastSignature = signature
+            }
+            guard Preferences.restoreOnDisplayChange else { return }
+            self.restoreCurrentArrangement(reason: reason)
+        }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: work)
+    }
+
+    /// Applies the snapshot for the current arrangement, if it is recent enough.
+    func restoreCurrentArrangement(reason: String) {
+        guard !isRestoring else { return }
+        let signature = Self.signature()
+        let name = Self.snapshotName(for: signature)
+
+        guard let layout = try? layouts.load(name: name) else {
+            HotkeyLog.write("restore skipped (\(reason)): no snapshot for \(signature)")
+            return
+        }
+        let age = Date().timeIntervalSince(layout.savedAt)
+        guard age < Preferences.snapshotMaxAge else {
+            HotkeyLog.write("restore skipped (\(reason)): snapshot is \(Int(age / 3600))h old")
+            return
+        }
+        guard AXIsProcessTrusted() else {
+            HotkeyLog.write("restore skipped (\(reason)): no Accessibility")
+            return
+        }
+
+        isRestoring = true
+        let layouts = self.layouts
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            defer { DispatchQueue.main.async { self?.isRestoring = false } }
+            do {
+                let report = try layouts.restore(name: name)
+                HotkeyLog.write("restored (\(reason)): \(report.summary)")
+            } catch {
+                HotkeyLog.write("restore failed (\(reason)): \(error)")
+            }
+        }
+    }
+
+    /// Menu action: remember the current arrangement under a human name.
+    func saveManual(name: String = "default") {
+        let layouts = self.layouts
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let count = try layouts.save(name: name)
+                HotkeyLog.write("layout '\(name)' saved manually: \(count) windows")
+            } catch {
+                HotkeyLog.write("manual save failed: \(error)")
+            }
+        }
+    }
+}

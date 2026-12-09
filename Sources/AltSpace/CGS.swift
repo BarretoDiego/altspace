@@ -18,8 +18,11 @@ struct SpaceRef: Identifiable, Equatable, Hashable {
     let displayUUID: String
     let displayName: String
     let isFullscreen: Bool
+    /// Position of this Space inside its own display, 1-based. Unlike `number` it does not move
+    /// when another monitor is plugged or unplugged, so it is what persistence is keyed on.
+    let localNumber: Int
 
-    var key: String { "\(displayUUID)#\(index)" }
+    var key: String { "\(displayUUID)#\(localNumber)" }
     var number: Int { index }
 }
 
@@ -54,6 +57,8 @@ final class CGS {
     private let copyWindowsInSpaces: @convention(c) (CGSConnectionID, Int, CFArray, Int, UnsafeMutablePointer<Int>, UnsafeMutablePointer<Int>) -> CFArray
     private let moveWindowsFn: (@convention(c) (CGSConnectionID, CFArray, CGSSpaceID) -> Int32)?
     private let setFrontProcess: (@convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32) -> Int32)?
+    /// Fronts a process on ONE Space, without touching the others' front-window memory.
+    private let setSpaceFront: (@convention(c) (CGSConnectionID, CGSSpaceID, ProcessSerialNumber) -> Int32)?
     private let legacyCapture: (@convention(c) (CGSConnectionID, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>)?
 
     /// Options that surface every window a Space holds: invisible ones plus screen-saver level.
@@ -79,6 +84,7 @@ final class CGS {
         copyWindowsInSpaces = require("CGSCopyWindowsWithOptionsAndTags")
         moveWindowsFn = optional("SLSMoveWindowsToManagedSpace")
         setFrontProcess = optional("_SLPSSetFrontProcessWithOptions")
+        setSpaceFront = optional("SLSSpaceSetFrontPSN")
         legacyCapture = optional("CGSHWCaptureWindowList")
     }
 
@@ -125,11 +131,40 @@ final class CGS {
             for (offset, id) in display.spaceIDs.enumerated() {
                 let type = (rawSpaces[safe: offset]?["type"] as? NSNumber)?.intValue ?? 0
                 out.append(SpaceRef(id: id, index: index, displayUUID: display.uuid,
-                                    displayName: display.name, isFullscreen: type == 4))
+                                    displayName: display.name, isFullscreen: type == 4,
+                                    localNumber: offset + 1))
                 index += 1
             }
         }
         return out
+    }
+
+    /// The display's rectangle in Quartz coordinates (origin top-left of the main display),
+    /// the same space window frames live in.
+    func displayBounds(uuid: String) -> CGRect? {
+        for screen in NSScreen.screens {
+            guard screen.displayUUID == uuid,
+                  let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            else { continue }
+            return CGDisplayBounds(CGDirectDisplayID(truncating: number))
+        }
+        return nil
+    }
+
+    /// The display a rectangle mostly lives on, with its bounds. Used to resolve which Space a
+    /// window belongs to when it appears in more than one Space's list.
+    func display(containing rect: CGRect) -> (uuid: String, bounds: CGRect)? {
+        var best: (String, CGRect, CGFloat)?
+        for screen in NSScreen.screens {
+            guard let uuid = screen.displayUUID,
+                  let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            else { continue }
+            let bounds = CGDisplayBounds(CGDirectDisplayID(truncating: number))
+            let overlap = bounds.intersection(rect)
+            let area = overlap.isNull ? 0 : overlap.width * overlap.height
+            if area > (best?.2 ?? 0) { best = (uuid, bounds, area) }
+        }
+        return best.map { ($0.0, $0.1) }
     }
 
     func currentSpaceID(on displayUUID: String) -> CGSSpaceID? {
@@ -195,17 +230,46 @@ final class CGS {
     /// Brings a window forward, switching Spaces first when it lives somewhere else.
     @discardableResult
     func focus(window: WindowInfo, spaces: [SpaceRef]) -> Bool {
-        if let target = spaces.first(where: { window.spaceIDs.contains($0.id) }) {
-            if currentSpaceID(on: target.displayUUID) != target.id {
-                _ = switchTo(spaceID: target.id, on: target.displayUUID)
+        if let target = Self.targetSpace(for: window, spaces: spaces),
+           currentSpaceID(on: target.displayUUID) != target.id {
+            _ = switchTo(spaceID: target.id, on: target.displayUUID)
+        }
+        return raise(window: window, attempt: 0)
+    }
+
+    /// Raising a window right after a Space change is racy: the WindowServer can re-front the
+    /// app that was already on that Space. Ask again, a few times, until the target is in front.
+    private func raise(window: WindowInfo, attempt: Int) -> Bool {
+        let app = NSRunningApplication(processIdentifier: window.pid)
+        app?.activate(options: [.activateAllWindows])
+
+        var psn = ProcessSerialNumber()
+        let havePSN = GetProcessForPIDCompat(window.pid, &psn) == noErr
+        var raised = false
+        if havePSN, let setFrontProcess {
+            raised = setFrontProcess(&psn, window.id, 0x200) == 0
+        }
+
+        let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
+        HotkeyLog.write("raise wid=\(window.id) pid=\(window.pid) psn=\(havePSN) result=\(raised) front=\(inFront) attempt=\(attempt)")
+        if !inFront, attempt < 4 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                _ = self?.raise(window: window, attempt: attempt + 1)
             }
         }
-        let app = NSRunningApplication(processIdentifier: window.pid)
-        app?.activate(options: [.activateIgnoringOtherApps])
-        guard let setFrontProcess else { return app != nil }
-        var psn = ProcessSerialNumber()
-        guard GetProcessForPIDCompat(window.pid, &psn) == noErr else { return app != nil }
-        return setFrontProcess(&psn, window.id, 0x200) == 0
+        return raised
+    }
+
+    /// The Space a window should be shown on: the one on the display the window physically sits
+    /// on, not merely the first Space whose list happens to contain it.
+    static func targetSpace(for window: WindowInfo, spaces: [SpaceRef]) -> SpaceRef? {
+        let candidates = spaces.filter { window.spaceIDs.contains($0.id) }
+        guard !candidates.isEmpty else { return nil }
+        if let display = CGS.shared.display(containing: window.frame),
+           let onDisplay = candidates.first(where: { $0.displayUUID == display.uuid }) {
+            return onDisplay
+        }
+        return candidates.first
     }
 
     /// Best-effort: hand a window to another Space. Returns the WindowServer code.

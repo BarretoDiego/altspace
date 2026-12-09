@@ -23,7 +23,39 @@ final class Store: ObservableObject {
         return base.appendingPathComponent("spaces.json")
     }()
 
-    private init() { load() }
+    private init() {
+        load()
+        migrateGlobalKeysIfNeeded()
+    }
+
+    /// Earlier builds keyed metadata by the Space's GLOBAL number, which shifts when a monitor is
+    /// connected or removed — names would land on the wrong Space. Rewrite those keys once, using
+    /// the topology we can still see, and remember that the migration ran.
+    private func migrateGlobalKeysIfNeeded() {
+        let flag = "Store.didMigratePerDisplayKeys"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        UserDefaults.standard.set(true, forKey: flag)
+        guard !meta.isEmpty else { return }
+
+        var migrated: [String: SpaceMeta] = [:]
+        let spaces = CGS.shared.spaces()
+        for (key, value) in meta {
+            // Old format: "uuid#globalIndex". New format is indistinguishable in shape, so map
+            // through the current topology: global index N belongs to the display that holds it.
+            guard let hash = key.lastIndex(of: "#"),
+                  let number = Int(key[key.index(after: hash)...]),
+                  let space = spaces.first(where: { $0.number == number && "\($0.displayUUID)#\(number)" == key })
+            else {
+                migrated[key] = value
+                continue
+            }
+            migrated[space.key] = value
+        }
+        if migrated != meta {
+            meta = migrated
+            persist()
+        }
+    }
 
     // MARK: - Read
 
@@ -58,6 +90,13 @@ final class Store: ObservableObject {
     func setColor(_ space: SpaceRef, hex: String?) {
         var m = meta(for: space)
         m.color = hex
+        update(space, m)
+    }
+
+    func setNote(_ space: SpaceRef, note: String) {
+        var m = meta(for: space)
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        m.note = trimmed.isEmpty ? nil : trimmed
         update(space, m)
     }
 

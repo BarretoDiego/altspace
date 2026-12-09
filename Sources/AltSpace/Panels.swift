@@ -10,12 +10,16 @@ final class AltPanel: NSPanel {
 final class Panels {
     static let shared = Panels()
 
-    enum Mode { case overview, quickSwitch, switcher }
+    enum Mode { case overview, quickSwitch, switcher, setup }
     private(set) var mode: Mode?
     private var windows: [Mode: AltPanel] = [:]
     private var monitor: Any?
 
     var isVisible: Bool { windows.values.contains { $0.isVisible } }
+
+    /// True while a shortcut is being held open (AltTab-style cycling).
+    private(set) var isHolding = false
+    private(set) var holdMode: Mode?
 
     private init() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -36,9 +40,79 @@ final class Panels {
         show(.quickSwitch, size: NSSize(width: 460, height: 380), level: .popUpMenu)
     }
 
+    /// ⌥Tab pressed: open the panel, or step through it if it is already held open.
+    func beginOrAdvanceHold(_ mode: Mode) {
+        if isHolding {
+            if holdMode == mode {
+                advanceHold()
+            } else {
+                closeAll()
+                beginOrAdvanceHold(mode)
+            }
+            return
+        }
+        switch mode {
+        case .overview: present(.overview, size: nil)
+        case .switcher: present(.switcher, size: NSSize(width: 940, height: 600))
+        case .quickSwitch: present(.quickSwitch, size: NSSize(width: 460, height: 380))
+        case .setup: present(.setup, size: NSSize(width: 460, height: 430))
+        }
+        isHolding = true
+        holdMode = mode
+    }
+
+    private func advanceHold() {
+        SpacesModel.shared.advanceSelection(by: 1)
+    }
+
+    /// The modifier was released: keep what is selected and act on it.
+    func commitHold() {
+        guard isHolding else { return }
+        isHolding = false
+        let mode = holdMode
+        holdMode = nil
+        guard let mode, let panel = windows[mode], panel.isVisible else { return }
+
+        switch mode {
+        case .overview:
+            let visible = SpacesModel.shared.visibleSpaces
+            let index = SpacesModel.shared.selection
+            panel.orderOut(nil)
+            self.mode = nil
+            if visible.indices.contains(index) { SpacesModel.shared.switchTo(visible[index]) }
+        case .switcher:
+            let rows = SpacesModel.shared.filteredWindows()
+            let index = SpacesModel.shared.selection
+            panel.orderOut(nil)
+            self.mode = nil
+            if rows.indices.contains(index) { SpacesModel.shared.focus(rows[index]) }
+        case .quickSwitch, .setup:
+            closeAll()
+        }
+    }
+
+    func cancelHold() {
+        isHolding = false
+        holdMode = nil
+        closeAll()
+    }
+
+    func showSetup() {
+        if windows[.setup]?.isVisible == true {
+            windows[.setup]?.makeKeyAndOrderFront(nil)
+            return
+        }
+        show(.setup, size: NSSize(width: 460, height: 430), level: .floating)
+    }
+
     func toggleSwitcher() {
         if windows[.switcher]?.isVisible == true { closeAll(); return }
         show(.switcher, size: NSSize(width: 940, height: 600), level: .popUpMenu)
+    }
+
+    private func present(_ mode: Mode, size: NSSize?) {
+        let level: NSWindow.Level = mode == .overview ? .screenSaver : .popUpMenu
+        show(mode, size: size, level: level)
     }
 
     private func show(_ mode: Mode, size: NSSize?, level: NSWindow.Level) {
@@ -78,16 +152,31 @@ final class Panels {
         case .switcher:
             panel.level = .popUpMenu
             panel.contentView = NSHostingView(rootView: WindowSwitcherView())
+        case .setup:
+            panel.level = .floating
+            panel.contentView = NSHostingView(rootView: SetupView(openOverview: { [weak self] in
+                self?.closeAll()
+                self?.toggleOverview()
+            }, close: { [weak self] in
+                self?.closeAll()
+            }))
         }
 
         var frame: NSRect
         if mode == .overview {
             frame = screenFrame
         } else {
-            let size = size ?? NSSize(width: 500, height: 400)
-            frame = NSRect(x: screenFrame.midX - size.width / 2,
-                           y: screenFrame.midY - size.height / 2 + screenFrame.height * 0.12,
-                           width: size.width, height: size.height)
+            var resolved = size ?? NSSize(width: 500, height: 400)
+            // Setup carries a variable number of rows: measure the content instead of
+            // guessing a height that ends up cutting the buttons off.
+            if mode == .setup, let hosting = panel.contentView {
+                let fit = hosting.fittingSize
+                resolved = NSSize(width: max(460, min(fit.width, 560)),
+                                  height: min(fit.height, screenFrame.height - 120))
+            }
+            frame = NSRect(x: screenFrame.midX - resolved.width / 2,
+                           y: screenFrame.midY - resolved.height / 2 + screenFrame.height * 0.06,
+                           width: resolved.width, height: resolved.height)
         }
         panel.setFrame(frame, display: true)
         panel.contentView?.wantsLayer = true
@@ -108,6 +197,8 @@ final class Panels {
             panel.orderOut(nil)
         }
         mode = nil
+        isHolding = false
+        holdMode = nil
     }
 
     // MARK: - Keys
@@ -154,7 +245,7 @@ final class Panels {
         let model = SpacesModel.shared
         let count: Int
         switch mode {
-        case .overview, .quickSwitch: count = model.visibleSpaces.count
+        case .overview, .quickSwitch, .setup: count = model.visibleSpaces.count
         case .switcher: count = model.filteredWindows().count
         }
         guard count > 0 else { return }
