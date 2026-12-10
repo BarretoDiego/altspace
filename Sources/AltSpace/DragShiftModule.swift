@@ -32,6 +32,9 @@ final class DragShiftModule {
         var ownedRight = false
         /// A key was typed with the combination held: no gesture until the modifiers change.
         var keyBlocked = false
+        /// One of AltSpace's surfaces or the native Mission Control / App Exposé is up (refreshed
+        /// on main when a button trigger's modifiers go down): clicks then belong to that surface.
+        var surfaceBlocked = false
         var wanted: Kind?
     }
 
@@ -77,7 +80,8 @@ final class DragShiftModule {
     // MARK: Install / remove (idempotent, main thread)
 
     func update() {
-        let want = WindowModules.shared.dragEnabled && WindowAX.isTrusted
+        // `dragActive`: on, and Swift Shift is not running (it would answer the same drags).
+        let want = WindowModules.shared.dragActive && WindowAX.isTrusted
         let data = settings
         lock.lock()
         state.move = data.move
@@ -191,11 +195,14 @@ final class DragShiftModule {
         switch type {
         case .flagsChanged:
             state.keyBlocked = false
+            if Self.isButtonCombination(state) {
+                DispatchQueue.main.async { [weak self] in self?.refreshSurfaceBlock() }
+            }
         case .keyDown:
             state.keyBlocked = true
         case .leftMouseDown, .rightMouseDown:
             let left = type == .leftMouseDown
-            if !state.keyBlocked, Self.buttonTrigger(in: state, left: left) != nil {
+            if !state.keyBlocked, !state.surfaceBlocked, Self.buttonTrigger(in: state, left: left) != nil {
                 if left { state.ownedLeft = true } else { state.ownedRight = true }
                 swallow = true
             }
@@ -222,6 +229,24 @@ final class DragShiftModule {
         }
         return swallow ? nil : Unmanaged.passUnretained(event)
     }
+
+    /// The held modifiers are those of a trigger that takes a mouse button.
+    private static func isButtonCombination(_ state: TapState) -> Bool {
+        [state.move, state.resize].contains {
+            $0.enabled && $0.modifiers != 0 && $0.mouseButton != .none && state.flags == $0.cgFlags
+        }
+    }
+
+    /// Main thread: whether a click now would land on a surface that owns the mouse.
+    private func refreshSurfaceBlock() {
+        let blocked = Self.surfaceIsUp
+        lock.lock()
+        state.surfaceBlocked = blocked
+        lock.unlock()
+    }
+
+    /// One of AltSpace's surfaces, or the native Mission Control / App Exposé, is on screen.
+    private static var surfaceIsUp: Bool { AltSpaceSurfaces.anyVisible || WindowAX.nativeOverviewIsUp }
 
     /// A trigger that needs this button and whose modifiers are held right now.
     private static func buttonTrigger(in state: TapState, left: Bool) -> Kind? {
@@ -343,7 +368,8 @@ final class DragShiftModule {
     }
 
     private func begin(_ kind: Kind, at point: CGPoint) -> Session? {
-        guard let window = WindowAX.window(at: point), WindowAX.isManageable(window),
+        // Never under an overview (ours or the native one), never a native full-screen window.
+        guard !Self.surfaceIsUp, let window = WindowAX.window(at: point), WindowAX.isManageable(window),
               !DragShiftSettings.shared.isIgnored(bundleID: window.bundleID),
               !WindowAX.isFullscreen(window),
               let frame = WindowAX.frame(of: window) else { return nil }

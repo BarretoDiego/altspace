@@ -52,7 +52,10 @@ final class LaunchpadSurface {
         if isVisible { close() } else { show() }
     }
 
-    func show() {
+    /// `takeKeyboard: false` draws it at once but leaves the keyboard where it is, for the moment a
+    /// native Apps panel is still being closed with Escape (`MissionControlOverlay`); that caller
+    /// then hands the keyboard over with `takeKeyboard()`.
+    func show(takeKeyboard: Bool = true) {
         guard panel == nil else { return }
         guard isEnabled else {
             HotkeyLog.write("launchpad: ignored — module is off")
@@ -109,8 +112,12 @@ final class LaunchpadSurface {
 
         panel.setFrame(frame, display: true)
         panel.alphaValue = 0
-        NSApp.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        if takeKeyboard {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
         if panel.frame != frame {
             HotkeyLog.write("launchpad: frame drift \(panel.frame) != \(frame), fixing")
             panel.setFrame(frame, display: true)
@@ -118,7 +125,7 @@ final class LaunchpadSurface {
         // Lay the SwiftUI tree out now and put the caret in the search field synchronously, so
         // the keys typed right after the shortcut are not lost while SwiftUI settles its focus.
         hosting.layoutSubtreeIfNeeded()
-        focusSearchField()
+        if takeKeyboard { focusSearchField() }
 
         NSAnimationContext.runAnimationGroup { context in
             context.duration = style.motion.duration(0.16)
@@ -129,6 +136,14 @@ final class LaunchpadSurface {
         HotkeyLog.write("launchpad: open screen=\(screen.localizedName) "
                         + "grid=\(metrics.columns)x\(metrics.rows) icon=\(Int(metrics.iconSize)) "
                         + "apps=\(model.apps.count)")
+    }
+
+    /// The second half of `show(takeKeyboard: false)`. Does nothing once it was closed.
+    func takeKeyboard() {
+        guard let panel, !panel.isKeyWindow else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        focusSearchField()
     }
 
     func close() {
@@ -236,6 +251,7 @@ final class LaunchpadSurface {
 
     private func installMonitors() {
         if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            if MissionControlOverlay.isSynthetic(event) { return nil }
             guard let self, self.isVisible, event.window === self.panel else { return event }
             return self.handleKey(event) ? nil : event
         }) { monitors.append(keys) }

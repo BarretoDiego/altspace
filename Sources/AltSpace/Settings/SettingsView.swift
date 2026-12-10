@@ -350,6 +350,7 @@ private struct ModulesSettingsView: View {
     @State private var states: [FeatureModule: Bool] = Self.readStates()
     @State private var areas: [NativeTakeover.Area: Bool] = Self.readAreas()
     @State private var owned: Set<NativeTakeover.Area> = Set(NativeTakeover.status.owned)
+    @State private var kept: Set<NativeTakeover.Area> = NativeTakeover.keptAreas
     @State private var namesStrip = MissionControlOverlay.enabled
 
     var body: some View {
@@ -398,7 +399,7 @@ private struct ModulesSettingsView: View {
 
                     SettingsDivider()
                     SettingsToggleRow("Show Space names in Mission Control",
-                                      detail: "A strip of names over Apple's own Mission Control, for when it still opens (an area above is left with macOS).",
+                                      detail: "A strip of names over Apple's own Mission Control when AltSpace does not replace it: the takeover is off, or the Spaces overview module is off.",
                                       isOn: Binding(get: { namesStrip },
                                                     set: { MissionControlOverlay.enabled = $0; namesStrip = $0 }))
                 }
@@ -406,11 +407,24 @@ private struct ModulesSettingsView: View {
         }
     }
 
+    /// The area toggles only decide whether macOS's own trigger is turned off; while the
+    /// takeover is on, the Mission Control / App Exposé a kept trigger opens is still replaced.
     private func areaDetail(_ area: NativeTakeover.Area, takeover: Bool) -> String {
         guard takeover else { return "Stays with macOS while the takeover is off." }
-        guard areas[area] ?? false else { return "Stays with macOS." }
-        return owned.contains(area) ? "Taken over now; given back when AltSpace quits."
-                                    : "Nothing to take over right now (already off, or its module is off)."
+        let replaced = "What it opens is still replaced by AltSpace's (when that module is on)."
+        guard areas[area] ?? false else {
+            return area == .windowTiling
+                ? "macOS keeps its edge tiling and drag to top; Snap leaves those drags to macOS."
+                : "macOS keeps this trigger. \(replaced)"
+        }
+        if kept.contains(area) {
+            return "Some of it you turned back on in System Settings: that stays yours. \(replaced) "
+                + "Switch the area off and on to hand it over again."
+        }
+        if owned.contains(area) { return "Turned off in macOS now; given back exactly when AltSpace quits." }
+        return area == .windowTiling
+            ? "Nothing to turn off right now (already off in macOS, or Snap and the Spaces overview are off)."
+            : "Nothing to turn off right now (already off in macOS, or its module is off)."
     }
 
     private func binding(_ module: FeatureModule) -> Binding<Bool> {
@@ -461,6 +475,7 @@ private struct ModulesSettingsView: View {
         states = Self.readStates()
         areas = Self.readAreas()
         owned = Set(NativeTakeover.status.owned)
+        kept = NativeTakeover.keptAreas
         namesStrip = MissionControlOverlay.enabled
     }
 
@@ -631,6 +646,9 @@ private struct ShortcutsSettingsView: View {
         guard item.enabled else { return nil }
         if failed.contains(item.id) {
             return ("Not registered: another app already uses this combination.", .warning)
+        }
+        if DeadKeys.skipsByDefault(item, isDeadKey: DeadKeys.isDeadKey) {
+            return ("Off on this keyboard layout: \(item.display) types accents here. Record it again to use it anyway.", .info)
         }
         if let action = store.snapOverride(for: item.id) {
             return ("Snap’s “\(action.title)” uses this combination while Snap is on.", .warning)

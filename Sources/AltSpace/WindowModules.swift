@@ -8,8 +8,13 @@ import Combine
 /// Snap defaults ON: tiling is the module people expect to work out of the box, and a first
 /// launch that does nothing reads as broken. On that first launch Rectangle's preferences are
 /// imported (read-only — Rectangle's own defaults are never written) so the person keeps their
-/// shortcuts, gaps and snap areas; the Settings screen still shows the "Rectangle is running"
-/// conflict and offers to quit it. Drag still defaults OFF.
+/// shortcuts, gaps and snap areas. Drag still defaults OFF.
+///
+/// Never two window managers at once: while Rectangle (Snap) or Swift Shift (Drag) runs, the
+/// matching module does not act. Turning it on is refused (the Modules page offers to quit the
+/// other app); a module that is already on — or comes on at launch — is *paused*: no hot keys,
+/// no drag tracking, no event tap, until the other app quits, then it resumes by itself. The
+/// pause is never stored: the saved flag stays the person's choice.
 ///
 /// Lead wiring: call `WindowModules.shared.start()` once at launch (after Accessibility is
 /// known), and set `SnapModule.onChange` to re-register Carbon hot keys.
@@ -22,6 +27,8 @@ final class WindowModules: ObservableObject {
     private static let swiftShiftImportedKey = "modules.drag.importedSwiftShift"
 
     static let rectangleBundleID = "com.knollsoft.Rectangle"
+    /// Rectangle Pro: same shortcuts and drags as Rectangle.
+    static let rectangleProBundleID = "com.knollsoft.Hookshot"
     static let swiftShiftBundleID = "com.pablopunk.Swift-Shift"
 
     enum Module: String, Identifiable {
@@ -31,10 +38,41 @@ final class WindowModules: ObservableObject {
         var competitorBundleID: String {
             self == .snap ? WindowModules.rectangleBundleID : WindowModules.swiftShiftBundleID
         }
+        /// Every app that answers the same keys and drags (detection only; import reads Rectangle).
+        var competitorBundleIDs: [String] {
+            self == .snap ? [WindowModules.rectangleBundleID, WindowModules.rectangleProBundleID]
+                          : [WindowModules.swiftShiftBundleID]
+        }
     }
 
+    /// What a module does right now, from the saved switch and whether its competitor runs.
+    enum RunState: Equatable {
+        case off, on, paused
+
+        static func of(enabled: Bool, competitorRunning: Bool) -> RunState {
+            guard enabled else { return .off }
+            return competitorRunning ? .paused : .on
+        }
+
+        /// Turning a module on is refused while its competitor runs.
+        static func canTurnOn(competitorRunning: Bool) -> Bool { !competitorRunning }
+    }
+
+    /// The person's switches (saved). What actually runs is `snapActive` / `dragActive`.
     @Published private(set) var snapEnabled: Bool
     @Published private(set) var dragEnabled: Bool
+    /// Modules whose competitor is running now (kept current from the running-apps list).
+    @Published private(set) var competitorsRunning: Set<Module> = []
+    /// macOS tiling as last read (at launch, per Snap drag, when Settings asks).
+    @Published private(set) var nativeTiling = NativeTiling.State.allOff
+
+    var snapActive: Bool { runState(.snap) == .on }
+    var dragActive: Bool { runState(.drag) == .on }
+
+    func runState(_ module: Module) -> RunState {
+        RunState.of(enabled: module == .snap ? snapEnabled : dragEnabled,
+                    competitorRunning: competitorsRunning.contains(module))
+    }
     /// Summary of the most recent automatic or manual import, for the settings view.
     @Published var lastImportSummary: String?
     /// Imported Rectangle shortcuts that use a combination AltSpace itself also uses (stock
@@ -43,12 +81,51 @@ final class WindowModules: ObservableObject {
     @Published var lastImportCollisions: [SnapRectangleImport.Collision] = []
 
     private var started = false
+    private var runningAppsObservation: NSKeyValueObservation?
 
     private init() {
         let defaults = UserDefaults.standard
         snapEnabled = Self.initialSnapEnabled(defaults)
         dragEnabled = defaults.bool(forKey: Self.dragKey)
+        competitorsRunning = Self.readCompetitors()
+        // KVO on the running-apps list also covers menu-bar-only apps such as Rectangle, which
+        // launch/terminate notifications do not reliably report.
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: []) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refreshCompetitors() }
+        }
     }
+
+    private static func readCompetitors() -> Set<Module> {
+        Set([Module.snap, .drag].filter { module in
+            module.competitorBundleIDs.contains { id in
+                NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+            }
+        })
+    }
+
+    /// Re-reads which competitors run; pauses or resumes the affected modules.
+    func refreshCompetitors() {
+        let now = Self.readCompetitors()
+        guard now != competitorsRunning else { return }
+        let before = (snap: snapActive, drag: dragActive)
+        competitorsRunning = now
+        guard started, before != (snap: snapActive, drag: dragActive) else { return }
+        if before.snap != snapActive {
+            NSLog("AltSpace: Snap \(snapActive ? "resumed" : "paused while Rectangle runs")")
+        }
+        if before.drag != dragActive {
+            NSLog("AltSpace: Drag \(dragActive ? "resumed" : "paused while Swift Shift runs")")
+        }
+        start()
+        SnapModule.notifyChange()
+    }
+
+    /// Publishes the tiling state Snap just read (only when it changed).
+    func noteNativeTiling(_ state: NativeTiling.State) {
+        if state != nativeTiling { nativeTiling = state }
+    }
+
+    func refreshNativeTiling() { noteNativeTiling(NativeTiling.read()) }
 
     /// Snap is on unless the person turned it off. On a machine that never ran AltSpace there is
     /// no stored flag: it starts on when Rectangle's preferences can be inherited or when no
@@ -71,6 +148,7 @@ final class WindowModules: ObservableObject {
             }
             DragShiftSettings.shared.onChange = { DragShiftModule.shared.update() }
             importRectanglePreferencesIfNeeded()
+            refreshNativeTiling()
         }
         SnapAreaTracker.shared.update()
         DragShiftModule.shared.update()
@@ -109,9 +187,12 @@ final class WindowModules: ObservableObject {
 
     /// Turn Snap on/off. The first time it is turned on and Rectangle's preferences exist, they
     /// are imported automatically (shortcuts, gaps, repeat mode, snap areas, ignored apps…).
+    /// Refused while Rectangle runs: `snapEnabled` stays false and the caller offers to quit it.
     func setSnap(_ on: Bool) {
         guard on != snapEnabled else { return }
         if on {
+            refreshCompetitors()
+            guard RunState.canTurnOn(competitorRunning: competitorsRunning.contains(.snap)) else { return }
             importRectanglePreferencesIfNeeded()
         }
         snapEnabled = on
@@ -121,8 +202,13 @@ final class WindowModules: ObservableObject {
     }
 
     /// Turn Drag on/off; the first time, Swift Shift's preferences are imported when present.
+    /// Refused while Swift Shift runs, like `setSnap`.
     func setDrag(_ on: Bool) {
         guard on != dragEnabled else { return }
+        if on {
+            refreshCompetitors()
+            guard RunState.canTurnOn(competitorRunning: competitorsRunning.contains(.drag)) else { return }
+        }
         if on, !UserDefaults.standard.bool(forKey: Self.swiftShiftImportedKey), DragShiftImport.preferencesExist {
             let report = DragShiftImport.run()
             UserDefaults.standard.set(true, forKey: Self.swiftShiftImportedKey)
@@ -137,7 +223,9 @@ final class WindowModules: ObservableObject {
     // MARK: Competitors
 
     func runningCompetitor(for module: Module) -> NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: module.competitorBundleID).first
+        module.competitorBundleIDs.lazy
+            .compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first { !$0.isTerminated } }
+            .first
     }
 
     func competitorInstalled(for module: Module) -> Bool {

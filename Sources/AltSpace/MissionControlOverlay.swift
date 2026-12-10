@@ -50,8 +50,11 @@ final class MissionControlOverlay {
         set { UserDefaults.standard.set(Double(newValue), forKey: "MissionControlOverlay.topInset") }
     }
 
-    /// When true, AltSpace owns the gesture: the native Mission Control / App Exposé is dismissed
-    /// the moment it appears and the hooks below open ours instead.
+    /// When true, AltSpace replaces Mission Control: the native Mission Control / App Exposé is
+    /// dismissed the moment it appears — whatever opened it (a corner, a gesture, a key, the MX
+    /// button) — and the hooks below open ours instead, as long as the module that draws ours is
+    /// on. The takeover's per-area toggles do not change this: they only decide whether macOS's
+    /// own trigger is switched off at the system level (`NativeTakeover`).
     ///
     /// There is exactly one switch behind this: the takeover module (`native.takeOver`), the same
     /// key the Modules page and "Disable native Mission Control" in Ajustes › General write. It
@@ -81,14 +84,23 @@ final class MissionControlOverlay {
     }
 
     /// F3/⌃↑ belong to AltSpace only while the replacement will actually open something. With the
-    /// overview module off the keys must reach the system instead of being swallowed.
+    /// overview module off the keys must reach the system instead of being swallowed. The
+    /// keyboard area does not enter into it: with it off macOS keeps ⌃↑ enabled, and the Mission
+    /// Control it would open is replaced anyway, so opening ours directly is the same result
+    /// without the flash.
     static var ownsNativeMissionControl: Bool {
-        replaceNative && FeatureModule.overview.isEnabled
+        replaceNative && FeatureModule.overview.isEnabled && AccessibilityWatch.shared.isTrusted
     }
 
     /// Same for ⌃↓: it is only worth taking over when Exposé can open.
     static var ownsNativeAppExpose: Bool {
-        replaceNative && FeatureModule.expose.isEnabled
+        replaceNative && FeatureModule.expose.isEnabled && AccessibilityWatch.shared.isTrusted
+    }
+
+    /// The Launchpad key and macOS 27's Apps panel (Dock icon, pinch gesture): ours while the
+    /// takeover is on and the Launchpad module can open.
+    static var ownsNativeLaunchpad: Bool {
+        replaceNative && FeatureModule.launchpad.isEnabled && AccessibilityWatch.shared.isTrusted
     }
 
     private static func hasConsumer(for kind: NativeKind) -> Bool {
@@ -116,6 +128,13 @@ final class MissionControlOverlay {
     /// `eventSourceUserData` stamped on the synthetic Escape that closes the native overlay, so an
     /// event tap can let it through instead of treating it as "close my panel".
     static let syntheticEventTag: Int64 = 0x414C_5453_5043   // "ALTSPC"
+
+    /// One of our own synthetic keys (the Escape meant for the native overlay). Local key
+    /// monitors of our surfaces swallow it: it must never close the surface that replaced the
+    /// native one, nor reach SwiftUI's cancel action behind the monitor.
+    static func isSynthetic(_ event: NSEvent) -> Bool {
+        event.cgEvent?.getIntegerValueField(.eventSourceUserData) == syntheticEventTag
+    }
 
     /// Minimum time between two replacements, and between a dismissal and the next detection.
     static let debounce: TimeInterval = 0.45
@@ -180,6 +199,7 @@ final class MissionControlOverlay {
         hideAll()
         destroyPanels()
         replaceState = .idle
+        leftToSystem = nil
     }
 
     /// Whether the probe has a reason to run right now.
@@ -198,6 +218,7 @@ final class MissionControlOverlay {
             stopTimer()
             hideAll()
             replaceState = .idle
+            leftToSystem = nil
         }
     }
 
@@ -214,11 +235,30 @@ final class MissionControlOverlay {
     private func handleNative(_ kind: NativeKind?, now: TimeInterval) {
         switch replaceState {
         case .idle:
-            guard let kind else { return }
+            guard let kind else {
+                leftToSystem = nil
+                return
+            }
+            // A native overlay we left alone is still up, or closing (a closing Mission Control
+            // shows its shield without the bar for a frame or two: not an App Exposé).
+            guard leftToSystem == nil else { return }
+            // Never Escape during a mouse drag: a window dragged to the top of the screen opens
+            // Mission Control, and replacing it under the drag would drop the window mid-move.
+            // That appearance stays the system's (the person is using it to place the window).
+            guard !Self.leftMouseDown else {
+                leaveToSystem(kind, because: "seen during a mouse drag")
+                return
+            }
+            // Without Accessibility the Escape cannot be posted: ours would open on top of the
+            // native one, which keeps the keyboard.
+            guard AccessibilityWatch.shared.isTrusted else {
+                leaveToSystem(kind, because: "seen without Accessibility")
+                return
+            }
             // Never dismiss a native surface we are not going to replace: that is how F3/⌃↑ used
             // to end up dead (`replaceNative` on, the module that shows ours off).
             guard Self.hasConsumer(for: kind) else {
-                HotkeyLog.write("native \(kind.rawValue) seen but its module is off: left to the system")
+                leaveToSystem(kind)
                 return
             }
             guard now - lastReplacementAt >= Self.debounce else { return }
@@ -231,7 +271,15 @@ final class MissionControlOverlay {
                 let confirmed = self.probe()
                 let at = ProcessInfo.processInfo.systemUptime
                 self.replaceState = .idle
-                guard let confirmedKind = confirmed.kind else { return }
+                guard let confirmedKind = Self.classify(first: kind, second: confirmed.kind) else { return }
+                guard Self.hasConsumer(for: confirmedKind) else {
+                    self.leaveToSystem(confirmedKind)
+                    return
+                }
+                guard !Self.leftMouseDown else {
+                    self.leaveToSystem(confirmedKind, because: "seen during a mouse drag")
+                    return
+                }
                 self.respond(to: confirmedKind, now: at)
             }
         case .confirming:
@@ -242,11 +290,110 @@ final class MissionControlOverlay {
                 if now - at >= Self.debounce { replaceState = .idle }
                 return
             }
-            if !retried, now - at > 1.5, Self.dismissNativeImmediately {
+            // Retry only once none of ours is up: with ours key, the Escape would land on ours.
+            // A native overlay left under ours is dismissed here as soon as ours closes.
+            if !retried, now - at > 1.5, Self.dismissNativeImmediately, !AltSpaceSurfaces.anyVisible {
                 postEscape()
                 replaceState = .handled(handledKind, at: at, retried: true)
                 HotkeyLog.write("native \(handledKind.rawValue) still up after 1.5 s; Escape retried")
             }
+        }
+    }
+
+    // MARK: - Apps panel (Launchpad on macOS 27)
+
+    /// macOS 27 has no Launchpad: the Dock's Apps icon, the pinch gesture and the Launchpad key
+    /// open Spotlight's "Applications" panel, drawn by the Siri process (Apps.app itself never
+    /// runs: measured, no process and no launch notification). It is a mid-size window at
+    /// Spotlight's level; the ordinary Spotlight search is a 57 pt bar that turns into a
+    /// screen-sized host once results show, so neither ever matches.
+    private static let appsPanelOwners: Set<String> = ["Siri", "Spotlight"]
+    private static let appsPanelLayer = 23
+
+    /// Pure, for the self-test: the 844×577 Apps panel, not the search bar nor its full-screen host.
+    static func isAppsPanel(_ rect: CGRect, screens: [CGRect]) -> Bool {
+        guard rect.width >= 700, rect.height >= 400 else { return false }
+        let centre = CGPoint(x: rect.midX, y: rect.midY)
+        // Quartz y runs down from the primary's top; only the sizes matter for this test.
+        let screen = screens.first { CGRect(x: $0.minX, y: 0, width: $0.width, height: .infinity).contains(centre) }
+            ?? screens.first
+        guard let screen else { return false }
+        return rect.width < screen.width * 0.9 && rect.height < screen.height * 0.85
+    }
+
+    private enum AppsPanelState: Equatable {
+        case absent
+        case seen
+        /// Escape posted; ours opens once every Spotlight surface is gone.
+        case dismissing(since: TimeInterval, lastEscape: TimeInterval, escapes: Int)
+        /// Ours is open (or the panel was the system's): wait for Spotlight to be gone.
+        case done
+    }
+    private var appsPanelState: AppsPanelState = .absent
+
+    /// Once per appearance: confirmed on two probes (~120 ms), then closed with the tagged
+    /// Escape. Measured on macOS 27: an Escape on the Apps panel only steps back to the Spotlight
+    /// search bar, and a second one on that bar closes it (its full-screen host lingers ~400 ms).
+    /// So exactly one more Escape once the bar shows (never more: a spare one would reach the app
+    /// in front), and our Launchpad opens right after it, never before: it must not take the
+    /// keyboard from under that Escape. It is drawn at once, though, without the keyboard.
+    /// Left alone when ours would not open (module or takeover off, no Accessibility) or under a
+    /// mouse drag.
+    private func handleAppsPanel(_ probe: Probe, now: TimeInterval) {
+        switch appsPanelState {
+        case .absent:
+            if probe.appsPanel != nil { appsPanelState = .seen }
+        case .seen:
+            guard let rect = probe.appsPanel else { appsPanelState = .absent; return }
+            let size = "\(Int(rect.width))x\(Int(rect.height))"
+            guard Self.ownsNativeLaunchpad, !Self.leftMouseDown else {
+                appsPanelState = .done
+                HotkeyLog.write("native apps panel \(size): left to the system")
+                return
+            }
+            postEscape()
+            appsPanelState = .dismissing(since: now, lastEscape: now, escapes: 1)
+            HotkeyLog.write("native apps panel \(size) detected → replacing with Launchpad")
+            // Drawn at once over the panel; the keyboard stays with Spotlight for the Escapes.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { LaunchpadSurface.shared.show(takeKeyboard: false) }
+        case let .dismissing(since, lastEscape, escapes):
+            // After the second Escape the bar is closing (its host fades for up to ~1 s): ours can
+            // open as soon as that Escape has been delivered.
+            let closing = escapes == 2 && now - lastEscape >= 0.1
+            if !probe.spotlightUp || closing || now - since > 1.5 {
+                appsPanelState = .done
+                HotkeyLog.write(String(format: "native apps panel %@ after %d Escape(s), %.0f ms → Launchpad takes the keyboard",
+                                       probe.spotlightUp ? "closing" : "closed", escapes, (now - since) * 1000))
+                LaunchpadSurface.shared.takeKeyboard()
+            } else if escapes == 1, probe.spotlightBar {
+                postEscape()
+                appsPanelState = .dismissing(since: since, lastEscape: now, escapes: 2)
+            }
+        case .done:
+            if probe.appsPanel == nil { appsPanelState = .absent }
+        }
+    }
+
+    /// The native overlay that is up and not ours to replace (its module is off, or it opened
+    /// under a mouse drag). Logged once per appearance; cleared when it is seen gone.
+    private var leftToSystem: NativeKind?
+
+    private func leaveToSystem(_ kind: NativeKind, because reason: String = "seen but its module is off") {
+        leftToSystem = kind
+        HotkeyLog.write("native \(kind.rawValue) \(reason): left to the system")
+    }
+
+    private static var leftMouseDown: Bool { CGEventSource.buttonState(.combinedSessionState, button: .left) }
+
+    /// Two consecutive probes ~50 ms apart. The Spaces bar is positive evidence of Mission
+    /// Control; App Exposé (shield, no bar) needs both probes to agree — a bar that vanished
+    /// between them is a Mission Control closing, not an App Exposé opening. Pure, for the
+    /// self-test.
+    static func classify(first: NativeKind?, second: NativeKind?) -> NativeKind? {
+        switch second {
+        case nil: return nil
+        case .missionControl: return .missionControl
+        case .appExpose: return first == .appExpose ? .appExpose : nil
         }
     }
 
@@ -264,6 +411,8 @@ final class MissionControlOverlay {
             replaceState = .handled(kind, at: now, retried: false)
             hideAll()
             postEscape()
+            // Closing ours gives the keyboard back to the app that had it, after the Escape
+            // above has drained (it must never reach that app).
             if closing { AltSpaceSurfaces.closeAll() }
             HotkeyLog.write("native \(kind.rawValue) while ours is \(closing ? "up: both closed" : "just closed: native dismissed")")
             return
@@ -359,12 +508,16 @@ final class MissionControlOverlay {
         if AltSpaceSurfaces.anyVisible { oursLastSeenAt = now }
 
         // Replacement is independent from drawing the name strip: the strip is off by default,
-        // the takeover is on.
+        // the takeover is on. A Mission Control we replace has nothing to label; one we leave to
+        // the system (the overview module is off) still gets the strip below.
         if Self.replaceNative {
             if now < suppressedUntil { hideAll(); return }
+            handleAppsPanel(probe, now: now)
             handleNative(probe.kind, now: now)
-            hideAll()
-            return
+            if probe.kind.map(Self.hasConsumer) ?? true {
+                hideAll()
+                return
+            }
         }
         guard probe.isMissionControl else {
             hideAll()
@@ -430,6 +583,12 @@ final class MissionControlOverlay {
         var hasShield: Bool
         /// Spaces bar rects in Quartz global coordinates (origin top-left of the main display).
         var bars: [CGRect]
+        /// macOS 27's Apps panel (what Launchpad became), if it is up.
+        var appsPanel: CGRect? = nil
+        /// Any Spotlight surface (Apps panel, search bar, its results host) on screen.
+        var spotlightUp = false
+        /// The bare Spotlight search bar (what an Escape on the Apps panel steps back to).
+        var spotlightBar = false
 
         var isMissionControl: Bool { hasShield && !bars.isEmpty }
         /// Shield + Spaces bar = Mission Control; shield alone = App Exposé.
@@ -461,10 +620,23 @@ final class MissionControlOverlay {
         let ourPID = ProcessInfo.processInfo.processIdentifier
         var shields: [CGRect] = []
         var bars: [CGRect] = []
+        var appsPanel: CGRect?
+        var spotlightUp = false
+        var spotlightBar = false
+        let screenFrames = NSScreen.screens.map(\.frame)
         for info in list {
             let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
             // Our own surfaces never count as native evidence.
             if pid == ourPID { continue }
+            if let owner = info[kCGWindowOwnerName as String] as? String, Self.appsPanelOwners.contains(owner),
+               (info[kCGWindowLayer as String] as? NSNumber)?.intValue == Self.appsPanelLayer,
+               let dict = info[kCGWindowBounds as String] as? NSDictionary,
+               let rect = CGRect(dictionaryRepresentation: dict) {
+                spotlightUp = true
+                if rect.height < 120 { spotlightBar = true }
+                if appsPanel == nil, Self.isAppsPanel(rect, screens: screenFrames) { appsPanel = rect }
+                continue
+            }
             guard let owner = info[kCGWindowOwnerName as String] as? String,
                   Self.overlayOwners.contains(owner),
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
@@ -490,7 +662,7 @@ final class MissionControlOverlay {
         let hasShield = NSScreen.screensHaveSeparateSpaces
             ? !screens.isEmpty && screenSized.count >= screens.count
             : !screenSized.isEmpty
-        let result = Probe(hasShield: hasShield, bars: hasShield ? bars : [])
+        let result = Probe(hasShield: hasShield, bars: hasShield ? bars : [], appsPanel: appsPanel, spotlightUp: spotlightUp, spotlightBar: spotlightBar)
         lastProbe = result
         lastProbeAt = now
         return result

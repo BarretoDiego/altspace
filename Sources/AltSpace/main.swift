@@ -1,8 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import SwiftUI
+import Carbon.HIToolbox
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var retryTimer: Timer?
+    /// Shortcuts left to typing because the layout makes them a dead key (see `DeadKeys`).
+    private var accentSkipped: Set<String> = []
     private let model = SpacesModel.shared
     private var signalSources: [DispatchSourceSignal] = []
     private var secondLaunchObserver: NSObjectProtocol?
@@ -53,6 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         StatusItemController.shared.onOpenSettings = { SettingsWindow.shared.show() }
         LaunchpadSurface.shared.onOpenSettings = { SettingsWindow.shared.show(section: "launchpad") }
+        // Scan the apps once now (off main), so the first Launchpad never opens on an empty grid.
+        if FeatureModule.launchpad.isEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { LaunchpadSurface.shared.model.refreshCatalog() }
+        }
         EnvironmentMenu.shared.onOpenSettings = { SettingsWindow.shared.show(section: "environments") }
         StatusItemController.shared.start()
         CommandRouter.shared.install()
@@ -72,17 +79,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { Panels.shared.showSetup() }
         }
 
-        if !HotKeys.shared.isTrusted {
-            HotKeys.shared.requestAccess()
-            // A tap can only be installed once Accessibility is granted.
-            retryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                guard HotKeys.shared.isTrusted else { return }
-                WindowModules.shared.start()
-                self?.registerHotKeys()
-                self?.retryTimer?.invalidate()
-                self?.retryTimer = nil
-            }
-        }
+        if !HotKeys.shared.isTrusted { HotKeys.shared.requestAccess() }
+        // Granted after launch, revoked in System Settings, granted again: the taps and the
+        // takeover follow the permission instead of staying installed and dead.
+        AccessibilityWatch.shared.onChange = { [weak self] trusted in self?.accessibilityChanged(trusted) }
+        AccessibilityWatch.shared.start()
+        // ⌥` is an accent on some layouts and not on others: switching layouts re-decides it.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(inputSourceChanged(_:)),
+            name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
+            suspensionBehavior: .deliverImmediately)
 
         TimeTracker.shared.start()
         MissionControlOverlay.shared.start()
@@ -147,6 +153,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return works
     }
 
+    /// No permission: every tap goes (an untrusted tap is dead, or worse) and the native Mission
+    /// Control keys go back to macOS, since nothing of ours could answer ⌃↑/⌃↓ through a tap.
+    /// Carbon hot keys need no permission and stay. With it back, everything is retaken.
+    private func accessibilityChanged(_ trusted: Bool) {
+        if trusted {
+            HotkeyLog.write("accessibility granted: taps and the takeover come back")
+            HotKeys.shared.stop()          // a tap that lived through the revocation may be dead
+            NativeTakeover.takeOver()
+        } else {
+            HotkeyLog.write("accessibility revoked: taps removed, native Mission Control keys given back")
+            HotKeys.shared.stop()
+            SwitcherController.shared.dropTap()
+            NativeTakeover.restore()
+        }
+        WindowModules.shared.start()       // Drag's tap follows the grant (DragShiftModule.update)
+        registerHotKeys()
+    }
+
+    @objc private func inputSourceChanged(_ notification: Notification) {
+        let now = currentAccentSkips()
+        guard now != accentSkipped else { return }
+        HotkeyLog.write("input source changed: shortcuts left to accents now \(now.sorted())")
+        registerHotKeys()
+    }
+
+    /// Main thread (TIS).
+    private func currentAccentSkips() -> Set<String> {
+        Set(ShortcutStore.shared.items.filter { $0.enabled && DeadKeys.skipsByDefault($0, isDeadKey: DeadKeys.isDeadKey) }.map(\.id))
+    }
+
+    /// Ids registered under another shortcut's module rule (the variants of one feature).
+    private static func moduleOwnerID(_ id: String) -> String {
+        switch id {
+        case "switcherReverse": return "switcher"
+        default: return id
+        }
+    }
+
     /// Used by --doctor: registration happens before the run loop in that mode.
     func registerShortcutsForDiagnostics() { registerHotKeys() }
 
@@ -159,62 +203,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         carbon.append(contentsOf: SnapModule.customBindings())
         var tap: [HotKeys.Binding] = []
         let overridden = SnapModule.overriddenAltSpaceShortcutIDs()
+        accentSkipped = currentAccentSkips()
+
+        /// A tap binding. On one of the system's Mission Control keys (⌃↑ ⌃↓, off while we
+        /// hold them) it gets a Carbon twin: with Secure Event Input on (password
+        /// fields, Terminal's Secure Keyboard Entry) the tap sees no keyDown and nothing would
+        /// answer the key, while a Carbon hot key still fires. The tap sits upstream and eats the
+        /// press when it sees it; the twin also checks `firedRecently`, so one press fires once.
+        func claim(_ shortcut: Shortcut, repeats: Bool = false, _ action: @escaping (CGEventFlags) -> Void) {
+            tap.append(.init(keyCode: CGKeyCode(shortcut.keyCode), flags: shortcut.cgFlags, id: shortcut.id,
+                             allowsRepeat: repeats, action: action))
+            guard NativeKeys.symbolicSlot(keyCode: shortcut.keyCode, carbonFlags: shortcut.carbonFlags) != nil else { return }
+            let id = shortcut.id, flags = shortcut.cgFlags
+            carbon.append(.init(keyCode: shortcut.keyCode, carbonModifiers: shortcut.carbonFlags,
+                                id: "\(id) (secure input)") {
+                guard !HotKeys.shared.firedRecently(id) else { return }
+                HotkeyLog.write("carbon twin fired id=\(id) (the tap did not see the press)")
+                action(flags)
+            })
+        }
 
         for shortcut in ShortcutStore.shared.items where shortcut.enabled && !overridden.contains(shortcut.id)
-            && FeatureModules.allows(shortcutID: shortcut.id) {
+            && FeatureModules.allows(shortcutID: Self.moduleOwnerID(shortcut.id)) {
+            // macOS still answers this key itself (takeover area off, given back, turned on again
+            // by the person): taking it too would fire both, or kill theirs.
+            guard NativeKeys.mayClaim(keyCode: shortcut.keyCode, carbonFlags: shortcut.carbonFlags,
+                                      systemEnabled: NativeKeys.systemEnabled) else { continue }
+            if accentSkipped.contains(shortcut.id) {
+                HotkeyLog.write("shortcut \(shortcut.id) (\(shortcut.display)) left to typing: an accent key on this layout")
+                continue
+            }
             let keyCode = shortcut.keyCode
             switch shortcut.id {
             case "switcher":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
+                claim(shortcut, repeats: true) { flags in
                     SwitcherController.shared.begin(.windows, holdModifiers: flags, modifiersDown: true)
-                })
+                }
             case "switcherReverse":
-                // Owned by the switcher module even before FeatureModules lists this id.
-                guard FeatureModules.allows(shortcutID: "switcher") else { break }
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
+                claim(shortcut, repeats: true) { flags in
                     SwitcherController.shared.begin(.windows, reverse: true, holdModifiers: flags, modifiersDown: true)
-                })
+                }
             case "switcherCommand":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
+                claim(shortcut, repeats: true) { flags in
                     SwitcherController.shared.begin(.apps, holdModifiers: flags, modifiersDown: true)
-                })
+                }
             case "switcherCommandReverse":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
+                claim(shortcut, repeats: true) { flags in
                     SwitcherController.shared.begin(.apps, reverse: true, holdModifiers: flags, modifiersDown: true)
-                })
+                }
             case "switcherSameApp":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
+                claim(shortcut, repeats: true) { flags in
                     SwitcherController.shared.begin(.sameApp, holdModifiers: flags, modifiersDown: true)
-                })
-            case "overviewControl":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
+                }
+            case "overviewControl", "overview":
+                claim(shortcut, repeats: true) { flags in
                     Panels.shared.beginOrAdvanceHold(.overview)
                     // Commit on release, including a release that happened before main got here.
                     HoldWatch.shared.watch(flags, isHolding: { Panels.shared.isHolding },
                                            onRelease: { Panels.shared.commitHold() })
-                })
-            case "overview":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) { flags in
-                    Panels.shared.beginOrAdvanceHold(.overview)
-                    // Commit on release, including a release that happened before main got here.
-                    HoldWatch.shared.watch(flags, isHolding: { Panels.shared.isHolding },
-                                           onRelease: { Panels.shared.commitHold() })
-                })
+                }
             case "quickSwitch":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) { _ in
-                    Panels.shared.toggleQuickSwitch()
-                })
+                claim(shortcut) { _ in Panels.shared.toggleQuickSwitch() }
             case "appExpose":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) { _ in
-                    ExposeController.shared.toggle(.application(nil))
-                })
+                claim(shortcut) { _ in ExposeController.shared.toggle(.application(nil)) }
             case "exposeSpace":
                 carbon.append(.init(keyCode: keyCode, carbonModifiers: shortcut.carbonFlags) {
                     ExposeController.shared.toggle(.currentSpace)
@@ -236,13 +287,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.model.goBack()
                 })
             case "missionControlF3", "missionControlUp":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) { _ in
+                claim(shortcut) { _ in
                     if MissionControlOverlay.replaceNative { Panels.shared.toggleOverview() }
-                })
+                }
             case "launchpad":
                 carbon.append(.init(keyCode: keyCode, carbonModifiers: shortcut.carbonFlags) {
                     LaunchpadSurface.shared.toggle()
                 })
+            case "launchpadKey":
+                claim(shortcut) { _ in LaunchpadSurface.shared.toggle() }
             case "missionControlSurface":
                 carbon.append(.init(keyCode: keyCode, carbonModifiers: shortcut.carbonFlags) {
                     if MissionControlSurface.shared.isVisible { MissionControlSurface.shared.close() }
@@ -287,7 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switcher.ownsKeyboard
                 || event.getIntegerValueField(.eventSourceUserData) == MissionControlOverlay.syntheticEventTag
         }
-        HotKeys.shared.start(tap)
+        if AccessibilityWatch.shared.isTrusted { HotKeys.shared.start(tap) } else { HotKeys.shared.stop() }
     }
 
     /// "jump3" → 3, "jump0" → 10 (the tenth Space lives on the 0 key, like Spacepal).
@@ -386,7 +439,7 @@ if CommandLine.arguments.contains("--environments-selftest") {
 }
 
 if CommandLine.arguments.contains("--switcher-selftest") {
-    let result = SwitcherSelfTest.run(extra: SwitcherSelfTest.layoutChecks())
+    let result = SwitcherSelfTest.run(extra: SwitcherSelfTest.layoutChecks() + NativeCoexistenceSelfTest.checks())
     print(result.report)
     exit(result.passed ? 0 : 1)
 }

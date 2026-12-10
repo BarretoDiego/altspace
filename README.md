@@ -17,7 +17,7 @@ Todos os atalhos são **configuráveis** em Ajustes → Atalhos (com gravador de
 | Trocar de Space **sem animação/slide** | `⌃⌥1` … `⌃⌥0` | funciona |
 | Switcher de janelas (estilo AltTab, segura para ciclar) | `⌥Tab` e `⌘Tab` (`⌥⇧Tab` volta) | funciona |
 | Overview de Spaces, grade ou **modo nativo** | `⌃⌥Tab` | funciona |
-| Tomar o gesto do Mission Control | `F3`, `⌃↑` | funciona |
+| Tomar o gesto do Mission Control | tecla Mission Control (F3), `⌃↑` | funciona |
 | Nome, ícone e cor por Space, salvos localmente | — | funciona |
 | Buscar Space por nome, app ou título de janela no overview | digitar | funciona |
 | Renomear no lugar (double-click no nome) | — | funciona |

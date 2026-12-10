@@ -15,6 +15,10 @@ import AppKit
 /// has to leave every corner before the next one can fire. Nothing fires while any AltSpace
 /// surface is up, and a visit that began while one was up is spent — closing the overview with
 /// the pointer parked in the corner must not reopen it.
+///
+/// Watching pauses while the screens sleep, the session is switched away from and the screen is
+/// locked (a corner must never open anything behind the lock screen); on resume a pointer already
+/// parked in a corner does not count as a visit.
 final class HotCorners {
     static let shared = HotCorners()
 
@@ -69,31 +73,80 @@ final class HotCorners {
             spent = true
             return hit
         }
+
+        /// Watching (re)starts with the pointer already resting in `corner` (wake, unlock,
+        /// launch): that stay was not a move into the corner and must not fire.
+        mutating func begin(parkedIn corner: String?) {
+            self.corner = corner
+            spent = corner != nil
+        }
     }
 
     private(set) var corners: [Corner] = []
     private var timer: Timer?
     private var visit = Visit()
+    /// Why watching is paused now: "asleep", "session", "locked".
+    private var pausedBy: Set<String> = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
-    private init() {}
+    private init() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for (name, reason, paused) in [(NSWorkspace.screensDidSleepNotification, "asleep", true),
+                                       (NSWorkspace.screensDidWakeNotification, "asleep", false),
+                                       (NSWorkspace.sessionDidResignActiveNotification, "session", true),
+                                       (NSWorkspace.sessionDidBecomeActiveNotification, "session", false)] {
+            observers.append((workspace, workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setPaused(reason, paused)
+            }))
+        }
+        let distributed = DistributedNotificationCenter.default()
+        for (name, paused) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            observers.append((distributed, distributed.addObserver(forName: Notification.Name(name), object: nil,
+                                                                   queue: .main) { [weak self] _ in
+                self?.setPaused("locked", paused)
+            }))
+        }
+        if Self.screenLocked { pausedBy.insert("locked") }
+    }
 
     /// Called by `NativeTakeover` after every apply/restore with the corners it owns now.
     func update(_ owned: [Corner]) {
         guard owned != corners else { return }
         corners = owned
-        if corners.isEmpty {
-            timer?.invalidate()
-            timer = nil
+        updateTimer()
+        HotkeyLog.write("hot corners: watching \(corners.map { "\($0.position)=\($0.surface.rawValue)" }.joined(separator: " "))")
+    }
+
+    private func setPaused(_ reason: String, _ paused: Bool) {
+        let changed = paused ? pausedBy.insert(reason).inserted : pausedBy.remove(reason) != nil
+        guard changed else { return }
+        HotkeyLog.write("hot corners: \(paused ? "paused" : "resumed") (\(reason))")
+        updateTimer()
+    }
+
+    /// The pointer is sampled only while some corner is owned and nothing pauses it.
+    private func updateTimer() {
+        let needed = !corners.isEmpty && pausedBy.isEmpty
+        if needed, timer == nil {
             visit = Visit()
-        } else if timer == nil {
+            visit.begin(parkedIn: cornerUnderPointer())
             // Global `.mouseMoved` monitors proved unreliable here, so the pointer is sampled:
             // `NSEvent.mouseLocation` needs no permission and costs nothing.
             let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.sample() }
             timer.tolerance = 0.02
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
+        } else if !needed, timer != nil {
+            timer?.invalidate()
+            timer = nil
+            visit = Visit()
         }
-        HotkeyLog.write("hot corners: watching \(corners.map { "\($0.position)=\($0.surface.rawValue)" }.joined(separator: " "))")
+    }
+
+    /// The login window's lock screen is up (fast user switching, ⌃⌘Q, screen saver lock).
+    private static var screenLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
     }
 
     // MARK: - Watching the pointer
@@ -105,6 +158,8 @@ final class HotCorners {
                                  oursVisible: hit != nil && AltSpaceSurfaces.anyVisible,
                                  modifierHeld: { self.modifierHeld(Self.dockModifier($0)) })
         guard let fired, let corner = corners.first(where: { $0.position == fired }) else { return }
+        // Last guard, in case a lock notification was missed: nothing behind the lock screen.
+        guard !Self.screenLocked else { return }
         HotkeyLog.write("hot corner \(fired) → \(corner.surface.rawValue)")
         switch corner.surface {
         case .overview:

@@ -81,6 +81,8 @@ enum OverviewKeyboard {
     ]
 
     static func handle(_ event: NSEvent, close: () -> Void) -> Bool {
+        // The Escape that dismisses the native overlay is not the person's: swallow it.
+        if MissionControlOverlay.isSynthetic(event) { return true }
         // Create/remove-Space keys and its confirmation own Esc/Return while it is showing.
         if OverviewSpaceControls.handleKey(event) { return true }
         let model = SpacesModel.shared

@@ -65,6 +65,7 @@ final class DisplayLayoutKeeper {
     static let shared = DisplayLayoutKeeper()
 
     private var observers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var autosave: Timer?
     private var settleWork: DispatchWorkItem?
     private var saveWork: DispatchWorkItem?
@@ -127,13 +128,15 @@ final class DisplayLayoutKeeper {
                                             object: nil, queue: .main) { [weak self] _ in
             self?.scheduleSettle(reason: "displays changed")
         })
-        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification,
-                                            object: nil, queue: .main) { [weak self] _ in
+        // NSWorkspace posts these on its own centre only; on `.default` they never arrive.
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification,
+                                                        object: nil, queue: .main) { [weak self] _ in
             self?.scheduleSettle(reason: "woke up")
         })
         // A window moved by the user is worth keeping even if no display changed.
-        observers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
-                                            object: nil, queue: .main) { [weak self] _ in
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                                        object: nil, queue: .main) { [weak self] _ in
             self?.saveSoon()
         })
 
@@ -169,6 +172,8 @@ final class DisplayLayoutKeeper {
         EnvironmentManager.shared.stop()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        workspaceObservers.removeAll()
         autosave?.invalidate()
         autosave = nil
         settleWork?.cancel()
@@ -219,12 +224,16 @@ final class DisplayLayoutKeeper {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let signature = Self.signature()
-            if signature != self.lastSignature {
+            let changed = signature != self.lastSignature
+            if changed {
                 // A new arrangement: snapshot it so the next return to it has something to apply.
                 HotkeyLog.write("arrangement changed \(self.lastSignature ?? "-") → \(signature)")
                 self.lastSignature = signature
             }
             guard Preferences.restoreOnDisplayChange else { self.isSettling = false; return }
+            // Waking up on the same monitors leaves windows where they are, as macOS does; only a
+            // monitor change while asleep calls for the saved layout.
+            guard changed || reason != "woke up" else { self.isSettling = false; return }
             self.restoreCurrentArrangement(reason: reason)
         }
         settleWork = work

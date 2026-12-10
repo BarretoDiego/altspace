@@ -61,9 +61,12 @@ final class HotKeys {
     private var flagsHook: ((CGEventFlags) -> Void)?
     private var bypassHook: ((CGEvent) -> Bool)?
     private var tap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
     /// Keys whose keyDown we swallowed, so their keyUp is swallowed too and nothing leaks.
-    /// Only touched on the tap thread.
+    /// Under `lock`: `stop()` clears it from main.
     private var swallowed: Set<CGKeyCode> = []
+    /// Binding id → uptime of the last press the tap took for it (see `firedRecently`).
+    private var lastFired: [String: TimeInterval] = [:]
 
     private init() {}
 
@@ -116,9 +119,39 @@ final class HotKeys {
                                               callback: callback, userInfo: userInfo),
               let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
         else { return }
-        lock.withLock { tap = created }
+        lock.withLock {
+            tap = created
+            tapSource = source
+            swallowed.removeAll()
+        }
         EventTapThread.shared.add(source)
         CGEvent.tapEnable(tap: created, enable: true)
+    }
+
+    /// Takes the tap down for good (Accessibility revoked: a tap of an untrusted process is dead
+    /// weight at best). `start` installs a fresh one. Main thread; idempotent.
+    func stop() {
+        let (old, source) = lock.withLock { () -> (CFMachPort?, CFRunLoopSource?) in
+            defer {
+                tap = nil
+                tapSource = nil
+                swallowed.removeAll()
+            }
+            return (tap, tapSource)
+        }
+        if let old {
+            CGEvent.tapEnable(tap: old, enable: false)
+            CFMachPortInvalidate(old)
+        }
+        if let source { CFRunLoopSourceInvalidate(source) }
+    }
+
+    /// True when the tap took a press for `id` within `window` seconds. The Carbon twin of a tap
+    /// binding (Secure Input fallback, see `registerHotKeys`) asks this so one press never fires
+    /// twice, whichever path the system delivers it on. Any thread.
+    func firedRecently(_ id: String, within window: TimeInterval = 0.3) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        return lock.withLock { lastFired[id].map { now - $0 < window } ?? false }
     }
 
     /// Tap thread. Decides synchronously and never blocks: no logging, no AppKit, no main sync.
@@ -128,6 +161,8 @@ final class HotKeys {
             if let tap = lock.withLock({ tap }) { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        MainHeartbeat.shared.ping(now: now)
         let flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
         if type == .flagsChanged {
             if let hook = onFlagsChanged { DispatchQueue.main.async { hook(flags) } }
@@ -138,7 +173,7 @@ final class HotKeys {
         if type == .keyUp {
             // Swallow the release only for keys we actually took, so Tab/Space/digits
             // keep working normally everywhere else.
-            return swallowed.remove(code) != nil ? nil : Unmanaged.passUnretained(event)
+            return lock.withLock { swallowed.remove(code) != nil } ? nil : Unmanaged.passUnretained(event)
         }
         guard type == .keyDown else { return Unmanaged.passUnretained(event) }
         if isSuspended { return Unmanaged.passUnretained(event) }
@@ -146,7 +181,18 @@ final class HotKeys {
 
         let binding = lock.withLock { bindings.first { $0.keyCode == code && $0.flags == flags } }
         guard let binding else { return Unmanaged.passUnretained(event) }
-        swallowed.insert(code)
+        // Main is hung: whatever we queue would open nothing until it comes back, so ⌘Tab /
+        // ⌥Tab / ⌃↑ go to the system instead of into a dead end.
+        let stalled = MainHeartbeat.shared.stall(now: now)
+        if stalled > MainHeartbeat.openStall {
+            let ms = Int(stalled * 1000)
+            DispatchQueue.main.async { HotkeyLog.write("tap: main thread stalled \(ms)ms, \(binding.id) left to the system") }
+            return Unmanaged.passUnretained(event)
+        }
+        lock.withLock {
+            swallowed.insert(code)
+            lastFired[binding.id] = now
+        }
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if isRepeat && !binding.allowsRepeat {
             // Swallow the repeat so the system never sees half a gesture, but do not re-run.
@@ -157,6 +203,49 @@ final class HotKeys {
             binding.action(flags)
         }
         return nil
+    }
+}
+
+/// Whether the main thread is alive, as the event-tap threads see it, without ever blocking on it.
+///
+/// Ping/pong rather than a main-thread timer: a timer is coalesced by App Nap (a menu-bar app
+/// naps), and a late tick would read as a hang and hand ⌘Tab to the system while AltSpace is fine.
+/// Here only an unanswered request counts: every event a tap sees sends one hop to main (when
+/// none is pending), and main answers it the moment it runs. A request still pending after the
+/// threshold means main has not run for that long. False positives need main to really be busy.
+final class MainHeartbeat {
+    static let shared = MainHeartbeat()
+
+    /// A press that would *open* something passes to the system beyond this (NAT-11).
+    static let openStall: TimeInterval = 0.3
+    /// Keys typed inside an open switcher pass beyond this: brief stalls (thumbnails landing)
+    /// must not leak Tab to the native ⌘Tab, a frozen one must not eat the keyboard.
+    static let sessionStall: TimeInterval = 1.0
+
+    private let lock = NSLock()
+    private var pendingSince: TimeInterval?
+
+    private init() {}
+
+    /// Any thread. Cheap: at most one hop to main in flight.
+    func ping(now: TimeInterval) {
+        let send = lock.withLock { () -> Bool in
+            guard pendingSince == nil else { return false }
+            pendingSince = now
+            return true
+        }
+        guard send else { return }
+        DispatchQueue.main.async { [self] in lock.withLock { pendingSince = nil } }
+    }
+
+    /// How long main has left the oldest request unanswered (0 when it is keeping up). Any thread.
+    func stall(now: TimeInterval) -> TimeInterval {
+        Self.stall(pendingSince: lock.withLock { pendingSince }, now: now)
+    }
+
+    /// Pure: the decision the taps make, for the self-test.
+    static func stall(pendingSince: TimeInterval?, now: TimeInterval) -> TimeInterval {
+        pendingSince.map { max(0, now - $0) } ?? 0
     }
 }
 

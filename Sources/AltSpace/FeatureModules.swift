@@ -47,7 +47,7 @@ enum FeatureModule: String, CaseIterable, Identifiable {
         case .expose: return "This app's windows, this Space's windows or every window, laid out to pick from. Replaces App Exposé."
         case .spaceShortcuts: return "Next, previous, back, jump to Space 1–10 and send the front window there."
         case .transition: return "Scroll through the Spaces to the one you picked instead of the hard cut."
-        case .takeover: return "Turns off what opens Apple's Mission Control and App Exposé, and restores it exactly when AltSpace quits. While the overview or Exposé module is off, the keys that open it stay with the system."
+        case .takeover: return "Apple's Mission Control and App Exposé are replaced by AltSpace's whenever they open, and the triggers below are turned off in macOS. Everything is restored exactly when AltSpace quits. With the overview or Exposé module off, that one stays Apple's."
         case .snap: return "Shortcuts and screen-edge snapping, with a footprint showing where the window lands."
         case .drag: return "Hold modifiers to move or resize the window under the pointer."
         case .environments: return "Recognize the connected monitors and apply that setup's Spaces and window layout automatically."
@@ -60,7 +60,7 @@ enum FeatureModule: String, CaseIterable, Identifiable {
         case .overview: return ["overviewControl", "overview", "overviewO", "missionControlF3", "missionControlUp"].contains(id)
         case .quickSwitch: return id == "quickSwitch"
         case .missionControl: return id == "missionControlSurface"
-        case .launchpad: return id == "launchpad"
+        case .launchpad: return id == "launchpad" || id == "launchpadKey"
         case .switcher: return ["switcher", "switcherReverse", "switcherCommand", "switcherCommandReverse", "switcherSameApp", "findWindow"].contains(id)
         case .expose: return ["appExpose", "exposeSpace", "exposeAll"].contains(id)
         case .spaceShortcuts:
@@ -100,6 +100,8 @@ enum FeatureModule: String, CaseIterable, Identifiable {
             NativeTakeover.takeOver()
         case .snap:
             WindowModules.shared.setSnap(on)
+            // macOS's edge tiling is only taken (takeover area `windowTiling`) while Snap is on.
+            NativeTakeover.takeOver()
         case .drag:
             WindowModules.shared.setDrag(on)
         case .environments:
@@ -120,7 +122,10 @@ enum FeatureModules {
 
     /// False when the module that owns this shortcut is switched off — and, for the two
     /// Mission Control triggers, when AltSpace will not act on the key. A trigger that would be
-    /// swallowed without opening anything has to stay with the system.
+    /// swallowed without opening anything has to stay with the system. The takeover's areas are
+    /// not consulted here: they only decide whether macOS's own trigger is off. While macOS still
+    /// answers ⌃↑/⌃↓ (area off, kept by the person) the key is left to it (`NativeKeys.mayClaim`,
+    /// main.swift) and the Mission Control it opens is replaced (`MissionControlOverlay`).
     static func allows(shortcutID id: String) -> Bool {
         guard let module = FeatureModule.allCases.first(where: { $0.owns(shortcutID: id) }) else { return true }
         if !module.isEnabled {
@@ -141,6 +146,11 @@ enum FeatureModules {
                           ? "overview module is off"
                           : "the takeover is off, so the key belongs to the system")
             }
+            return allowed
+        case "launchpadKey":
+            // The Launchpad key opens macOS's Apps panel: only ours while the takeover is on.
+            let allowed = MissionControlOverlay.ownsNativeLaunchpad
+            if !allowed { diagnosed(id, "the takeover is off, so the Launchpad key belongs to the system") }
             return allowed
         default:
             return true

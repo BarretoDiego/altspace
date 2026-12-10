@@ -38,13 +38,16 @@ final class SpacesModel: ObservableObject {
     private init() {
         guard !Self.sampleMode else { return }
         refresh()
-        NotificationCenter.default.addObserver(
+        // NSWorkspace posts this on its own centre only; on `.default` it never arrived. The
+        // model itself is refreshed on every Space change by `StatusItemController`; this one
+        // only matters while a surface shows the cards: the windows on screen changed, so
+        // retarget its live previews (refreshed first: observer order is not guaranteed).
+        NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
+            guard let self, Self.surfaceVisible else { return }
             self.refresh()
-            // The windows on screen changed: retarget the live previews of an open surface.
-            if Self.surfaceVisible { self.prefetchThumbnails() }
+            self.prefetchThumbnails()
         }
         // Starts the warm-cache capture of windows as their apps lose focus.
         _ = Thumbnails.shared

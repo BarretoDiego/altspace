@@ -49,6 +49,7 @@ final class SwitcherController: NSObject {
 
     // Event tap (runs on EventTapThread)
     private var tap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
     private let tapState = TapState()
 
     /// What the tap thread needs to decide synchronously. Everything else stays on main.
@@ -647,7 +648,26 @@ final class SwitcherController: NSObject {
         }
         CGEvent.tapEnable(tap: created, enable: false)
         tap = created
+        tapSource = source
         EventTapThread.shared.add(source)
+    }
+
+    /// Accessibility was revoked: close any session and take the tap down for good. The next
+    /// session installs a fresh one once the permission is back (`start` → `installTapIfPossible`).
+    /// Main thread.
+    func dropTap() {
+        if isActive { teardown() }
+        tapState.lock.withLock {
+            tapState.swallowed.removeAll()
+            tapState.mouseDownSwallowed = false
+        }
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let tapSource { CFRunLoopSourceInvalidate(tapSource) }
+        tap = nil
+        tapSource = nil
     }
 
     /// Any thread.
@@ -669,6 +689,11 @@ final class SwitcherController: NSObject {
             return pass
         }
         let state = tapState
+        let now = ProcessInfo.processInfo.systemUptime
+        MainHeartbeat.shared.ping(now: now)
+        // Main frozen with a session open: every key would be eaten with nothing answering. Past
+        // `sessionStall` keys and clicks go to the system until main is back (NAT-11).
+        let frozen = MainHeartbeat.shared.stall(now: now) > MainHeartbeat.sessionStall
         switch type {
         case .keyUp:
             let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
@@ -683,6 +708,7 @@ final class SwitcherController: NSObject {
             DispatchQueue.main.async { [weak self] in self?.checkModifiers(flags) }
             return pass
         case .keyDown:
+            if frozen { return pass }
             let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
             let owned = state.lock.withLock { () -> Bool in
                 guard state.active else { return false }
@@ -703,6 +729,7 @@ final class SwitcherController: NSObject {
             if schedule { DispatchQueue.main.async { [weak self] in self?.pointerMoved() } }
             return pass
         case .leftMouseDown, .rightMouseDown:
+            if frozen { return pass }
             let location = event.location
             let (active, inside) = state.lock.withLock { () -> (Bool, Bool) in
                 let inside = state.panelFrame?.contains(location) == true

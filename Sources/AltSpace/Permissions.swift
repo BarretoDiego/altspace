@@ -89,3 +89,46 @@ final class Permissions: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 }
+
+/// Accessibility can be revoked (and granted again) while AltSpace runs. A tap of an untrusted
+/// process stays "installed" and dead, and the takeover would keep ⌃↑/⌃↓ off with nothing of ours
+/// able to answer. This polls the grant and tells the app delegate when it really changes, so it
+/// can stand everything down (taps, takeover) and bring it back. Main thread.
+final class AccessibilityWatch {
+    static let shared = AccessibilityWatch()
+
+    /// The confirmed state. The takeover and the native replacement read it: without the
+    /// permission AltSpace gives every native key back.
+    private(set) var isTrusted: Bool
+    /// Called on main when `isTrusted` flips.
+    var onChange: ((Bool) -> Void)?
+
+    private var misses = 0
+    private var timer: Timer?
+
+    private init() { isTrusted = AXIsProcessTrusted() }
+
+    func start() {
+        guard timer == nil else { return }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func poll() {
+        let step = Self.next(trusted: isTrusted, misses: misses, reading: AXIsProcessTrusted())
+        misses = step.misses
+        guard step.trusted != isTrusted else { return }
+        isTrusted = step.trusted
+        onChange?(step.trusted)
+    }
+
+    /// Pure transition. A grant counts at once; a loss only after two readings in a row, so one
+    /// odd answer never restarts the Dock and drops every tap.
+    static func next(trusted: Bool, misses: Int, reading: Bool) -> (trusted: Bool, misses: Int) {
+        if reading { return (true, 0) }
+        guard trusted else { return (false, 0) }
+        return misses + 1 >= 2 ? (false, 0) : (true, misses + 1)
+    }
+}

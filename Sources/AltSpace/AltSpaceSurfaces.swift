@@ -19,9 +19,11 @@ enum AltSpaceSurfaces {
             || SpaceTransition.shared.isRunning
     }
 
-    /// Closes whatever of ours is up, without committing a selection. Used when a native
-    /// Mission Control press arrives while ours is showing: the press means "close".
+    /// Closes whatever of ours is up, without committing a selection, and gives the keyboard back
+    /// to the app that had it. Used when a native Mission Control press arrives while ours is
+    /// showing: the press means "close", exactly like Esc. The hand-back waits a moment so the
+    /// synthetic Escape that dismisses the native overlay drains first and never reaches that app.
     static func closeAll() {
-        Panels.shared.closeAllSurfaces()
+        Panels.shared.cancelAllSurfaces(focusAfter: 0.15)
     }
 }

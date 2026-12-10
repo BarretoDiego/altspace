@@ -210,7 +210,7 @@ current = panels(of: pid)
 result(!hasQuick(current), "shortcut_quick_closes", "after Esc: \(describe(current))")
 
 // [5] F3 replaces Mission Control.
-send(99, [])
+send(160, [])   // the Mission Control key; plain F3 (99) now reaches the app
 usleep(900_000)
 current = panels(of: pid)
 result(hasOverview(current), "shortcut_f3_opens", "F3 panels: \(describe(current))")

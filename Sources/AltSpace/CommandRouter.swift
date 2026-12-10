@@ -247,7 +247,11 @@ final class CommandRouter {
     /// Checks shared by `snap` and `snap-preset`; nil means the request may run.
     private func snapBlockedReason() -> String? {
         if !SnapModule.isEnabled {
-            return "Snap is off. Turn it on in Ajustes › Windows, or in AltSpace › Modules."
+            if WindowModules.shared.runState(.snap) == .paused {
+                let name = WindowModules.shared.runningCompetitor(for: .snap)?.localizedName ?? "Rectangle"
+                return "Snap is paused while \(name) is running."
+            }
+            return "Snap is off. Turn it on in Settings › Modules."
         }
         if !WindowAX.isTrusted {
             return "Snap needs Accessibility permission; AltSpace could not move the window."

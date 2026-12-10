@@ -15,7 +15,12 @@ enum SnapModule {
     /// Set by the lead: called whenever bindings or the enabled flag change.
     static var onChange: (() -> Void)?
 
-    static var isEnabled: Bool { WindowModules.shared.snapEnabled }
+    /// On and not paused (Rectangle running): everything Snap does checks this.
+    static var isEnabled: Bool { WindowModules.shared.snapActive }
+
+    /// The person's switch, paused or not. Ownership of key combinations follows this, so a
+    /// pause never hands Snap's keys to AltSpace's own colliding shortcuts (Rectangle has them).
+    static var isSwitchedOn: Bool { WindowModules.shared.snapEnabled }
 
     /// True while the settings view records a Snap shortcut: bindings are withdrawn so the
     /// typed combination reaches the recorder instead of firing.
@@ -41,7 +46,7 @@ enum SnapModule {
 
     /// AltSpace `ShortcutStore` ids whose combination Snap takes over while it is on.
     static func overriddenAltSpaceShortcutIDs() -> Set<String> {
-        isEnabled ? SnapShortcutStore.shared.overriddenAltSpaceIDs : []
+        isSwitchedOn ? SnapShortcutStore.shared.overriddenAltSpaceIDs : []
     }
 
     /// Run an action on the focused window (also usable from deep links / the MCP server).
@@ -496,6 +501,11 @@ extension SnapAction {
 /// Layers while a window is dragged: no modifier = the edge areas (halves at the edges, quarters
 /// at the corners, as configured); ⌥ thirds; ⌃ sixths; ⌥⌃ eighths. Pressing or releasing a
 /// modifier mid-drag switches the layer at once, without waiting for the mouse to move.
+///
+/// Living with macOS: the parts of a drag that macOS's own tiling answers (side edges and
+/// corners, the top edge, ⌥) are left to it (`SnapDragGate`), read once per drag. Nothing is
+/// done while one of AltSpace's surfaces or the native Mission Control / App Exposé is up, on a
+/// native full-screen window, or when the drop lands while the native overview is open.
 final class SnapAreaTracker {
     static let shared = SnapAreaTracker()
 
@@ -517,6 +527,8 @@ final class SnapAreaTracker {
     private var layer: SnapZoneLayer = .edges
     private var layerScreen: CGRect = .null
     private var activeZone: Int?
+    /// macOS tiling as read when this drag started tracking.
+    private var native = NativeTiling.State.allOff
 
     private init() {}
 
@@ -553,6 +565,8 @@ final class SnapAreaTracker {
         // WindowMover carries windows between Spaces by dragging their title bar: that drag is
         // AltSpace's own and must not unsnap, resize or preview anything.
         if let cg = event.cgEvent, WindowMover.isSynthetic(cg) { phase = .ignored; return }
+        // A click inside one of our surfaces (overview, Mission Control, switcher…) is theirs.
+        if AltSpaceSurfaces.anyVisible { phase = .ignored; return }
         downPoint = WindowAX.mouseLocation
         phase = .pending
     }
@@ -570,7 +584,8 @@ final class SnapAreaTracker {
             return
         case .pending:
             guard hypot(point.x - downPoint.x, point.y - downPoint.y) > 3 else { return }
-            guard let hit = WindowAX.window(at: downPoint), WindowAX.isManageable(hit),
+            guard !AltSpaceSurfaces.anyVisible, !WindowAX.nativeOverviewIsUp,
+                  let hit = WindowAX.window(at: downPoint), WindowAX.isManageable(hit),
                   !SnapSettings.shared.isIgnored(bundleID: hit.bundleID),
                   !WindowAX.isFullscreen(hit), let frame = WindowAX.frame(of: hit) else {
                 phase = .ignored
@@ -602,6 +617,8 @@ final class SnapAreaTracker {
     private func beginTracking(_ window: WindowAX.Window, frame: CGRect, cursor: CGPoint) {
         phase = .tracking
         screens = SnapSettings.shared.screens()
+        native = NativeTiling.read()
+        WindowModules.shared.noteNativeTiling(native)
         // Dragging a window we snapped gives it back its earlier size, under the cursor.
         if SnapSettings.shared.data.restoreSizeOnUnsnap,
            SnapEngine.shared.snappedRecord(for: window, size: frame.size) != nil,
@@ -619,10 +636,15 @@ final class SnapAreaTracker {
         let settings = SnapSettings.shared.data
         guard let screen = WindowAX.screen(containing: point, in: screens) else { return }
         let flags = NSEvent.modifierFlags
+        // ⌥ with macOS's ⌥ accelerator on: the system's zones are showing; stay out entirely.
+        if SnapDragGate.inert(option: flags.contains(.option), native: native) {
+            clearArea()
+            return
+        }
         let wanted = SnapZoneLayer.layer(option: flags.contains(.option), control: flags.contains(.control))
 
         // Modifier layers work anywhere on the screen, not only at edges.
-        if wanted != .edges {
+        if wanted != .edges, SnapDragGate.allowsLayer(wanted, native: native) {
             let zones = SnapAreaGeometry.zones(for: wanted, visible: screen.visible, current: startFrame,
                                                gaps: settings.gaps, options: settings.geometryOptions)
             let previous = wanted == layer && screen.frame == layerScreen ? activeZone : nil
@@ -656,7 +678,8 @@ final class SnapAreaTracker {
         guard let edge = SnapAreaGeometry.edge(at: point, screenFrame: screen.frame,
                                                margin: CGFloat(settings.snapMargin),
                                                corner: CGFloat(settings.cornerSize),
-                                               screens: screens.map(\.frame), previous: currentEdge) else {
+                                               screens: screens.map(\.frame), previous: currentEdge),
+              SnapDragGate.allowsEdge(edge, native: native) else {
             currentEdge = nil
             if currentAction != nil {
                 currentAction = nil
@@ -685,9 +708,26 @@ final class SnapAreaTracker {
         SnapFootprint.shared.show(target)
     }
 
+    /// Drops whatever area or layer is showing (the drag goes on).
+    private func clearArea() {
+        if currentAction != nil || layer != .edges { SnapFootprint.shared.hide() }
+        layer = .edges
+        layerScreen = .null
+        activeZone = nil
+        currentEdge = nil
+        currentAction = nil
+        currentTarget = nil
+    }
+
     private func mouseUp() {
         defer { reset() }
         guard phase == .tracking, let window, let target = currentTarget, let action = currentAction else { return }
+        // The drop opened (or landed in) Mission Control / App Exposé, or one of our surfaces:
+        // the window is being moved by the system, not snapped.
+        if WindowAX.nativeOverviewIsUp || AltSpaceSurfaces.anyVisible {
+            SnapFootprint.shared.hide()
+            return
+        }
         let visible = currentVisible
         let preDrag = startFrame
         SnapFootprint.shared.hide()

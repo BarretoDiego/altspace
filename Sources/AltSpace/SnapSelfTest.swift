@@ -437,6 +437,73 @@ extension SnapGeometry {
                                                 screens: [], threshold: 10, moving: false)
         check(resizeSnap.frame.maxX == neighbour.minX && resizeSnap.frame.minX == 100, "resize edge snap \(resizeSnap.frame)")
 
+        // NAT-06: never two window managers at once. A module runs only when on and its
+        // competitor is not running; turning it on is refused while the competitor runs.
+        typealias RunState = WindowModules.RunState
+        check(RunState.of(enabled: false, competitorRunning: false) == .off
+              && RunState.of(enabled: false, competitorRunning: true) == .off
+              && RunState.of(enabled: true, competitorRunning: false) == .on
+              && RunState.of(enabled: true, competitorRunning: true) == .paused,
+              "module run state table")
+        check(RunState.canTurnOn(competitorRunning: false) && !RunState.canTurnOn(competitorRunning: true),
+              "turning on refused while the competitor runs")
+        check(WindowModules.Module.snap.competitorBundleIDs.contains(WindowModules.rectangleBundleID)
+              && WindowModules.Module.snap.competitorBundleIDs.contains(WindowModules.rectangleProBundleID)
+              && WindowModules.Module.drag.competitorBundleIDs == [WindowModules.swiftShiftBundleID],
+              "competitor bundle ids")
+
+        // NAT-07: macOS tiling preferences. Absent keys are macOS's default (on); 0/false is off.
+        let absent = NativeTiling.state(windowManager: { _ in nil }, dock: { _ in nil })
+        check(absent == .allOn, "native tiling: absent keys read as on \(absent)")
+        let wmOff: [String: Any] = [NativeTiling.edgeTilingKey: NSNumber(value: false),
+                                    NativeTiling.topFillKey: NSNumber(value: 0),
+                                    NativeTiling.optionAcceleratorKey: "0"]
+        let dockOff: [String: Any] = [NativeTiling.topDragMissionControlKey: NSNumber(value: false)]
+        check(NativeTiling.state(windowManager: { wmOff[$0] }, dock: { dockOff[$0] }) == .allOff,
+              "native tiling: explicit off values read as off")
+        let mixed = NativeTiling.state(windowManager: { [NativeTiling.edgeTilingKey: NSNumber(value: true),
+                                                         NativeTiling.topFillKey: NSNumber(value: false)][$0] },
+                                       dock: { dockOff[$0] })
+        check(mixed == NativeTiling.State(edgeTiling: true, topFill: false, optionAccelerator: true, topDragMissionControl: false),
+              "native tiling: mixed \(mixed)")
+        check(NativeTiling.snapNotice(for: .allOff) == nil && NativeTiling.snapNotice(for: .allOn) != nil,
+              "native tiling notice only when something is left to macOS")
+
+        // Decision table: which parts of a drag Snap may act on, for every combination.
+        let sides: [SnapEdge] = [.left, .right, .topLeft, .topRight, .bottomLeft, .bottomRight]
+        for bits in 0..<16 {
+            let native = NativeTiling.State(edgeTiling: bits & 1 != 0, topFill: bits & 2 != 0,
+                                            optionAccelerator: bits & 4 != 0, topDragMissionControl: bits & 8 != 0)
+            let tag = "[native \(bits)]"
+            for edge in sides {
+                check(SnapDragGate.allowsEdge(edge, native: native) == !native.edgeTiling, "\(tag) \(edge) follows edge tiling")
+            }
+            check(SnapDragGate.allowsEdge(.top, native: native) == !(native.topFill || native.topDragMissionControl),
+                  "\(tag) top edge free only when neither fill nor Mission Control")
+            check(SnapDragGate.allowsEdge(.bottom, native: native), "\(tag) bottom edge always Snap's")
+            check(SnapDragGate.allowsLayer(.sixths, native: native) && SnapDragGate.allowsLayer(.edges, native: native),
+                  "\(tag) ⌃ sixths always Snap's")
+            check(SnapDragGate.allowsLayer(.thirds, native: native) == !native.optionAccelerator
+                  && SnapDragGate.allowsLayer(.eighths, native: native) == !native.optionAccelerator,
+                  "\(tag) ⌥ layers follow the ⌥ accelerator")
+            check(SnapDragGate.inert(option: true, native: native) == native.optionAccelerator
+                  && !SnapDragGate.inert(option: false, native: native),
+                  "\(tag) ⌥ hands the drag to macOS only with the accelerator on")
+            // Every edge allowed by the gate must be one macOS leaves alone (no double tile).
+            for edge in SnapEdge.allCases where SnapDragGate.allowsEdge(edge, native: native) {
+                let nativeActs: Bool
+                switch edge {
+                case .top: nativeActs = native.topFill || native.topDragMissionControl
+                case .bottom: nativeActs = false
+                default: nativeActs = native.edgeTiling
+                }
+                check(!nativeActs, "\(tag) \(edge) would double-tile")
+            }
+        }
+        check(SnapEdge.allCases.allSatisfy { SnapDragGate.allowsEdge($0, native: .allOff) }
+              && SnapZoneLayer.allCases.allSatisfy { SnapDragGate.allowsLayer($0, native: .allOff) },
+              "tiling off: every Snap area and layer works")
+
         return r
     }
 }

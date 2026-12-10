@@ -695,6 +695,7 @@ final class MissionControlSurface {
     private func installMonitors() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if MissionControlOverlay.isSynthetic(event) { return nil }
             guard let self, self.isVisible, !self.passThrough else { return event }
             return self.handle(event) ? nil : event
         }

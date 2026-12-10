@@ -88,7 +88,8 @@ final class Thumbnails: ObservableObject {
 
     private func needsRefresh(_ id: CGWindowID) -> Bool {
         guard let entry = cache[id] else { return true }
-        return Date().timeIntervalSince(entry.at) > ttl
+        // An empty capture (taken while a native overlay had the window) is not worth keeping.
+        return entry.isTransparent || Date().timeIntervalSince(entry.at) > ttl
     }
 
     /// Windows on screen right now: on each display's current Space, not minimized, not hidden.
@@ -221,6 +222,9 @@ final class Thumbnails: ObservableObject {
     /// SwiftUI does not re-render the tile on every frame; anything else republishes the slot.
     private func store(_ entry: Entry, for id: CGWindowID, live: Bool) {
         let previous = cache[id]
+        // Like the black slab of a hidden Space, a fully transparent capture (the window was being
+        // drawn by a native Mission Control / App Exposé) never replaces a real picture.
+        if entry.isTransparent, let previous, !previous.isTransparent { return }
         cache[id] = entry
         guard let box = boxes[id] else { return }
         if live, let previous, previous.content == entry.content, previous.isTransparent == entry.isTransparent {

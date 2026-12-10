@@ -158,7 +158,7 @@ send(53, [])
 usleep(400_000)
 
 print("\n[5] F3 replaces Mission Control")
-send(99, [])
+send(160, [])   // the Mission Control key; plain F3 (99) now reaches the app
 usleep(700_000)
 check("F3 opens our overview", hasPanel(pid, width: 1920, height: 1080),
       "panels: \(panels(of: pid))")

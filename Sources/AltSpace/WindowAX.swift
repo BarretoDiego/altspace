@@ -308,10 +308,36 @@ enum WindowAX {
     static func isResizable(_ window: Window) -> Bool { isSettable(window, kAXSizeAttribute as String) }
     static func isMovable(_ window: Window) -> Bool { isSettable(window, kAXPositionAttribute as String) }
 
+    /// A native full-screen window. `AXFullScreen` when the app answers it; apps that do not
+    /// (some games, Java and custom toolkits) are caught by the window living on a full-screen
+    /// Space, so Snap and Drag never resize a window macOS keeps full screen.
     static func isFullscreen(_ window: Window) -> Bool {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window.element, "AXFullScreen" as CFString, &value) == .success else { return false }
-        return (value as? Bool) ?? false
+        if AXUIElementCopyAttributeValue(window.element, "AXFullScreen" as CFString, &value) == .success {
+            return (value as? Bool) ?? false
+        }
+        guard let id = window.windowID else { return false }
+        let fullscreenSpaces = CGS.shared.spaces().filter(\.isFullscreen).map(\.id)
+        guard !fullscreenSpaces.isEmpty else { return false }
+        return CGS.shared.windowSpaceMap(spaceIDs: fullscreenSpaces)[id] != nil
+    }
+
+    /// The native Mission Control or App Exposé is on screen: a display-sized shield of the
+    /// WindowManager (macOS 26/27) or Dock (older) process at window level 19. Public window-list
+    /// data only (owner, level, bounds); one call, meant for the start and end of a gesture.
+    static var nativeOverviewIsUp: Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return false }
+        let me = getpid()
+        let screens = NSScreen.screens.map(\.frame.size)
+        return list.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? pid_t) != me,
+                  let owner = info[kCGWindowOwnerName as String] as? String, owner == "WindowManager" || owner == "Dock",
+                  (info[kCGWindowLayer as String] as? Int) == 19,
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: dict) else { return false }
+            return screens.contains { rect.width >= $0.width - 1 && rect.height >= $0.height - 1 }
+        }
     }
 
     static func isMinimized(_ window: Window) -> Bool {

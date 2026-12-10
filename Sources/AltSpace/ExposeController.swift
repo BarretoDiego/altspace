@@ -301,6 +301,32 @@ final class ExposeController {
             guard let self, self.generation == gen, !self.isClosing else { return }
             self.prefetchThumbnails(onScreenOnly: true)
         }
+        rereadAfterNativeOverlay(gen, since: t0)
+    }
+
+    /// Opened in place of a native App Exposé / Mission Control that is still animating out: until
+    /// it has fully left, the WindowServer leaves out or shrinks the windows of other Spaces and
+    /// every capture comes back black. The shield goes first and the window list settles about
+    /// 150 ms later (measured), so read again a little after it is gone, and once more to be sure.
+    private func rereadAfterNativeOverlay(_ gen: Int, since start: CFTimeInterval) {
+        guard MissionControlOverlay.shared.nativeOverlayKind() != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, self.generation == gen, !self.isClosing else { return }
+            if MissionControlOverlay.shared.nativeOverlayKind() != nil, CACurrentMediaTime() - start < 1.5 {
+                self.rereadAfterNativeOverlay(gen, since: start)
+                return
+            }
+            for delay in [0.25, 0.7] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.generation == gen, !self.isClosing else { return }
+                    SpacesModel.shared.refresh()
+                    self.rebuild(animated: true)
+                    self.prefetchThumbnails()
+                    HotkeyLog.write(String(format: "expose re-read after the native overlay left: %d windows (+%.0fms)",
+                                           self.windows.count, (CACurrentMediaTime() - start) * 1000))
+                }
+            }
+        }
     }
 
     private func resetState(for mode: ExposeMode) {
@@ -1024,6 +1050,8 @@ final class ExposeController {
     private func installKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Our Escape for the native App Exposé must never close the Exposé that replaced it.
+            if MissionControlOverlay.isSynthetic(event) { return nil }
             guard let self, self.isVisible, !self.passThrough else { return event }
             self.handle(event)
             return nil

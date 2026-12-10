@@ -88,40 +88,61 @@ struct WindowsSettingsView: View {
                 }
             }
         }
+        // macOS tiling can change in System Settings (or by the takeover) while this is open.
+        .onAppear { modules.refreshCompetitors(); modules.refreshNativeTiling() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            modules.refreshNativeTiling()
+        }
     }
 }
 
 // MARK: - Module status
 
-/// What stops the module from working right now (off, no Accessibility, the original app still
-/// running). The on/off switches themselves live on the Modules page.
+/// What stops the module from working right now (off, no Accessibility, paused while the
+/// original app runs, and for Snap the drags macOS's own tiling keeps). The on/off switches
+/// themselves live on the Modules page.
 private struct ModuleStatus: View {
     let module: WindowModules.Module
     @ObservedObject private var modules = WindowModules.shared
 
+    private var name: String { module == .snap ? "Snap" : "Drag" }
+    private var gestures: String { module == .snap ? "shortcuts and drags" : "modifier drags" }
+
     var body: some View {
-        let enabled = module == .snap ? modules.snapEnabled : modules.dragEnabled
-        let competitor = modules.runningCompetitor(for: module)
-        if !enabled || !WindowAX.isTrusted || competitor != nil {
+        let state = modules.runState(module)
+        let competitor = modules.competitorsRunning.contains(module) ? modules.runningCompetitor(for: module) : nil
+        let tilingNotice = module == .snap && state == .on ? NativeTiling.snapNotice(for: modules.nativeTiling) : nil
+        if state != .on || !WindowAX.isTrusted || competitor != nil || tilingNotice != nil {
             VStack(alignment: .leading, spacing: 8) {
-                if !enabled {
+                if state == .off {
                     SettingsNoticeView(message: SettingsMessage(
-                        text: "\(module == .snap ? "Snap" : "Drag") is off. Turn it on in Settings › Modules; these settings apply once it is on."))
+                        text: competitor == nil
+                            ? "\(name) is off. Turn it on in Settings › Modules; these settings apply once it is on."
+                            : "\(name) is off. It can be turned on in Settings › Modules once \(appName(competitor)) quits."))
                 }
                 if !WindowAX.isTrusted {
                     SettingsNoticeView(message: SettingsMessage(
-                        text: "\(module == .snap ? "Snap" : "Drag") needs Accessibility permission (Settings › Permissions).", tone: .warning))
+                        text: "\(name) needs Accessibility permission (Settings › Permissions).", tone: .warning))
                 }
                 if let competitor {
                     HStack(spacing: 8) {
                         SettingsNoticeView(message: SettingsMessage(
-                            text: "\(module.competitorName) is still running and reacts to the same \(module == .snap ? "shortcuts and drags" : "modifier drags").",
+                            text: state == .paused
+                                ? "\(name) is paused while \(appName(competitor)) is running, because both answer the same \(gestures). It resumes when \(appName(competitor)) quits."
+                                : "\(appName(competitor)) is running and answers the same \(gestures).",
                             tone: .warning))
-                        Button("Quit \(module.competitorName)") { competitor.terminate() }
+                        Button("Quit \(appName(competitor))") { competitor.terminate() }
                     }
+                }
+                if let tilingNotice {
+                    SettingsNoticeView(message: SettingsMessage(text: tilingNotice))
                 }
             }
         }
+    }
+
+    private func appName(_ app: NSRunningApplication?) -> String {
+        app?.localizedName ?? module.competitorName
     }
 }
 

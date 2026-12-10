@@ -44,6 +44,8 @@ final class Panels {
 
     private init() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Our Escape for the native overlay: never "close my panel" (nor SwiftUI's cancel).
+            if MissionControlOverlay.isSynthetic(event) { return nil }
             guard let self, self.isVisible, !self.isPassThrough, let mode = self.mode else { return event }
             return self.handle(event, mode: mode) ? nil : event
         }
@@ -82,6 +84,23 @@ final class Panels {
         closeOtherSurfaces(keeping: keep)
     }
 
+    /// Every surface closed as a cancel (nothing committed), keyboard handed back to whoever had
+    /// it before ours took it — or, when no panel recorded that (Exposé, Launchpad…), to the next
+    /// app macOS picks. Skipped if one of ours opened again in the meantime.
+    func cancelAllSurfaces(focusAfter delay: TimeInterval = 0) {
+        let app = previousApp
+        closeAllSurfaces()
+        let handBack = { [weak self] in
+            guard !AltSpaceSurfaces.anyVisible else { return }
+            self?.giveKeyboardBack(to: app, deactivateIfNone: true)
+        }
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: handBack)
+        } else {
+            handBack()
+        }
+    }
+
     /// Before a panel takes the keyboard: remember who had it.
     private func rememberFrontmost() {
         guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() else { return }
@@ -96,9 +115,17 @@ final class Panels {
         let app = previousApp
         previousApp = nil
         previousFrontWindow = nil
-        guard NSApp.isActive, let app, !app.isTerminated else { return }
+        giveKeyboardBack(to: app, deactivateIfNone: false)
+    }
+
+    private func giveKeyboardBack(to app: NSRunningApplication?, deactivateIfNone: Bool) {
+        guard NSApp.isActive else { return }
         // Our own Settings window took the keyboard meanwhile: leave it there.
         if let key = NSApp.keyWindow, !(key is AltPanel), key.isVisible { return }
+        guard let app, !app.isTerminated else {
+            if deactivateIfNone { NSApp.deactivate() }
+            return
+        }
         if CGS.shared.frontWindow(of: app.processIdentifier) != nil {
             app.activate(from: NSRunningApplication.current, options: [])
         } else {
@@ -287,8 +314,10 @@ final class Panels {
 
     /// The quick switch / setup panel was cancelled: close it and give the keyboard back.
     private func cancelPanel() {
+        // `closeAll` forgets the previous app: read it first.
+        let app = previousApp
         closeAll()
-        restorePreviousApp()
+        giveKeyboardBack(to: app, deactivateIfNone: false)
     }
 
     /// ⌥Tab pressed: open the panel, or step through it if it is already held open.
