@@ -550,8 +550,8 @@ final class MissionControlSurface {
         move(window, to: space)
     }
 
-    /// Drop handler: the single call into `WindowMover`. A strategy that drives the pointer or
-    /// flips a real Space needs the desktop clear, so the panels step aside for its duration.
+    /// Drop handler: the single call into `WindowMover`. A silent move runs under the surface; a
+    /// carry (pointer + Space switches) takes the person to the destination with the window.
     func move(_ window: WindowInfo, to space: SpaceRef) {
         guard !space.isFullscreen else {
             state.say("Full-screen Spaces can't take windows.", isError: true)
@@ -563,6 +563,11 @@ final class MissionControlSurface {
         }
         let name = Store.shared.name(for: space)
         state.say("Moving \(window.app) to “\(name)”…", for: 30)
+        // The window leaves its desk for the destination tile at once: that is "where it goes".
+        // A failed move puts it back.
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            SpacesModel.shared.beginPendingMove(window.id, to: space.id)
+        }
 
         // Planning reads the WindowServer topology; keep it off the main thread. The move itself
         // is asynchronous too, so the surface keeps drawing while it runs.
@@ -570,40 +575,79 @@ final class MissionControlSurface {
             let plan = WindowMover.plan(window, to: space)
             DispatchQueue.main.async {
                 guard let self else { return }
-                let clearScreen: Bool
+                let covers: Bool
                 switch plan {
-                case .success(let planned): clearScreen = !planned.isSilent
+                case .success(let planned): covers = !planned.isSilent
                 case .failure(let error):
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        SpacesModel.shared.endPendingMove(window.id)
+                    }
                     self.state.say(error.localizedDescription, isError: true)
                     HotkeyLog.write("mission-control move plan failed wid=\(window.id): \(error)")
                     return
                 }
-                if clearScreen { self.setPassThrough(true) }
-                WindowMover.move(window, to: space) { [weak self] result in
+                let report: (Result<Void, WindowMover.MoveError>) -> Void = { [weak self] result in
                     guard let self else { return }
-                    if clearScreen { self.setPassThrough(false) }
-                    SpacesModel.shared.refresh()
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        SpacesModel.shared.endPendingMove(window.id)
+                    }
                     self.refreshThumbnails()
                     switch result {
                     case .success:
                         self.state.say("Moved \(window.app) to “\(name)”")
                         HotkeyLog.write("mission-control move wid=\(window.id) → space=\(space.number) ok")
+                        // The person moved it: a good spot on its new desktop (now or when shown).
+                        WindowLanding.shared.arrived(windowID: window.id, spaceID: space.id, displayUUID: space.displayUUID,
+                                                     hint: nil, origin: window.frame)
                     case .failure(let error):
                         self.state.say(error.localizedDescription, isError: true)
                         HotkeyLog.write("mission-control move wid=\(window.id) → space=\(space.number) failed: \(error)")
+                    }
+                }
+                guard covers else {
+                    WindowMover.move(window, to: space, completion: report)
+                    return
+                }
+                // A carry: once the tile has landed on its destination, the surface steps off
+                // screen (nothing of ours may sit above the window being grabbed) and the window is
+                // carried straight to that desktop, pointer hidden and the person's mouse held off,
+                // where it ends focused. The surface comes back only to say why, if it failed.
+                DispatchQueue.main.asyncAfter(deadline: .now() + WindowDragMotion.carryLead) { [weak self] in
+                    guard let self, self.isVisible else {
+                        SpacesModel.shared.endPendingMove(window.id)
+                        return
+                    }
+                    self.setPassThrough(true)
+                    WindowMover.move(window, to: space, options: .follow) { [weak self] result in
+                        guard let self else { return }
+                        if case .success = result {
+                            SpacesModel.shared.endPendingMove(window.id)
+                            HotkeyLog.write("mission-control move wid=\(window.id) → space=\(space.number) ok (carried)")
+                            self.close()
+                            WindowLanding.shared.arrived(windowID: window.id, spaceID: space.id, displayUUID: space.displayUUID,
+                                                         hint: nil, origin: window.frame)
+                        } else {
+                            self.setPassThrough(false)
+                            report(result)
+                        }
                     }
                 }
             }
         }
     }
 
+    /// Takes the panels off screen while a carry drives the real window (the synthetic grab only
+    /// lands when nothing of ours is above it, even a click-through panel), or brings them back.
     private func setPassThrough(_ on: Bool) {
         passThrough = on
         for panel in panels.values {
             panel.ignoresMouseEvents = on
-            panel.alphaValue = on ? 0 : 1
+            if on { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
         }
-        if !on { keyPanel?.makeKey() }
+        if !on {
+            NSApp.activate(ignoringOtherApps: true)
+            keyPanel?.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: - Spaces: add / remove

@@ -339,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HotKeys.shared.shouldBypass = { event in
             switcher.ownsKeyboard
                 || event.getIntegerValueField(.eventSourceUserData) == MissionControlOverlay.syntheticEventTag
+                || WindowMover.isSynthetic(event)
         }
         if AccessibilityWatch.shared.isTrusted { HotKeys.shared.start(tap) } else { HotKeys.shared.stop() }
     }
@@ -453,6 +454,12 @@ if CommandLine.arguments.contains("--windows-selftest") {
 if CommandLine.arguments.contains("--takeover-selftest") {
     // In-memory preferences only: never reads or writes a real default, file or the Dock.
     let result = NativeTakeover.selfTest()
+    print(result.report)
+    exit(result.passed ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--overview-selftest") {
+    let result = OverviewDockSelfTest.run()
     print(result.report)
     exit(result.passed ? 0 : 1)
 }

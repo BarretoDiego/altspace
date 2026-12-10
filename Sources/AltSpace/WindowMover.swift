@@ -27,11 +27,15 @@ import ApplicationServices
 ///    move and switched back. Per-window, no drag.
 /// 3. **`titlebarDrag`** — same display, app with several windows: a real titlebar drag while
 ///    pressing ⌃←/⌃→ (the system "move a Space" shortcuts), which carries the window along.
-///    Animated, one Space per step; refuses rather than grabbing a window that is not on top.
+///    The presses chain into one slide; the person's mouse and keys are held off and the pointer
+///    hidden meanwhile (`InputShield`). A grab the window did not follow is retried once, and a
+///    window that is not on top is refused rather than grabbed blind. A carry always ends on the
+///    destination with the window focused: the Dock follows the presses, and no instant switch
+///    puts it back in step afterwards.
 ///
 /// Every move is verified by re-reading the membership map; `.timeout` is reported when the
-/// window was not seen on the destination in time. Cursor, front app and active Spaces are put
-/// back unless the caller wants to follow the window.
+/// window was not seen on the destination in time. The cursor is always put back; the front app
+/// and the active Spaces too, for the strategies that do not carry.
 enum WindowMover {
     // MARK: Synthetic input marker
 
@@ -62,6 +66,23 @@ enum WindowMover {
     private static func endSynthesizing() {
         synthesizingLock.lock()
         synthesizingDepth = max(0, synthesizingDepth - 1)
+        synthesizingLock.unlock()
+    }
+
+    private static var drivingDepth = 0
+
+    /// True while a move flips the real Spaces of a display (titlebar drag, a hop that switches
+    /// the destination) and puts them back. Observers of Space changes should ignore what they
+    /// see meanwhile: it is the mover's choreography, not the person changing desktops. Any thread.
+    static var isDrivingSpaces: Bool {
+        synthesizingLock.lock()
+        defer { synthesizingLock.unlock() }
+        return drivingDepth > 0
+    }
+
+    private static func setDriving(_ on: Bool) {
+        synthesizingLock.lock()
+        drivingDepth = on ? drivingDepth + 1 : max(0, drivingDepth - 1)
         synthesizingLock.unlock()
     }
 
@@ -107,7 +128,7 @@ enum WindowMover {
                     return "Moving this window would take over the pointer or switch desktops, so it was left for a manual move."
                 }
                 if code == Self.notOnTopCode {
-                    return "The window could not be brought to the front to be moved. Try again with the window visible."
+                    return "The window couldn’t be picked up to be moved. Try again with the window visible."
                 }
                 return "macOS refused to move the window (code \(code))."
             case .timeout:
@@ -123,8 +144,12 @@ enum WindowMover {
 
     enum Strategy: String { case processAssign, displayHop, titlebarDrag }
 
+    /// Posted on the main thread when a move that drove the Spaces has put everything back.
+    static let drivingEnded = Notification.Name("app.altspace.windowmover.drivingEnded")
+
     struct Options {
-        /// Put the user's active Space(s) back afterwards. False = follow the window.
+        /// Put the user's active Space(s) back afterwards. False = follow the window. A carry
+        /// (`titlebarDrag`) always follows; see the type's notes.
         var restoreSpace = true
         /// Re-front the app that was in front before the move.
         var restoreFocus = true
@@ -339,6 +364,24 @@ enum WindowMover {
         }
 
         let front = frontProcess()
+        let drives = plan.strategy == .titlebarDrag
+            || (plan.strategy == .displayHop && (plan.destination.current != spaceID || plan.source.current != plan.sourceSpace))
+        // A carry ends where the window went, focused there: the Dock followed the ⌃←/→ presses
+        // and nothing can bring it back in step with an instant switch (`titlebarDrag`).
+        var options = options
+        if plan.strategy == .titlebarDrag || (plan.strategy == .displayHop && plan.destination.current != spaceID) {
+            options.restoreSpace = false
+            options.restoreFocus = false
+            options.focusAfter = true
+        }
+        if drives { setDriving(true) }
+        defer {
+            if drives {
+                setDriving(false)
+                // Space changes seen while driving were ignored; read the settled topology once.
+                DispatchQueue.main.async { NotificationCenter.default.post(name: drivingEnded, object: nil) }
+            }
+        }
         let result: Result<Void, MoveError>
         switch plan.strategy {
         case .processAssign:
@@ -428,20 +471,33 @@ enum WindowMover {
         }
 
         let previousCursor = CGEvent(source: nil)?.location ?? .zero
-        let previousSpace = display.current
+
+        // The person's mouse and keys are held off for the whole carry, and the pointer is
+        // hidden: the drag below is the mover's, and a nudge of the real mouse used to drop the
+        // window halfway. Lowered with the cursor back where it was.
+        //
+        // A carry always ends on the destination (see `perform`): putting the old Space back
+        // with `SLSManagedDisplaySetCurrentSpace` afterwards left the Dock on the destination
+        // and the WindowServer on the source — both Spaces' windows drawn at once, and every
+        // later ⌃←/→ counted from the wrong desktop.
+        let shield = InputShield()
+        shield.raise()
         defer {
             CGWarpMouseCursorPosition(previousCursor)
-            CGAssociateMouseAndMouseCursorPosition(1)
-            if options.restoreSpace,
-               topology().first(where: { $0.uuid == display.uuid })?.current != previousSpace {
-                _ = Sky.setCurrentSpace(connection, display.uuid as CFString, previousSpace)
-            }
+            shield.lower()
+            if shield.dropped > 0 { log("carry held off \(shield.dropped) event(s) of the person's") }
         }
 
         // The window has to be on screen and on top before the cursor can grab its titlebar.
+        // Measured on 27.3: switching instantly to its Space and then raising it, the grab missed
+        // every time (at 300 and 700 ms); raising it first (its app frontmost), then switching,
+        // the grab held. The Dock sometimes slides there by itself once the app is in front.
         if topology().first(where: { $0.uuid == display.uuid })?.current != plan.sourceSpace {
-            _ = Sky.setCurrentSpace(connection, display.uuid as CFString, plan.sourceSpace)
-            usleep(500_000)
+            focus(windowID: windowID, pid: plan.record.pid)
+            if !waitForCurrent(display.uuid, plan.sourceSpace, timeout: 0.3) {
+                _ = Sky.setCurrentSpace(connection, display.uuid as CFString, plan.sourceSpace)
+                usleep(700_000)
+            }
         }
         focus(windowID: windowID, pid: plan.record.pid)
 
@@ -470,22 +526,66 @@ enum WindowMover {
         }
 
         let key = CGKeyCode(movingRight ? 124 : 123)   // → or ←
-        CGWarpMouseCursorPosition(grab)
-        usleep(100_000)
-        post(.leftMouseDown, grab)
-        usleep(150_000)
         let held = CGPoint(x: grab.x + 3, y: grab.y + 6)
-        post(.leftMouseDragged, held)
-        usleep(120_000)
-        for _ in 0..<abs(destIndex - sourceIndex) {
+        // A window being dragged follows the pointer: if it did not move with the first nudge,
+        // the grab missed (the click went to something else, or the app was still coming
+        // forward) and pressing ⌃←/→ now would switch desktops without it. Let go and grab again.
+        var grabbed = false
+        for attempt in 0..<2 where !grabbed {
+            if attempt > 0 {
+                post(.leftMouseUp, grab)
+                usleep(150_000)
+                focus(windowID: windowID, pid: plan.record.pid)
+                guard windowAt(grab) == windowID else { return .failure(.apiRefused(MoveError.notOnTopCode)) }
+            }
+            CGWarpMouseCursorPosition(grab)
+            usleep(60_000)
+            post(.leftMouseDown, grab)
+            usleep(120_000)
+            post(.leftMouseDragged, held)
+            usleep(100_000)
+            grabbed = windowTable()[windowID].map { abs($0.frame.minX - frame.minX - 3) <= 2 && abs($0.frame.minY - frame.minY - 6) <= 2 } ?? false
+            if !grabbed { log("carry grab \(attempt + 1) missed \(windowID)") }
+        }
+        guard grabbed else {
+            post(.leftMouseUp, grab)
+            return .failure(.apiRefused(MoveError.notOnTopCode))
+        }
+        // One press per Space, each sent as soon as the previous one has landed (read back from
+        // the topology) instead of after a fixed pause: the carry takes as long as macOS needs.
+        let step = movingRight ? 1 : -1
+        var index = sourceIndex
+        while index != destIndex {
+            index += step
+            let pressed = Date()
             press(key)
-            usleep(900_000)                                      // Space-switch animation
+            let arrived = waitForCurrent(display.uuid, display.spaces[index].id, timeout: 1.2)
+            log(String(format: "carry step → %llu %@ after %.0f ms", display.spaces[index].id,
+                       arrived ? "registered" : "NOT registered", Date().timeIntervalSince(pressed) * 1000))
+            usleep(arrived ? stepSettle : 200_000)
             post(.leftMouseDragged, held)                        // keep the drag alive
         }
-        post(.leftMouseUp, held)
-        usleep(250_000)
+        // Back onto the grab point before letting go, so the window lands where it was.
+        post(.leftMouseDragged, grab)
+        usleep(40_000)
+        post(.leftMouseUp, grab)
+        usleep(120_000)
 
-        return waitForMembership(windowID, spaceID, timeout: 1.5) ? .success(()) : .failure(.timeout)
+        return waitForMembership(windowID, spaceID, timeout: 2.5) ? .success(()) : .failure(.timeout)
+    }
+
+    /// Pause after a Space switch has registered before the next press or the drop. Short, so
+    /// consecutive switches chain into one continuous slide. 27.3: a switch with a window held
+    /// registers ~280 ms after the press; 60 ms more kept the window attached on every run.
+    private static let stepSettle: useconds_t = 60_000
+
+    private static func waitForCurrent(_ display: String, _ space: CGSSpaceID, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if topology().first(where: { $0.uuid == display })?.current == space { return true }
+            usleep(20_000)
+        } while Date() < deadline
+        return false
     }
 
     // MARK: - Focus
@@ -691,6 +791,100 @@ enum WindowMover {
     }
 }
 
+// MARK: - Input shield
+
+/// Keeps the person's own pointer and keys out of a carry the mover is driving.
+///
+/// - the pointer is detached from the mouse (`CGAssociateMouseAndMouseCursorPosition(0)`), so
+///   moving the mouse does not move the cursor the drag is following;
+/// - a HID-level event tap drops every mouse event and key press that is not tagged with
+///   `WindowMover.syntheticEventTag` (clicks, scrolls and typing would land on the carried window
+///   or cancel the drag); key releases and modifier changes still pass, so nothing sticks;
+/// - the cursor is hidden, so the drag happens out of sight under the surface that asked for it.
+///
+/// The tap runs on its own thread: callers of the blocking `move` may hold the main thread, and a
+/// tap whose run loop stalls delays every HID event in the session. A watchdog lowers the shield
+/// after `maxHold` seconds whatever happens.
+private final class InputShield {
+    private static let maxHold: TimeInterval = 10
+
+    fileprivate var tap: CFMachPort?
+    /// Events of the person's dropped meanwhile (diagnostics). Written on the tap thread only.
+    fileprivate(set) var dropped = 0
+    private var runLoop: CFRunLoop?
+    private var cursorHidden = false
+    private let lock = NSLock()
+    private var raised = false
+
+    func raise() {
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread { [self] in
+            let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+                                        .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+                                        .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+                                        .scrollWheel, .keyDown]
+            let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+            if let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                           eventsOfInterest: mask, callback: inputShieldCallback,
+                                           userInfo: Unmanaged.passUnretained(self).toOpaque()),
+               let source = CFMachPortCreateRunLoopSource(nil, tap, 0) {
+                self.tap = tap
+                self.runLoop = CFRunLoopGetCurrent()
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+                CGEvent.tapEnable(tap: tap, enable: true)
+                ready.signal()
+                CFRunLoopRun()
+                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .commonModes)
+            } else {
+                ready.signal()
+            }
+        }
+        thread.name = "app.altspace.windowmover.shield"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        _ = ready.wait(timeout: .now() + 1)
+
+        CGAssociateMouseAndMouseCursorPosition(0)
+        cursorHidden = Sky.hideCursor()
+        lock.lock(); raised = true; lock.unlock()
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.maxHold) { [weak self] in self?.lower() }
+    }
+
+    func lower() {
+        lock.lock()
+        guard raised else { lock.unlock(); return }
+        raised = false
+        lock.unlock()
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let runLoop { CFRunLoopStop(runLoop) }
+        tap = nil
+        runLoop = nil
+        CGAssociateMouseAndMouseCursorPosition(1)
+        if cursorHidden { Sky.showCursor() }
+        cursorHidden = false
+    }
+
+    deinit { lower() }
+}
+
+private func inputShieldCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
+                                 info: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if let info, let tap = Unmanaged<InputShield>.fromOpaque(info).takeUnretainedValue().tap {
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+        return Unmanaged.passUnretained(event)
+    }
+    if event.getIntegerValueField(.eventSourceUserData) == WindowMover.syntheticEventTag {
+        return Unmanaged.passUnretained(event)
+    }
+    if let info { Unmanaged<InputShield>.fromOpaque(info).takeUnretainedValue().dropped += 1 }
+    return nil
+}
+
 // MARK: - SkyLight, loaded lazily and once
 
 /// The handful of SkyLight entry points the mover needs. `CGS.swift` owns the app's general bridge;
@@ -717,6 +911,19 @@ private enum Sky {
         load("_SLPSSetFrontProcessWithOptions")
     static let getFrontProcess: @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>) -> Int32 =
         load("_SLPSGetFrontProcess")
+    static let setConnectionProperty: @convention(c) (CGSConnectionID, CGSConnectionID, CFString, CFTypeRef) -> Int32 =
+        load("SLSSetConnectionProperty")
+
+    /// A background app may only hide the cursor once its connection says so.
+    static func hideCursor() -> Bool {
+        let cid = mainConnection()
+        _ = setConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+        return CGDisplayHideCursor(CGMainDisplayID()) == .success
+    }
+
+    static func showCursor() {
+        _ = CGDisplayShowCursor(CGMainDisplayID())
+    }
 }
 
 // MARK: - Private symbols HIServices marks unavailable

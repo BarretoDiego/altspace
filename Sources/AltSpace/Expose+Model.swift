@@ -24,6 +24,37 @@ enum ExposeMode: Equatable {
         }
     }
 
+    /// The three views, in the order of the header's mode control and of ⌘1 / ⌘2 / ⌘3.
+    static let switchable: [ExposeMode] = [.application(nil), .currentSpace, .allWindows]
+
+    /// ⌘1 / ⌘2 / ⌘3 (virtual key codes 18, 19, 20) → the mode in that slot; nil for any other key.
+    static func forCommandDigit(keyCode: UInt16) -> ExposeMode? {
+        switch keyCode {
+        case 18: return switchable[0]
+        case 19: return switchable[1]
+        case 20: return switchable[2]
+        default: return nil
+        }
+    }
+
+    /// The segment label in the header. "Active Desktops" says what `.currentSpace` really is: the
+    /// current Space of EVERY display, not just this one.
+    var switcherTitle: String {
+        switch self {
+        case .application: return "This App"
+        case .currentSpace: return "Active Desktops"
+        case .allWindows: return "All Windows"
+        }
+    }
+
+    var switcherShortcut: String {
+        switch self {
+        case .application: return "⌘1"
+        case .currentSpace: return "⌘2"
+        case .allWindows: return "⌘3"
+        }
+    }
+
     init?(debugName: String) {
         switch debugName.lowercased() {
         case "app", "application": self = .application(nil)
@@ -56,13 +87,24 @@ struct ExposeWindow: Identifiable, Equatable {
     var app: String { info.app }
     var title: String { info.title }
     var displayTitle: String { info.title.isEmpty ? info.app : info.title }
+
+    /// The same window without its "Desktop 3" badge: while a display browses one Space, every tile
+    /// on it comes from that Space and the title already names it.
+    func withoutSpaceLabel() -> ExposeWindow {
+        guard spaceLabel != nil else { return self }
+        return ExposeWindow(info: info, displayUUID: displayUUID, space: space, isOnCurrentSpace: isOnCurrentSpace,
+                            isOnScreen: isOnScreen, shelf: shelf, spaceLabel: nil)
+    }
 }
 
 // MARK: - Snapshot
 
 enum ExposeSnapshot {
     /// Every window the mode wants, already resolved to a display and a Space. Main thread.
-    static func collect(mode: ExposeMode, pid: pid_t?) -> [ExposeWindow] {
+    /// - Parameter browsing: Spaces some display is browsing from its chips. `.currentSpace` keeps
+    ///   their windows too (the other modes already have every Space); they are not on screen, so
+    ///   their tiles show the cached capture or the ghost, like `.allWindows` does.
+    static func collect(mode: ExposeMode, pid: pid_t?, browsing: Set<CGSSpaceID> = []) -> [ExposeWindow] {
         let model = SpacesModel.shared
         let spaces = model.spaces
         let currentByDisplay = Dictionary(uniqueKeysWithValues: model.displays.map { ($0.uuid, $0.currentSpaceID) })
@@ -93,7 +135,7 @@ enum ExposeSnapshot {
             switch mode {
             case .currentSpace:
                 // Minimized windows have no Space of their own; show them on the shelf anyway.
-                guard isCurrent || target == nil else { continue }
+                guard isCurrent || target == nil || target.map({ browsing.contains($0.id) }) == true else { continue }
             case .application, .allWindows:
                 break
             }
@@ -224,38 +266,19 @@ enum ExposeAX {
     }
 
     /// Presses the window's close button. Off the main thread; result on main.
+    /// Through `SwitcherAX`, which also reaches windows on Spaces that are not on screen (a browsed
+    /// desktop's tiles): `kAXWindows` lists only the visible Spaces' windows.
     static func close(_ window: WindowInfo, completion: @escaping (Bool) -> Void) {
-        queue.async {
-            var ok = false
-            if let element = element(for: window) {
-                var button: CFTypeRef?
-                if AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button) == .success,
-                   let button, CFGetTypeID(button) == AXUIElementGetTypeID() {
-                    ok = AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
-                }
-            }
-            DispatchQueue.main.async { completion(ok) }
-        }
+        SwitcherAX.shared.perform(.close, windowID: window.id, pid: window.pid, completion: completion)
     }
 
     static func setMinimized(_ window: WindowInfo, _ minimized: Bool, completion: @escaping (Bool) -> Void) {
-        queue.async {
-            var ok = false
-            if let element = element(for: window) {
-                ok = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString,
-                                                  (minimized ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef) == .success
+        SwitcherAX.shared.perform(minimized ? .minimize : .unminimize, windowID: window.id, pid: window.pid) { ok in
+            if ok {
+                if minimized { minimizedCache[window.id] = window.pid } else { minimizedCache[window.id] = nil }
             }
-            DispatchQueue.main.async {
-                if ok {
-                    if minimized { minimizedCache[window.id] = window.pid } else { minimizedCache[window.id] = nil }
-                }
-                completion(ok)
-            }
+            completion(ok)
         }
-    }
-
-    private static func element(for window: WindowInfo) -> AXUIElement? {
-        windows(of: window.pid).first { $0.0 == window.id }?.1
     }
 
     private static func windows(of pid: pid_t) -> [(CGWindowID, AXUIElement)] {

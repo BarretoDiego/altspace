@@ -13,6 +13,7 @@ import AppKit
 ///   altspace://symbol/3?to=paintbrush
 ///   altspace://note/3?to=Cliente%20A
 ///   altspace://move-window/3     altspace://move-window/next
+///   altspace://move-window/3?pid=123&title=Notes&follow=1   (a given window; follow = end on it)
 ///   altspace://open-url?url=https%3A%2F%2Fexample.com   (http/https only)
 ///
 /// Any web page can fire a link, so links that destroy or overwrite data —
@@ -171,7 +172,8 @@ final class CommandRouter {
             model.invalidateState()
 
         case "move-window":
-            moveWindow(argument, pid: value("pid").flatMap { Int32($0) }, title: value("title"))
+            moveWindow(argument, pid: value("pid").flatMap { Int32($0) }, title: value("title"),
+                       follow: value("follow") == "1")
 
         case "save-layout":
             guard allowed("overwrite the saved window layout with the current one") else { return }
@@ -315,7 +317,7 @@ final class CommandRouter {
             ?? model.spaces.first { store.name(for: $0).lowercased().hasPrefix(name) }
     }
 
-    private func moveWindow(_ argument: String, pid: Int32? = nil, title: String? = nil) {
+    private func moveWindow(_ argument: String, pid: Int32? = nil, title: String? = nil, follow: Bool = false) {
         let target: SpaceRef?
         switch argument.lowercased() {
         case "next", "previous":
@@ -338,7 +340,8 @@ final class CommandRouter {
                 candidates.first { $0.title.localizedCaseInsensitiveContains(wanted) }
             } ?? candidates.first
             if let match {
-                let result = WindowMover.move(match, to: target)
+                let result = WindowMover.move(match.id, to: target.id, displayUUID: target.displayUUID,
+                                              options: follow ? .follow : .default)
                 HotkeyLog.write("move-window pid=\(pid) to=\(target.number) result=\(result)")
                 model.refresh()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [model] in model.refresh() }

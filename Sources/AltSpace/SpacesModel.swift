@@ -35,6 +35,11 @@ final class SpacesModel: ObservableObject {
     /// Tile size (pixels) the overview's cards draw windows at; live previews capture at this size.
     var liveTilePixels: CGFloat = 400
 
+    /// Windows a surface asked `WindowMover` to carry, drawn on their destination Space until the
+    /// move ends (`endPendingMove`), so the surface shows where the window is going while the real
+    /// move runs out of sight underneath.
+    private var pendingMoves: [CGWindowID: CGSSpaceID] = [:]
+
     private init() {
         guard !Self.sampleMode else { return }
         refresh()
@@ -48,6 +53,10 @@ final class SpacesModel: ObservableObject {
             guard let self, Self.surfaceVisible else { return }
             self.refresh()
             self.prefetchThumbnails()
+        }
+        // The Space flips a carry made were ignored (`refresh`); read where everything settled.
+        NotificationCenter.default.addObserver(forName: WindowMover.drivingEnded, object: nil, queue: .main) { [weak self] _ in
+            self?.refresh()
         }
         // Starts the warm-cache capture of windows as their apps lose focus.
         _ = Thumbnails.shared
@@ -173,10 +182,13 @@ final class SpacesModel: ObservableObject {
 
     func refresh() {
         guard !Self.sampleMode else { return }
+        // A carry flips the real Spaces and puts them back; reading mid-way would flash the
+        // wrong current Space on every surface and push it onto the "back" history.
+        guard !WindowMover.isDrivingSpaces else { return }
         let displays = CGS.shared.displays()
         let spaces = CGS.shared.spaces()
         let map = CGS.shared.windowSpaceMap(spaceIDs: spaces.map(\.id))
-        let windows = CGS.shared.windows(spaceMap: map)
+        let windows = applyingPendingMoves(CGS.shared.windows(spaceMap: map))
         recordHistory(from: self.displays, to: displays, spaces: spaces)
         // Publish only what changed: the 3-second refresh would otherwise re-render every card.
         if displays != self.displays { self.displays = displays }
@@ -191,6 +203,30 @@ final class SpacesModel: ObservableObject {
         if windows != self.windows { self.windows = windows }
         if selection >= visibleSpaces.count { selection = max(0, visibleSpaces.count - 1) }
         writeStateFile()
+    }
+
+    // MARK: - Moves in flight
+
+    /// Shows `windowID` on `spaceID` right away (animated by the caller's transaction).
+    func beginPendingMove(_ windowID: CGWindowID, to spaceID: CGSSpaceID) {
+        pendingMoves[windowID] = spaceID
+        let moved = applyingPendingMoves(windows)
+        if moved != windows { windows = moved }
+    }
+
+    /// The move finished or failed: draw the window where the WindowServer really has it.
+    func endPendingMove(_ windowID: CGWindowID) {
+        guard pendingMoves.removeValue(forKey: windowID) != nil else { return }
+        refresh()
+    }
+
+    private func applyingPendingMoves(_ list: [WindowInfo]) -> [WindowInfo] {
+        guard !pendingMoves.isEmpty else { return list }
+        return list.map { window in
+            guard let target = pendingMoves[window.id], window.spaceIDs != [target] else { return window }
+            return WindowInfo(id: window.id, pid: window.pid, app: window.app, title: window.title,
+                              frame: window.frame, spaceIDs: [target])
+        }
     }
 
     /// Offscreen renders and selftests (`sampleMode`): a fixed topology.

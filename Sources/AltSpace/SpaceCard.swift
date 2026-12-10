@@ -56,13 +56,25 @@ struct SpaceCard: View, Equatable {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .modifier(OverviewSpaceDrop(space: space, isTargeted: $dropTargeted))
+        .modifier(OverviewSpaceDrop(space: space, isTargeted: $dropTargeted, hint: dropHint))
         .animation(style.motion.ease(0.15), value: hovering)
         .animation(style.motion.ease(0.18), value: isSelected)
         .animation(style.motion.ease(0.15), value: dropTargeted)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// A drop on the preview is a point on the real desktop (the preview maps the whole display);
+    /// a drop on the label row under it says nothing about where.
+    private func dropHint(_ location: CGPoint, _ size: CGSize) -> CGPoint? {
+        let previewHeight = size.height - Self.labelHeight(for: style)
+        guard previewHeight > 1, location.y <= previewHeight else { return nil }
+        let previewWidth = min(size.width, previewHeight * aspect)
+        let left = (size.width - previewWidth) / 2
+        guard previewWidth > 1 else { return nil }
+        return CGPoint(x: min(max((location.x - left) / previewWidth, 0), 1),
+                       y: min(max(location.y / previewHeight, 0), 1))
     }
 
     // MARK: - Preview

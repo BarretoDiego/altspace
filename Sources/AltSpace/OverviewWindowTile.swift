@@ -364,28 +364,37 @@ struct OverviewWindowMenu: View {
 struct OverviewSpaceDrop: ViewModifier {
     let space: SpaceRef
     @Binding var isTargeted: Bool
+    /// Where on the destination desktop a drop at `location` (in the modified view, whose size is
+    /// given) means, as a unit point of the display — for views that are a miniature of the
+    /// desktop (the grid card). Nil elsewhere: the window then keeps its relative position.
+    var hint: ((_ location: CGPoint, _ size: CGSize) -> CGPoint?)? = nil
+
+    @State private var size: CGSize = .zero
 
     func body(content: Content) -> some View {
-        content.onDrop(of: [OverviewDragPayload.contentType], isTargeted: $isTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadDataRepresentation(forTypeIdentifier: OverviewDragPayload.typeIdentifier) { data, _ in
-                guard let data, let string = OverviewDragPayload.string(from: data) else { return }
-                DispatchQueue.main.async {
-                    if let id = OverviewDragPayload.windowID(from: string) {
-                        guard let window = SpacesModel.shared.windows.first(where: { $0.id == id }) else {
-                            OverviewFeedback.shared.show("That window is gone.")
+        content
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .onDrop(of: [OverviewDragPayload.contentType], isTargeted: $isTargeted) { providers, location in
+                guard let provider = providers.first else { return false }
+                let unit = hint?(location, size)
+                _ = provider.loadDataRepresentation(forTypeIdentifier: OverviewDragPayload.typeIdentifier) { data, _ in
+                    guard let data, let string = OverviewDragPayload.string(from: data) else { return }
+                    DispatchQueue.main.async {
+                        if let id = OverviewDragPayload.windowID(from: string) {
+                            guard let window = SpacesModel.shared.windows.first(where: { $0.id == id }) else {
+                                OverviewFeedback.shared.show("That window is gone.")
+                                return
+                            }
+                            HotkeyLog.write("overview drop wid=\(id) on space=\(space.number) hint=\(unit.map { "\($0)" } ?? "nil")")
+                            OverviewWindowActions.move(window, to: space, hint: unit)
                             return
                         }
-                        HotkeyLog.write("overview drop wid=\(id) on space=\(space.number)")
-                        OverviewWindowActions.move(window, to: space)
-                        return
-                    }
-                    if let number = OverviewDragPayload.spaceNumber(from: string) {
-                        OverviewSpaceActions.requestSwap(ofSpace: number, with: space)
+                        if let number = OverviewDragPayload.spaceNumber(from: string) {
+                            OverviewSpaceActions.requestSwap(ofSpace: number, with: space)
+                        }
                     }
                 }
+                return true
             }
-            return true
-        }
     }
 }

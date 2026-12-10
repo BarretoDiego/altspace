@@ -701,8 +701,26 @@ private struct DragShortcutsPage: View {
 
 private struct DragPreferencesPage: View {
     @ObservedObject private var settings = DragShiftSettings.shared
+    /// Not part of the Drag module: it governs dragging windows between Spaces in the overview
+    /// and Exposé, so it works with the module off too. Read live by `WindowDragMotion`.
+    @State private var animateDrag = WindowDragMotion.isEnabled
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            behaviour
+
+            WSCard(title: "Moving windows between Spaces") {
+                SettingsToggleRow("Animate window drag",
+                                  detail: "In the Spaces overview and Exposé, a dropped window springs onto its new desktop before it moves.",
+                                  isOn: $animateDrag)
+            }
+            .onChange(of: animateDrag) { _, value in WindowDragMotion.isEnabled = value }
+
+            SettingsFootnote("When macOS can only move a window by carrying it (an app with several windows on the same display), the desktop still slides once. This setting removes AltSpace’s own drag animations, not that slide.")
+        }
+    }
+
+    private var behaviour: some View {
         WSCard(title: "Behaviour") {
             SettingsToggleRow("Use quadrants", detail: "Resize from the edge or corner nearest the cursor.",
                               isOn: $settings.data.useQuadrants)

@@ -257,8 +257,12 @@ struct SpaceCardLifecycle: ViewModifier {
     let isSelected: Bool
     let size: CGSize
     let namespace: Namespace.ID
+    /// The windows the layout button arranges (dock order); empty hides it.
+    var arrangeWindows: [WindowInfo] = []
+    var snapEnabled = false
 
     @ObservedObject private var ui = SpaceLifecycleUI.shared
+    @ObservedObject private var dock = OverviewDockUI.shared
     @SurfaceTokens(.overview) private var style
 
     func body(content: Content) -> some View {
@@ -266,6 +270,13 @@ struct SpaceCardLifecycle: ViewModifier {
         let isConfirming = ui.confirming == space.id
         let swapSource = ui.swapping?.target == space.id ? ui.swapping?.source : nil
         let reduceMotion = style.motion.reduceMotion
+        // While this card's Arrange sheet is open its "×" and ⊞ step aside: the sheet's scrim
+        // already covers them, and a stray "×" next to an open sheet invites the wrong click.
+        let isArranging = dock.arranging == space.id
+        let removable = SpaceLifecycle.shared.removability(of: space) == nil
+        // Any desktop with windows (not full screen): when arranging is unavailable (Snap off,
+        // too many windows…) the sheet says why and offers the fix.
+        let arrangeable = !arrangeWindows.isEmpty && !space.isFullscreen
         content
             .opacity(isRemoving ? 0.45 : 1)
             .scaleEffect(isRemoving ? style.motion.scale(0.94) : 1)
@@ -281,18 +292,64 @@ struct SpaceCardLifecycle: ViewModifier {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if isSelected, !isRemoving, !isConfirming, swapSource == nil,
-                   SpaceLifecycle.shared.removability(of: space) == nil {
+                if isSelected, !isRemoving, !isConfirming, swapSource == nil, !isArranging, removable || arrangeable {
                     // Inside the card, not hanging off the corner: the floating "×" read as a
-                    // stray button and collided with the badge on the other side.
-                    RemoveSpaceButton(space: space, cardWidth: size.width)
-                        .padding(8)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.5).combined(with: .opacity))
+                    // stray button and collided with the badge on the other side. The layout
+                    // button sits beside it, so layouts are one click from the card itself.
+                    HStack(spacing: 6) {
+                        if arrangeable {
+                            ArrangeSpaceButton(space: space, windows: arrangeWindows, cardWidth: size.width)
+                        }
+                        if removable {
+                            RemoveSpaceButton(space: space, cardWidth: size.width)
+                        }
+                    }
+                    .padding(8)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.5).combined(with: .opacity))
                 }
             }
             .animation(style.motion.spring(response: 0.26), value: isSelected)
             .matchedGeometryEffect(id: space.id, in: namespace)
             .transition(reduceMotion ? .opacity : .spaceCard)
+    }
+}
+
+/// The round layout button beside the "×" on the selected card: opens the Arrange sheet (the
+/// same one as the dock's ⊞), for any desktop, on screen or not.
+struct ArrangeSpaceButton: View {
+    let space: SpaceRef
+    let windows: [WindowInfo]
+    let cardWidth: CGFloat
+    @ObservedObject private var placement = WindowLanding.shared
+    @State private var hovering = false
+    @SurfaceTokens(.overview) private var style
+
+    var body: some View {
+        let size = RemoveSpaceButton.diameter(for: cardWidth)
+        let pending = placement.pendingLayout(for: space.id)
+        let name = Store.shared.name(for: space)
+        Button {
+            OverviewDockUI.shared.toggleArrange(space, windows: windows)
+        } label: {
+            let shadow = style.shadow(2)
+            Image(systemName: "rectangle.split.2x2")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(hovering || pending != nil ? style.accent : style.primaryText)
+                .frame(width: size, height: size)
+                // The selection tint over the scrim, so it stays legible on any wallpaper.
+                .background(Circle().fill(hovering ? style.selectedFill : .clear))
+                .background(Circle().fill(style.scrimColor.opacity(0.78)))
+                .overlay(Circle().strokeBorder(hovering ? style.accent : style.foreground.opacity(0.35),
+                                               lineWidth: max(1, style.borderWidth)))
+                .shadow(color: shadow.color, radius: shadow.radius * 0.35, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(style.motion.ease(0.12), value: hovering)
+        .help("Arrange windows")
+        .accessibilityLabel("Arrange \(name)")
+        .accessibilityHint(pending.map { "\($0.title) applies when \(name) opens" } ?? "Opens the Arrange sheet for this desktop")
     }
 }
 
@@ -303,9 +360,10 @@ struct RemoveSpaceButton: View {
     @State private var hovering = false
     @SurfaceTokens(.overview) private var style
 
-    /// Scales with the grid: readable on a laptop, not a speck on an ultrawide.
+    /// 26–28 pt: a clear target on every grid density (a smaller circle on dense grids was hard
+    /// to hit and read as a badge). Shared by the ⊞ beside it so the pair matches.
     static func diameter(for cardWidth: CGFloat) -> CGFloat {
-        min(30, max(20, cardWidth * 0.07))
+        min(28, max(26, cardWidth * 0.07)).rounded()
     }
 
     var body: some View {

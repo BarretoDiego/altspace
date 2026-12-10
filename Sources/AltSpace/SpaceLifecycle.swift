@@ -245,9 +245,10 @@ final class SpaceLifecycle {
         isBusy = true
         Self.suppressNativeReplacement?(2.5)
         SpaceLifecycleUI.shared.setVeil(true)
-        // The overview and the Mission Control surface already sit above the native Mission Control
+        // The overview, Exposé and the Mission Control surface already sit above the native Mission Control
         // (their veil darkens it); anywhere else, bring our own cover.
-        guard Panels.shared.mode != .overview, !MissionControlSurface.shared.isVisible else { return nil }
+        guard Panels.shared.mode != .overview, !MissionControlSurface.shared.isVisible,
+              !ExposeController.shared.isVisible else { return nil }
         let cover = SpaceLifecycleCover(activity: activity, displayUUID: displayUUID)
         cover.show()
         return cover

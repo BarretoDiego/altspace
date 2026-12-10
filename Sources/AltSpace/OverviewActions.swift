@@ -14,9 +14,9 @@ enum OverviewWindowActions {
 
     /// The only place the overview asks `WindowMover` to move. If its signature changes, adapt
     /// this function and nothing else. `WindowMover` works on its own queue; `completion` runs on main.
-    private static func performMove(_ window: WindowInfo, to space: SpaceRef,
+    private static func performMove(_ window: WindowInfo, to space: SpaceRef, options: WindowMover.Options,
                                     completion: @escaping (_ ok: Bool, _ reason: String?) -> Void) {
-        WindowMover.move(window, to: space) { result in
+        WindowMover.move(window, to: space, options: options) { result in
             switch result {
             case .success: completion(true, nil)
             case .failure(let error): completion(false, describe(error))
@@ -57,7 +57,10 @@ enum OverviewWindowActions {
         move(window, to: space)
     }
 
-    static func move(_ window: WindowInfo, to space: SpaceRef) {
+    /// `hint`: where on the destination desktop it was dropped, as a unit point of its display
+    /// (a drop on a card, which is a miniature of that desktop); nil when unknown. Once the move
+    /// landed, `WindowLanding` puts the window somewhere sensible on that desktop.
+    static func move(_ window: WindowInfo, to space: SpaceRef, hint: CGPoint? = nil) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !window.spaceIDs.contains(space.id) else { return }
         guard !space.isFullscreen else {
@@ -67,27 +70,64 @@ enum OverviewWindowActions {
         let name = Store.shared.name(for: space)
         let started = CACurrentMediaTime()
         OverviewFeedback.shared.show("Moving \(window.app) to \(name)…", isError: false, sticky: true)
+        // The card shows the window on its destination at once: that is "where it goes". Sprung
+        // only with "Animate window drag" on (and Reduce Motion off); otherwise it just appears.
+        withAnimation(WindowDragMotion.moveAnimation) {
+            SpacesModel.shared.beginPendingMove(window.id, to: space.id)
+        }
 
         queue.async {
             // Planning reads the WindowServer topology: keep it off the main thread too.
-            let clearScreen = needsClearScreen(window, space)
+            let carry = needsClearScreen(window, space)
             DispatchQueue.main.async {
-                if clearScreen { Panels.shared.setOverviewPassThrough(true) }
-                performMove(window, to: space) { ok, reason in
+                let finish: (Bool, String?) -> Void = { ok, reason in
                     let ms = Int((CACurrentMediaTime() - started) * 1000)
-                    HotkeyLog.write("overview move wid=\(window.id) app=\(window.app) to=\(space.number) ok=\(ok) clearScreen=\(clearScreen) \(ms)ms \(reason ?? "")")
+                    HotkeyLog.write("overview move wid=\(window.id) app=\(window.app) to=\(space.number) ok=\(ok) carry=\(carry) \(ms)ms \(reason ?? "")")
                     let model = SpacesModel.shared
-                    model.refresh()
-                    if clearScreen { Panels.shared.setOverviewPassThrough(false) }
+                    withAnimation(WindowDragMotion.moveAnimation) {
+                        model.endPendingMove(window.id)
+                    }
                     model.prefetchThumbnails()
                     if ok {
                         OverviewFeedback.shared.show("Moved \(window.app) to \(name)", isError: false)
+                        arrived(window, on: space, hint: hint)
                     } else {
                         OverviewFeedback.shared.show(reason ?? "The move failed.", isError: true)
                     }
                 }
+                guard carry else {
+                    performMove(window, to: space, options: .default, completion: finish)
+                    return
+                }
+                // A carry: once the card has shown the window on its destination, the overview
+                // steps off screen and the window is carried straight to that desktop (pointer
+                // hidden, the person's mouse held off), where it ends focused. The overview comes
+                // back only to say why, if it failed. The pause only lets the spring be seen:
+                // with "Animate window drag" off there is none.
+                DispatchQueue.main.asyncAfter(deadline: .now() + WindowDragMotion.carryLead) {
+                    Panels.shared.setOverviewPassThrough(true)
+                    performMove(window, to: space, options: .follow) { ok, reason in
+                        if ok {
+                            SpacesModel.shared.endPendingMove(window.id)
+                            Panels.shared.finishOverviewAfterCarry()
+                            arrived(window, on: space, hint: hint)
+                            HotkeyLog.write("overview move wid=\(window.id) app=\(window.app) to=\(space.number) ok=true carry=true \(Int((CACurrentMediaTime() - started) * 1000))ms")
+                        } else {
+                            Panels.shared.setOverviewPassThrough(false)
+                            finish(false, reason)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /// The person moved it here: let `WindowLanding` find it a good spot (now if the desktop is
+    /// on screen, else when it is shown). Only from this user-initiated path; swaps and restores
+    /// keep their frames.
+    private static func arrived(_ window: WindowInfo, on space: SpaceRef, hint: CGPoint?) {
+        WindowLanding.shared.arrived(windowID: window.id, spaceID: space.id, displayUUID: space.displayUUID,
+                                     hint: hint, origin: window.frame)
     }
 
     // MARK: - Close

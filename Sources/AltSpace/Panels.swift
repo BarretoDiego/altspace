@@ -133,14 +133,15 @@ final class Panels {
         }
     }
 
-    /// Hide the overview while a move drives the real windows (titlebar drag, Space flip), then
-    /// bring it back exactly as it was — selection, filter and scroll position included.
+    /// Takes the overview off screen while a move drives the real window (titlebar drag, Space
+    /// flip): the synthetic grab only lands when nothing of ours is above the window, even a
+    /// click-through panel. Brought back exactly as it was — selection, filter and scroll position.
     func setOverviewPassThrough(_ on: Bool) {
         guard isPassThrough != on else { return }
         isPassThrough = on
         for panel in overviewPanels.values {
             panel.ignoresMouseEvents = on
-            panel.alphaValue = on ? 0 : 1
+            if on { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
         }
         guard !on, !overviewPanels.isEmpty else { return }
         NSApp.activate(ignoringOtherApps: true)
@@ -164,6 +165,15 @@ final class Panels {
     /// Fades and scales the overview out (SwiftUI-driven, ~140 ms), then destroys its panels.
     /// The panels leave our bookkeeping immediately, so a toggle during the fade opens a fresh
     /// overview and `closeAll` still reaps the fading ones: no orphan can survive.
+    /// A carry started from the overview ended on its destination with the window focused: the
+    /// overview (already off screen) goes away without handing the keyboard back to the app that
+    /// was in front when it opened.
+    func finishOverviewAfterCarry() {
+        previousApp = nil
+        previousFrontWindow = nil
+        closeAll(animated: false)
+    }
+
     func dismissOverview() {
         guard !overviewPanels.isEmpty else { closeAll(); return }
         let fading = Array(overviewPanels.values)

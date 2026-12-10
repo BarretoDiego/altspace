@@ -75,14 +75,17 @@ enum OverviewGrid {
 /// Keyboard for the overview (PARITY SP-022): 1…0 jump, arrows move spatially, Tab/⇧Tab step,
 /// typing filters, Return switches, Esc clears the filter first and closes on the second press.
 enum OverviewKeyboard {
-    /// keyCode → Space number on the top row (0 is the tenth Space).
-    private static let digitKeys: [UInt16: Int] = [
+    /// keyCode → Space number on the top row (0 is the tenth Space). The Arrange sheet reads it
+    /// too (1…9 pick a layout).
+    static let digitKeys: [UInt16: Int] = [
         18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 29: 10,
     ]
 
     static func handle(_ event: NSEvent, close: () -> Void) -> Bool {
         // The Escape that dismisses the native overlay is not the person's: swallow it.
         if MissionControlOverlay.isSynthetic(event) { return true }
+        // The Arrange sheet is modal: its keys (Esc closes it, not the overview) and nothing else.
+        if OverviewDockUI.shared.arranging != nil { return OverviewArrangeKeys.handle(event) }
         // Create/remove-Space keys and its confirmation own Esc/Return while it is showing.
         if OverviewSpaceControls.handleKey(event) { return true }
         let model = SpacesModel.shared

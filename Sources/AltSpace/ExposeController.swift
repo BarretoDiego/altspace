@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import Observation
 import QuartzCore
+import Combine
 
 // MARK: - View state
 
@@ -16,32 +17,75 @@ struct ExposeTileModel: Identifiable, Equatable {
     let isShelf: Bool
     /// Stacking of the real windows (front-most highest), used while tiles sit on real frames.
     var z: Double = 0
+    /// All Windows while the display browses another Space: this tile's section is not the one
+    /// being looked at, so it steps back.
+    var dimmed = false
     var id: CGWindowID { window.id }
 }
 
 struct ExposeHeaderModel: Identifiable, Equatable {
     let id: String
+    /// 0 for the "Other" bucket (windows without a Space).
+    let spaceID: CGSSpaceID
+    /// nil for the "Other" bucket.
+    let space: SpaceRef?
     let title: String
     let isCurrent: Bool
+    /// The Space this display is browsing from its chips.
+    let isBrowsed: Bool
     let count: Int
     let rect: CGRect
+    /// Header plus its band of tiles: the section's drop target and highlight.
+    let lane: CGRect
+    /// Why this Space can't be removed (`SpaceLifecycle.removability`); nil = its "×" may show.
+    var removal: String?
+    /// macOS is removing it right now: the section dims.
+    var isRemoving = false
 }
 
 struct ExposeChipModel: Identifiable, Equatable {
     let space: SpaceRef
     let title: String
+    /// Where the display really is.
     let isCurrent: Bool
+    /// What the display shows right now without having gone there (`ExposeState.browsing`).
+    let isBrowsed: Bool
     let count: Int
     let rect: CGRect
     /// Number + count only (too many Spaces for names on this screen); the name is in the tooltip.
     let compact: Bool
+    /// Why this Space can't be removed (`SpaceLifecycle.removability`); nil = hovering shows "×".
+    var removal: String?
+    /// macOS is removing it right now: the chip dims.
+    var isRemoving = false
     var id: CGSSpaceID { space.id }
+}
+
+/// The "+" chip at the end of a display's chip row: a new Desktop on that display.
+struct ExposeAddChipModel: Equatable {
+    let rect: CGRect
+    /// At `SpaceLifecycle.maxSpacesPerDisplay`: drawn disabled, with the reason.
+    let isFull: Bool
+    /// A Desktop is being added on this display (the chip spins).
+    let isBusy: Bool
+}
+
+/// "Remove Desktop 3? Its 4 windows move to Desktop 2.", hanging under the chip (or All Windows
+/// section header) it was asked from.
+struct ExposeConfirmModel: Equatable {
+    let space: SpaceRef
+    let title: String
+    let detail: String?
+    /// What it hangs under, panel coordinates.
+    let anchor: CGRect
 }
 
 struct ExposeEmptyModel: Equatable {
     let pid: pid_t?
     let title: String
     let detail: String
+    /// A key drawn before the detail (⇥ for the next app, ↩ to enter a browsed desktop).
+    var key: String?
 }
 
 struct ExposeDisplayModel: Equatable {
@@ -55,9 +99,14 @@ struct ExposeDisplayModel: Equatable {
     var shelfRect: CGRect?
     var headers: [ExposeHeaderModel] = []
     var chips: [ExposeChipModel] = []
+    var add: ExposeAddChipModel?
+    /// All Windows: the slim "New Desktop" lane after the last section (a drop target).
+    var newLane: CGRect?
+    var confirm: ExposeConfirmModel?
     var empty: ExposeEmptyModel?
-    /// Title block, key-hint bar and spread area (`ExposeLayout.chrome`).
+    /// Title block, mode control, key-hint bar and spread area (`ExposeLayout.chrome`).
     var titleRect: CGRect = .zero
+    var modesRect: CGRect = .zero
     var hintsRect: CGRect = .zero
     var area: CGRect = .zero
 }
@@ -90,7 +139,16 @@ final class ExposeState {
     var selectionIsDeliberate = false
     var query = ""
     var preview: ExposePreview?
+    /// The Space a drag would move the window to: a chip, or a section in All Windows.
     var dropTarget: CGSSpaceID?
+    /// The display whose "+" chip (or All Windows "New Desktop" lane) a drag would make a new
+    /// Desktop on, for the window.
+    var dropNew: String?
+    /// The Space asking "Remove Desktop N?" (mirrors `SpaceLifecycleUI.confirming`).
+    var confirming: CGSSpaceID?
+    /// Per display: the Space looked at from its chips without going there (absent = the display's
+    /// current Space). Only picking a window, the empty background or ↩ actually goes there.
+    var browsing: [String: CGSSpaceID] = [:]
     /// Tiles flying into a Space chip: overriding rect.
     var leaving: [CGWindowID: CGRect] = [:]
     var moving: Set<CGWindowID> = []
@@ -155,6 +213,17 @@ final class ExposeController {
     private var generation = 0
     private var windows: [ExposeWindow] = []
     private(set) var isClosing = false
+
+    // Desktops added or removed from Exposé (see "Desktops: add / remove").
+    private var lifecycleSubscriptions: Set<AnyCancellable> = []
+    /// The display of the add/remove Exposé started last: an error reported for it lands there.
+    private var lifecycleUUID: String?
+    /// The question was asked from an All Windows section header: it hangs there, not under the chip.
+    private var confirmFromHeader = false
+    /// Current Spaces Exposé is about to remove: it steps onto the neighbour first (dimmed meanwhile).
+    private var removalPending: Set<CGSSpaceID> = []
+    /// A tile dropped on "+" (or the New Desktop lane) waits in the chip for its new Desktop.
+    private var pendingCreateMove: (id: CGWindowID, window: WindowInfo, uuid: String)?
 
     /// True from open until the panels are destroyed (including the exit animation).
     var isVisible: Bool { !panels.isEmpty }
@@ -247,6 +316,11 @@ final class ExposeController {
 
         SpacesModel.shared.refresh()
         let tRefresh = CACurrentMediaTime()
+        // A "Remove Desktop?" left over from another surface is not this one's question.
+        if SpaceLifecycleUI.shared.confirming != nil { OverviewSpaceControls.cancelRemove() }
+        removalPending = []
+        pendingCreateMove = nil
+        lifecycleUUID = nil
         resetState(for: mode)
         rebuild(animated: false)
         let tLayout = CACurrentMediaTime()
@@ -278,6 +352,7 @@ final class ExposeController {
         let tShown = CACurrentMediaTime()
         installKeyMonitor()
         observeTheme(gen)
+        observeLifecycle(gen)
 
         // Next run-loop turn = after the first frame was committed at the real window frames.
         DispatchQueue.main.async { [weak self] in
@@ -349,6 +424,8 @@ final class ExposeController {
         state.query = ""
         state.preview = nil
         state.dropTarget = nil
+        state.dropNew = nil
+        state.browsing = [:]
         state.leaving = [:]
         state.moving = []
         state.errors = [:]
@@ -356,15 +433,32 @@ final class ExposeController {
         drag.sourceUUID = nil
     }
 
+    /// A browsed desktop survives a mode change: looking at Desktop 3 and pressing ⌘1 shows the
+    /// app's windows on Desktop 3.
     private func switchMode(_ mode: ExposeMode) {
         SpacesModel.shared.refresh()
         let phase = state.phase
+        let browsing = state.browsing
         withAnimation(enterAnimation) {
             resetState(for: mode)
+            state.browsing = browsing
             state.phase = phase == .entering ? .entering : .shown
             rebuild(animated: false)
         }
         prefetchThumbnails()
+    }
+
+    /// The header's mode control and ⌘1 / ⌘2 / ⌘3. "This App" is the app of the window the person
+    /// picked (pointer, arrows), else the frontmost app, like App Exposé from the hotkey.
+    func selectMode(_ kind: ExposeMode) {
+        guard !isClosing, isVisible, !state.mode.sameKind(as: kind) else { return }
+        var target = kind
+        if case .application = kind, state.selectionIsDeliberate, let id = state.selectedID,
+           let window = windows.first(where: { $0.id == id }) {
+            target = .application(window.pid)
+        }
+        HotkeyLog.write("expose mode → \(target)")
+        switchMode(target)
     }
 
     private func makePanel() -> ExposePanel {
@@ -390,6 +484,15 @@ final class ExposeController {
         keyMonitor = nil
         liveTimer?.invalidate()
         liveTimer = nil
+        lifecycleSubscriptions.removeAll()
+        // A question still asked when Exposé goes is dropped; a change already running finishes.
+        if SpaceLifecycleUI.shared.confirming != nil { OverviewSpaceControls.cancelRemove() }
+        removalPending = []
+        pendingCreateMove = nil
+        lifecycleUUID = nil
+        confirmFromHeader = false
+        state.confirming = nil
+        state.dropNew = nil
         let count = panels.count
         for panel in panels.values {
             panel.orderOut(nil)
@@ -436,13 +539,24 @@ final class ExposeController {
         if case .application = state.mode, pid == nil {
             windows = []
         } else {
-            windows = ExposeSnapshot.collect(mode: state.mode, pid: pid)
+            windows = ExposeSnapshot.collect(mode: state.mode, pid: pid, browsing: Set(state.browsing.values))
         }
         if animated {
             withAnimation(enterAnimation) { relayout() }
         } else {
             relayout()
         }
+    }
+
+    private var isAllWindows: Bool {
+        if case .allWindows = state.mode { return true }
+        return false
+    }
+
+    /// The first tile in reading order on a display (only `space`'s section when given), then its shelf.
+    private static func firstID(on display: ExposeDisplayModel, space: CGSSpaceID?) -> CGWindowID? {
+        let tiles = space.map { id in display.tiles.filter { $0.window.space?.id == id } } ?? display.tiles
+        return (readingOrder(tiles) + readingOrder(display.shelf)).first
     }
 
     private func relayout() {
@@ -455,6 +569,11 @@ final class ExposeController {
         let primaryHeight = primary.frame.height
         let model = SpacesModel.shared
         let mouseUUID = screenUnderMouse()?.displayUUID
+        // Desktops being added / removed / asked about: drawn from this model, mirrored from the
+        // shared lifecycle state (`observeLifecycle` re-lays out when it changes).
+        let lifecycle = SpaceLifecycleUI.shared
+        let removing = lifecycle.removing.union(removalPending)
+        state.confirming = lifecycle.confirming
 
         var result: [String: ExposeDisplayModel] = [:]
         for screen in NSScreen.screens {
@@ -465,36 +584,77 @@ final class ExposeController {
             let origin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
             var display = ExposeDisplayModel(uuid: uuid, name: Design.cleanDisplayName(screen.localizedName),
                                              size: size, quartzOrigin: origin)
-            let mine = visible.filter { $0.displayUUID == uuid }
+            let displaySpaces = model.spaces.filter { $0.displayUUID == uuid }
+            let currentID = model.displays.first { $0.uuid == uuid }?.currentSpaceID
+            // A browsed Space that went away, or became the current one, ends the browse.
+            if let browsed = state.browsing[uuid], browsed == currentID || !displaySpaces.contains(where: { $0.id == browsed }) {
+                state.browsing[uuid] = nil
+            }
+            let browsed = state.browsing[uuid]
+            var mine = visible.filter { $0.displayUUID == uuid }
+            switch state.mode {
+            case .currentSpace:
+                // The snapshot also holds the windows of browsed Spaces: each display shows one Space.
+                if let viewed = browsed ?? currentID { mine = mine.filter { $0.space == nil || $0.space?.id == viewed } }
+            case .application:
+                if let browsed { mine = mine.filter { $0.space == nil || $0.space?.id == browsed } }
+            case .allWindows:
+                // Every section stays (they are drop targets); the browsed one is emphasised.
+                break
+            }
+            if browsed != nil, !isAllWindows { mine = mine.map { $0.withoutSpaceLabel() } }
             let main = mine.filter { $0.shelf == nil }
             let shelved = mine.filter { $0.shelf != nil }
 
-            let displaySpaces = model.spaces.filter { $0.displayUUID == uuid }
-            let currentID = model.displays.first { $0.uuid == uuid }?.currentSpaceID
             // Title, Space chips, hints, shelf and spread area; below the camera housing on a notch.
             let chrome = ExposeLayout.chrome(size: size, safeTop: style.screen.safeArea.top,
                                              spaces: displaySpaces.count, typeScale: style.type.scale,
                                              hasShelf: !shelved.isEmpty)
             display.titleRect = chrome.title
+            display.modesRect = chrome.modes
             display.hintsRect = chrome.hints
             display.area = chrome.area
-            display.chips = chips(for: displaySpaces, current: currentID, chrome: chrome)
+            display.chips = chips(for: displaySpaces, current: currentID, browsed: browsed, chrome: chrome,
+                                  removing: removing)
+            let full = displaySpaces.count >= SpaceLifecycle.maxSpacesPerDisplay
+            if let rect = chrome.add {
+                display.add = ExposeAddChipModel(rect: rect, isFull: full,
+                                                 isBusy: lifecycle.creatingOn.contains(uuid))
+            }
             if let rect = chrome.shelf {
                 display.shelfRect = rect
                 display.shelf = shelfTiles(shelved, in: rect)
             }
 
             let area = chrome.area
-            let (tiles, headers) = layoutMain(main, in: area, origin: origin, spaces: displaySpaces, current: currentID,
-                                              style: style)
+            var (tiles, headers, newLane) = layoutMain(main, in: area, origin: origin, spaces: displaySpaces,
+                                                       current: currentID, browsed: browsed, style: style,
+                                                       offerNewLane: isAllWindows && !full, removing: removing)
+            // A Space macOS is removing steps back, whichever way its windows are shown.
+            if !removing.isEmpty {
+                tiles = tiles.map { tile in
+                    guard let id = tile.window.space?.id, removing.contains(id) else { return tile }
+                    var t = tile
+                    t.dimmed = true
+                    return t
+                }
+            }
             display.tiles = tiles
             display.headers = headers
+            display.newLane = newLane
+            display.confirm = confirmModel(for: lifecycle.confirming, spaces: displaySpaces,
+                                           chips: display.chips, headers: headers)
+            // Browsing a desktop with nothing (of this app) on it: say so, and how to go there.
+            if browsed != nil, !isAllWindows, tiles.isEmpty, display.shelf.isEmpty,
+               let chip = display.chips.first(where: \.isBrowsed) {
+                display.empty = browseEmptyModel(chip.title, query: query)
+            }
             result[uuid] = display
         }
 
         // Friendly empty state on the display under the pointer.
         let total = result.values.reduce(0) { $0 + $1.tiles.count + $1.shelf.count }
-        if total == 0, let uuid = mouseUUID ?? result.keys.first, var display = result[uuid] {
+        if total == 0, let uuid = mouseUUID ?? result.keys.first, var display = result[uuid], display.empty == nil {
             display.empty = emptyModel(query: query)
             result[uuid] = display
         }
@@ -506,10 +666,19 @@ final class ExposeController {
         if let hovered = state.hoveredID, !ids.contains(hovered) { state.hoveredID = nil }
         if let selected = state.selectedID, ids.contains(selected) { return }
         state.selectionIsDeliberate = false
+        // The pointer's display is browsing: suggest the first window of what it shows, or nothing,
+        // so ↩ enters the browsed desktop instead of opening a window on another display.
+        if let uuid = mouseUUID, let browsed = state.browsing[uuid], let display = result[uuid] {
+            state.selectedID = Self.firstID(on: display, space: isAllWindows ? browsed : nil)
+            return
+        }
+        let shownIDs = Set(ids)
+        // Only windows that got a tile (browsing filters some out on their display).
+        let shown = visible.filter { shownIDs.contains($0.id) }
         let pointer = Self.quartzMouse()
         let underPointer: CGWindowID? = {
             if state.phase == .entering {
-                return visible.first { $0.isOnScreen && $0.info.frame.contains(pointer) }?.id
+                return shown.first { $0.isOnScreen && $0.info.frame.contains(pointer) }?.id
             }
             for display in result.values {
                 let local = CGPoint(x: pointer.x - display.quartzOrigin.x, y: pointer.y - display.quartzOrigin.y)
@@ -517,9 +686,9 @@ final class ExposeController {
             }
             return nil
         }()
-        let preferred = underPointer.flatMap { id in visible.first { $0.id == id } }
-            ?? visible.first { $0.isOnScreen && $0.displayUUID == mouseUUID }
-            ?? visible.first { $0.isOnScreen } ?? visible.first { $0.shelf == nil } ?? visible.first
+        let preferred = underPointer.flatMap { id in shown.first { $0.id == id } }
+            ?? shown.first { $0.isOnScreen && $0.displayUUID == mouseUUID }
+            ?? shown.first { $0.isOnScreen } ?? shown.first { $0.shelf == nil } ?? shown.first
         state.selectedID = preferred?.id
     }
 
@@ -538,7 +707,7 @@ final class ExposeController {
         switch state.mode {
         case .application:
             return ExposeEmptyModel(pid: state.appPID, title: "\(state.appName) has no open windows",
-                                    detail: "Press Tab to show the next app")
+                                    detail: "Press Tab to show the next app", key: "⇥")
         case .currentSpace:
             return ExposeEmptyModel(pid: nil, title: "This Desktop is empty", detail: "Esc to go back")
         case .allWindows:
@@ -546,14 +715,48 @@ final class ExposeController {
         }
     }
 
-    private func chips(for spaces: [SpaceRef], current: CGSSpaceID?, chrome: ExposeLayout.Chrome) -> [ExposeChipModel] {
+    private func browseEmptyModel(_ spaceTitle: String, query: String) -> ExposeEmptyModel {
+        if !query.isEmpty {
+            return ExposeEmptyModel(pid: state.appPID, title: "No windows on \(spaceTitle) match “\(state.query)”",
+                                    detail: "Delete to edit the search · Esc to clear")
+        }
+        let title: String = {
+            if case .application = state.mode { return "No \(state.appName) windows on \(spaceTitle)" }
+            return "\(spaceTitle) is empty"
+        }()
+        return ExposeEmptyModel(pid: state.appPID, title: title,
+                                detail: "Go there — or click the background · Esc to go back", key: "↩")
+    }
+
+    private func chips(for spaces: [SpaceRef], current: CGSSpaceID?, browsed: CGSSpaceID?,
+                       chrome: ExposeLayout.Chrome, removing: Set<CGSSpaceID>) -> [ExposeChipModel] {
         let all = SpacesModel.shared
         return zip(spaces, chrome.chips).map { space, rect in
             ExposeChipModel(space: space, title: Store.shared.name(for: space),
-                            isCurrent: space.id == current,
+                            isCurrent: space.id == current, isBrowsed: space.id == browsed,
                             count: all.windows(on: space).count, rect: rect,
-                            compact: chrome.chipStyle == .compact)
+                            compact: chrome.chipStyle == .compact,
+                            removal: Self.removalReason(space),
+                            isRemoving: removing.contains(space.id))
         }
+    }
+
+    /// Why `space` can't be removed, in the words the overview uses; nil when it can.
+    private static func removalReason(_ space: SpaceRef) -> String? {
+        SpaceLifecycle.shared.removability(of: space).map { $0.errorDescription ?? "macOS won’t remove it." }
+    }
+
+    /// The open "Remove Desktop N?" on this display: under the section header's "×" when it was
+    /// asked there (All Windows), else under the Space's chip (always on screen).
+    private func confirmModel(for confirming: CGSSpaceID?, spaces: [SpaceRef], chips: [ExposeChipModel],
+                              headers: [ExposeHeaderModel]) -> ExposeConfirmModel? {
+        guard let confirming, let space = spaces.first(where: { $0.id == confirming }) else { return nil }
+        let headerAnchor = confirmFromHeader
+            ? headers.first { $0.spaceID == confirming }.map { CGRect(x: $0.rect.maxX - 30, y: $0.rect.minY, width: 30, height: $0.rect.height) }
+            : nil
+        guard let anchor = headerAnchor ?? chips.first(where: { $0.id == confirming })?.rect else { return nil }
+        return ExposeConfirmModel(space: space, title: Store.shared.name(for: space),
+                                  detail: OverviewSpaceControls.consequence(of: space), anchor: anchor)
     }
 
     private func shelfTiles(_ list: [ExposeWindow], in rect: CGRect) -> [ExposeTileModel] {
@@ -575,9 +778,12 @@ final class ExposeController {
     }
 
     private func layoutMain(_ list: [ExposeWindow], in area: CGRect, origin: CGPoint,
-                            spaces: [SpaceRef], current: CGSSpaceID?,
-                            style: SurfaceStyle) -> ([ExposeTileModel], [ExposeHeaderModel]) {
-        guard !list.isEmpty else { return ([], []) }
+                            spaces: [SpaceRef], current: CGSSpaceID?, browsed: CGSSpaceID?,
+                            style: SurfaceStyle, offerNewLane: Bool,
+                            removing: Set<CGSSpaceID>) -> ([ExposeTileModel], [ExposeHeaderModel], CGRect?) {
+        // All Windows keeps a lane for a browsed desktop even when it is empty (it can take drops).
+        let emptyBrowsedLane = isAllWindows && browsed != nil
+        guard !list.isEmpty || emptyBrowsedLane else { return ([], [], nil) }
         // The theme's thumbnail size: above 1 lets windows grow towards their real size where
         // there is room; below 1 shrinks every slot around its centre (never overlaps).
         let multiplier = style.thumbnailMultiplier
@@ -614,7 +820,7 @@ final class ExposeController {
         }()
         guard grouped else {
             let slots = spread(list, in: area, gutter: 36)
-            return (list.compactMap { w in slots[w.id].map { tile(w, $0) } }, [])
+            return (list.compactMap { w in slots[w.id].map { tile(w, $0) } }, [], nil)
         }
 
         // Bands per Space, in Mission Control order; App Exposé puts the current Space first.
@@ -625,32 +831,51 @@ final class ExposeController {
         }
         var groups: [(id: CGSSpaceID, windows: [ExposeWindow])] = order.compactMap { id in
             let members = list.filter { $0.space?.id == id }
-            return members.isEmpty ? nil : (id, members)
+            return members.isEmpty && !(emptyBrowsedLane && id == browsed) ? nil : (id, members)
         }
         let orphans = list.filter { w in !groups.contains { $0.id == (w.space?.id ?? 0) } }
         if !orphans.isEmpty { groups.append((0, orphans)) }
 
         let headerHeight: CGFloat = 30
         let bandGap: CGFloat = 22
-        let free = area.height - CGFloat(groups.count) * headerHeight - CGFloat(groups.count - 1) * bandGap
-        let weights = groups.map { pow(CGFloat($0.windows.count), 0.7) }
-        let weightSum = weights.reduce(0, +)
+        var free = area.height - CGFloat(groups.count) * headerHeight - CGFloat(groups.count - 1) * bandGap
+        // All Windows: a slim "New Desktop" lane after the last section takes a window to a new
+        // Desktop; only when the sections keep room to breathe without that height.
+        let laneHeight = ExposeLayout.newLaneHeight
+        let withNewLane = offerNewLane
+            && ExposeLayout.newLaneFits(free: free, bands: groups.count, minimum: 60, lane: laneHeight, gap: bandGap)
+        if withNewLane { free -= laneHeight + bandGap }
+        // Browsing in All Windows gives that Space's lane most of the height; the others stay, smaller.
+        let emphasized = isAllWindows ? groups.firstIndex { $0.id == browsed } : nil
+        let bands = ExposeLayout.bandHeights(counts: groups.map(\.windows.count), free: free, minimum: 60,
+                                             emphasized: emphasized)
         var y = area.minY
         var tiles: [ExposeTileModel] = []
         var headers: [ExposeHeaderModel] = []
         for (index, group) in groups.enumerated() {
-            let bandHeight = max(60, free * weights[index] / weightSum)
+            let bandHeight = bands[index]
             let space = spaces.first { $0.id == group.id }
             let title = space.map { Store.shared.name(for: $0) } ?? "Other"
-            headers.append(ExposeHeaderModel(id: "\(group.id)", title: title, isCurrent: group.id == current,
-                                             count: group.windows.count,
-                                             rect: CGRect(x: area.minX, y: y, width: area.width, height: headerHeight)))
+            let header = CGRect(x: area.minX, y: y, width: area.width, height: headerHeight)
             let band = CGRect(x: area.minX, y: y + headerHeight, width: area.width, height: bandHeight)
+            headers.append(ExposeHeaderModel(id: "\(group.id)", spaceID: group.id, space: space, title: title,
+                                             isCurrent: group.id == current, isBrowsed: emphasized == index,
+                                             count: group.windows.count, rect: header, lane: header.union(band),
+                                             removal: space.flatMap(Self.removalReason),
+                                             isRemoving: removing.contains(group.id)))
             let slots = spread(group.windows, in: band, gutter: 28)
-            tiles += group.windows.compactMap { w in slots[w.id].map { tile(w, $0) } }
+            let dimmed = emphasized != nil && emphasized != index
+            tiles += group.windows.compactMap { w in
+                slots[w.id].map { slot in
+                    var t = tile(w, slot)
+                    t.dimmed = dimmed
+                    return t
+                }
+            }
             y += headerHeight + bandHeight + bandGap
         }
-        return (tiles, headers)
+        let newLane = withNewLane ? CGRect(x: area.minX, y: y, width: area.width, height: laneHeight) : nil
+        return (tiles, headers, newLane)
     }
 
     /// One cache for every surface (`Thumbnails.shared`): it only ever captures windows that are on
@@ -708,15 +933,77 @@ final class ExposeController {
         }
     }
 
-    /// Clicking a Space chip: go there.
+    /// Go to a desktop and close: double-clicking a chip, or entering a browsed desktop.
     func switchToSpace(_ space: SpaceRef) {
+        HotkeyLog.write("expose enter space=\(space.number)")
         close(animated: false)
         SpacesModel.shared.switchTo(space)
     }
 
-    func backgroundClicked() {
+    /// The empty background of a display. While that display browses another desktop this is
+    /// "enter the empty desktop"; otherwise it closes, as before.
+    func backgroundClicked(on uuid: String) {
         if state.preview != nil { state.preview = nil; return }
+        // A click away from "Remove Desktop N?" answers no.
+        if state.confirming != nil { cancelRemove(); return }
+        if enterBrowsedSpace(on: uuid) { return }
         close(animated: true)
+    }
+
+    // MARK: - Browsing a desktop from its chips
+
+    /// Single click on a chip: show that Space on its display without going there. The current
+    /// Space's chip, or the browsed chip again, goes back to the current Space.
+    func chipClicked(_ chip: ExposeChipModel) {
+        let current = state.displays[chip.space.displayUUID]?.chips.first(where: \.isCurrent)?.id
+        browse(chip.space.displayUUID, to: ExposeLayout.browseTarget(clicked: chip.id, current: current,
+                                                                     browsed: state.browsing[chip.space.displayUUID]))
+    }
+
+    /// ⌘← / ⌘→: the previous / next Space of the display under the pointer (the one the keyboard
+    /// drives: chips are clicked there, and that is where the person is looking). Stops at the ends.
+    func browseStep(_ delta: Int) {
+        guard let uuid = screenUnderMouse()?.displayUUID, let display = state.displays[uuid] else { return }
+        let next = ExposeLayout.browseStep(spaces: display.chips.map(\.id),
+                                           current: display.chips.first(where: \.isCurrent)?.id,
+                                           viewed: state.browsing[uuid], delta: delta)
+        browse(uuid, to: next)
+    }
+
+    /// Esc with a browse open: every display back to its current Space.
+    func stopBrowsing() {
+        guard !state.browsing.isEmpty else { return }
+        applyBrowse { $0.browsing = [:] }
+    }
+
+    private func browse(_ uuid: String, to space: CGSSpaceID?) {
+        // isVisible: a chip's double click may close Exposé before its second single click lands.
+        guard !isClosing, isVisible, state.browsing[uuid] != space else { return }
+        HotkeyLog.write("expose browse display=\(uuid.prefix(8)) space=\(space.map(String.init) ?? "current")")
+        applyBrowse { $0.browsing[uuid] = space }
+    }
+
+    /// The snapshot depends on what is browsed (`.currentSpace` only collects those Spaces), so a
+    /// browse re-reads it. The selection restarts from what the pointer's display now shows.
+    private func applyBrowse(_ change: (ExposeState) -> Void) {
+        state.preview = nil
+        pointerAnchor = NSEvent.mouseLocation
+        withAnimation(enterAnimation) {
+            change(state)
+            state.selectedID = nil
+            rebuild(animated: false)
+        }
+        // Hidden Spaces are never captured: their tiles show the cached picture or the ghost.
+        prefetchThumbnails()
+    }
+
+    /// Goes to the Space the display (default: under the pointer) is browsing; false when it browses nothing.
+    @discardableResult
+    func enterBrowsedSpace(on uuid: String? = nil) -> Bool {
+        guard !isClosing, let uuid = uuid ?? screenUnderMouse()?.displayUUID, let id = state.browsing[uuid],
+              let space = SpacesModel.shared.spaces.first(where: { $0.id == id }) else { return false }
+        switchToSpace(space)
+        return true
     }
 
     func togglePreview() {
@@ -916,19 +1203,289 @@ final class ExposeController {
         }
     }
 
+    // MARK: - Desktops: add / remove
+
+    // Every change goes through the same entry points as the overview and the Mission Control
+    // surface (`OverviewSpaceControls` → `SpaceLifecycle`): one limit, one busy state, the same
+    // native-Mission-Control suppression, the same question for a Space that holds windows and
+    // the same fate for its windows (macOS hands them to the neighbour). Exposé only draws it.
+
+    /// The "+" chip, the New Desktop lane and ⌘N: a Desktop at the end of `uuid`'s row. Once it
+    /// exists, the display browses it (empty: ↩ or a click on the background goes there).
+    /// False when nothing was started (limit reached, already adding there).
+    @discardableResult
+    func addSpace(on uuid: String) -> Bool {
+        guard !isClosing, isVisible else { return false }
+        let count = SpacesModel.shared.spaces.filter { $0.displayUUID == uuid }.count
+        guard count < SpaceLifecycle.maxSpacesPerDisplay else {
+            showError(LifecycleError.limitReached.errorDescription ?? "No room for another Desktop.", on: uuid)
+            return false
+        }
+        guard !SpaceLifecycleUI.shared.creatingOn.contains(uuid) else { return false }
+        lifecycleUUID = uuid
+        let gen = generation
+        HotkeyLog.write("expose add desktop display=\(uuid.prefix(8)) have=\(count)")
+        OverviewSpaceControls.create(on: uuid) { [weak self] created in
+            guard let self, self.generation == gen, self.isVisible, !self.isClosing else { return }
+            self.spaceCreated(created)
+        }
+        return true
+    }
+
+    /// ⌘N: on the display under the pointer (where the person is looking).
+    func addSpaceUnderPointer() {
+        guard let uuid = screenUnderMouse()?.displayUUID else { return }
+        addSpace(on: uuid)
+    }
+
+    private func spaceCreated(_ created: SpaceRef) {
+        HotkeyLog.write("expose added desktop=\(created.number) id=\(created.id)")
+        restoreKeyFocus()
+        state.preview = nil
+        guard let pending = pendingCreateMove else {
+            browseNew(created)
+            return
+        }
+        pendingCreateMove = nil
+        // A tile waits in the "+": the new chip arrives first and the tile follows into it. The
+        // display browses the new Desktop only once the window is there (browsing it now would
+        // filter the waiting tile out of Active Desktops).
+        withAnimation(enterAnimation) { rebuild(animated: false) }
+        if let (_, sourceUUID) = tile(pending.id), let source = state.displays[sourceUUID],
+           let target = state.displays[created.displayUUID],
+           let chip = target.chips.first(where: { $0.id == created.id }) {
+            let landing = CGRect(x: chip.rect.midX - 28, y: chip.rect.midY - 16, width: 56, height: 32)
+                .offsetBy(dx: target.quartzOrigin.x - source.quartzOrigin.x, dy: target.quartzOrigin.y - source.quartzOrigin.y)
+            withAnimation(WindowDragMotion.gate(spring(0.3))) { state.leaving[pending.id] = landing }
+        }
+        // Fresh topology for the plan: the window's Spaces were read before the Desktop existed.
+        let window = SpacesModel.shared.windows.first { $0.id == pending.id } ?? pending.window
+        let gen = generation
+        let finished = moveFinished(pending.id, reportOn: pending.uuid, gen: gen)
+        HotkeyLog.write("expose move wid=\(pending.id) → space=\(created.number) (new)")
+        runMove(window, to: created) { [weak self] error in
+            finished(error)
+            guard error == nil, let self, self.generation == gen, self.isVisible, !self.isClosing else { return }
+            self.browseNew(created)
+        }
+    }
+
+    /// The display shows its new, empty Desktop: ↩ or a click on the background goes there.
+    private func browseNew(_ created: SpaceRef) {
+        pointerAnchor = NSEvent.mouseLocation
+        withAnimation(enterAnimation) {
+            state.browsing[created.displayUUID] = created.id
+            state.selectedID = nil
+            rebuild(animated: false)
+        }
+        prefetchThumbnails()
+    }
+
+    /// The chip's or section header's "×", and ⌘⌫. A Space with windows asks first (inline, under
+    /// what was clicked); an empty one goes at once. Asking again (second "×", ⌘⌫) confirms.
+    func requestRemove(_ space: SpaceRef, fromHeader: Bool = false) {
+        guard !isClosing, isVisible else { return }
+        if let reason = SpaceLifecycle.shared.removability(of: space) {
+            showError(reason.errorDescription ?? "That Desktop can’t be removed.", on: space.displayUUID)
+            return
+        }
+        let ui = SpaceLifecycleUI.shared
+        guard !ui.removing.contains(space.id), !removalPending.contains(space.id) else { return }
+        if OverviewSpaceControls.windowCount(of: space) > 0, ui.confirming != space.id {
+            confirmFromHeader = fromHeader
+            state.preview = nil
+            OverviewSpaceControls.requestRemove(space)
+            return
+        }
+        performRemove(space)
+    }
+
+    /// ⌘⌫: the desktop the display under the pointer browses. Never the current one by keyboard.
+    func removeBrowsedSpace() {
+        let under = screenUnderMouse()?.displayUUID.flatMap { state.browsing[$0] }
+        guard let id = ExposeLayout.removalTarget(underPointer: under, browsing: Array(state.browsing.values)),
+              let space = SpacesModel.shared.spaces.first(where: { $0.id == id }) else {
+            NSSound.beep()
+            return
+        }
+        requestRemove(space)
+    }
+
+    /// The question's Remove button, ↩, or ⌘⌫ again.
+    func confirmRemove() {
+        guard let id = SpaceLifecycleUI.shared.confirming,
+              let space = SpacesModel.shared.spaces.first(where: { $0.id == id }) else {
+            cancelRemove()
+            return
+        }
+        performRemove(space)
+    }
+
+    /// Cancel, Esc, or a click on the background.
+    func cancelRemove() {
+        guard SpaceLifecycleUI.shared.confirming != nil else { return }
+        OverviewSpaceControls.cancelRemove()
+    }
+
+    private func performRemove(_ space: SpaceRef) {
+        lifecycleUUID = space.displayUUID
+        HotkeyLog.write("expose remove desktop=\(space.number) id=\(space.id)")
+        let lifecycle = SpaceLifecycle.shared
+        // The Space its display is on: SpaceLifecycle would step onto the neighbour with the
+        // animated transition, whose screen capture and overlay sit above Exposé. Step there
+        // under Exposé instead (it is on every Space), then remove a Space no longer current.
+        guard CGS.shared.currentSpaceID(on: space.displayUUID) == space.id, !lifecycle.isBusy,
+              let neighbor = lifecycle.neighbor(of: space) else {
+            OverviewSpaceControls.requestRemove(space, confirmed: true)
+            return
+        }
+        cancelRemove()
+        let gen = generation
+        withAnimation(enterAnimation) {
+            removalPending.insert(space.id)
+            relayout()
+        }
+        SpacesModel.shared.switchUnderSurface(to: neighbor)
+        waitUntilCurrent(neighbor, attempts: 0) { [weak self] landed in
+            guard let self, self.generation == gen else { return }
+            self.removalPending.remove(space.id)
+            guard landed else {
+                self.showError(LifecycleError.timeout.errorDescription ?? "macOS didn’t switch Desktops.",
+                               on: space.displayUUID)
+                self.lifecycleSettled()
+                return
+            }
+            OverviewSpaceControls.requestRemove(space, confirmed: true)
+        }
+    }
+
+    private func waitUntilCurrent(_ space: SpaceRef, attempts: Int, then done: @escaping (Bool) -> Void) {
+        if CGS.shared.currentSpaceID(on: space.displayUUID) == space.id { return done(true) }
+        guard attempts < 30 else { return done(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.waitUntilCurrent(space, attempts: attempts + 1, then: done)
+        }
+    }
+
+    /// For as long as this open lasts: the shared add/remove state (progress, dimming, the
+    /// question) is mirrored into Exposé's model, and once nothing runs any more the Spaces are
+    /// read again — a new chip slides in, a removed one (and a browse of it) goes.
+    private func observeLifecycle(_ gen: Int) {
+        lifecycleSubscriptions.removeAll()
+        let ui = SpaceLifecycleUI.shared
+        // `@Published` fires before the value is stored: read it on the next turn.
+        ui.$creatingOn.dropFirst().map { _ in () }
+            .merge(with: ui.$removing.dropFirst().map { _ in () }, ui.$confirming.dropFirst().map { _ in () })
+            .sink { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.generation == gen, self.isVisible, !self.isClosing else { return }
+                    withAnimation(self.enterAnimation) { self.relayout() }
+                }
+            }
+            .store(in: &lifecycleSubscriptions)
+        ui.$creatingOn.combineLatest(ui.$removing)
+            .map { $0.isEmpty && $1.isEmpty }
+            .removeDuplicates()
+            .dropFirst()
+            .filter { $0 }
+            .sink { [weak self] _ in
+                // After the completion handlers ran (the new Desktop browsed, its tile moving).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    guard let self, self.generation == gen, self.isVisible, !self.isClosing else { return }
+                    self.lifecycleSettled()
+                }
+            }
+            .store(in: &lifecycleSubscriptions)
+        // Failures are reported through the overview's status chip; Exposé shows them as its own
+        // error, on the display it was changing.
+        OverviewFeedback.shared.$message
+            .dropFirst()
+            .compactMap { $0 }
+            .filter(\.isError)
+            .sink { [weak self] message in
+                guard let self, self.generation == gen, self.isVisible, let uuid = self.lifecycleUUID else { return }
+                self.showError(message.text, on: uuid)
+            }
+            .store(in: &lifecycleSubscriptions)
+    }
+
+    private func lifecycleSettled() {
+        lifecycleUUID = nil
+        // The new Desktop never came: the tile waiting in the "+" goes home.
+        if let pending = pendingCreateMove {
+            pendingCreateMove = nil
+            restoreTile(pending.id)
+        }
+        SpacesModel.shared.refresh()
+        rebuild(animated: true)
+        prefetchThumbnails()
+        restoreKeyFocus()
+    }
+
+    /// Mission Control takes the keyboard while it adds or removes a Desktop; give it back to the
+    /// panel under the pointer so Esc, arrows and typing keep working.
+    private func restoreKeyFocus() {
+        guard isVisible, !isClosing, !passThrough else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        (panels[screenUnderMouse()?.displayUUID ?? ""] ?? panels.values.first)?.makeKey()
+    }
+
     // MARK: - Drag to a Space chip
 
-    /// The Space chip under a point given in the source panel's coordinates, on any display: a
-    /// drag keeps reporting to the panel it started on even when the pointer is over another one.
-    private func chipHit(at location: CGPoint, from uuid: String) -> (chip: ExposeChipModel, uuid: String)? {
+    /// What a drop does: move the window to a Space, or make a new Desktop on a display for it.
+    private enum DropAction {
+        case space(SpaceRef)
+        case newSpace(String)
+    }
+
+    /// The Space chip (or "+" chip) under a point given in the source panel's coordinates, on any
+    /// display: a drag keeps reporting to the panel it started on even when the pointer is over
+    /// another one. A "+" that can't add right now (limit, already adding) takes no drop.
+    private func chipHit(at location: CGPoint, from uuid: String) -> (action: DropAction, rect: CGRect, uuid: String)? {
         guard let source = state.displays[uuid] else { return nil }
         let global = CGPoint(x: location.x + source.quartzOrigin.x, y: location.y + source.quartzOrigin.y)
         for (key, display) in state.displays {
             let local = CGPoint(x: global.x - display.quartzOrigin.x, y: global.y - display.quartzOrigin.y)
             guard CGRect(origin: .zero, size: display.size).contains(local) else { continue }
-            if let chip = display.chips.first(where: { $0.rect.insetBy(dx: -6, dy: -10).contains(local) }) {
-                return (chip, key)
+            if let chip = display.chips.first(where: { ExposeLayout.chipDropRect($0.rect).contains(local) }) {
+                return (.space(chip.space), chip.rect, key)
             }
+            if let add = display.add, !add.isFull, !add.isBusy, ExposeLayout.chipDropRect(add.rect).contains(local) {
+                return (.newSpace(key), add.rect, key)
+            }
+        }
+        return nil
+    }
+
+    /// Where a drop at `location` (source panel coordinates) would take the window: a Space chip or
+    /// the "+" chip on any display, or in All Windows another Space's section (header + lane) or
+    /// the New Desktop lane. `landing` is where the tile flies, in the coordinates of the display
+    /// that was hit.
+    private func dropHit(at location: CGPoint, from uuid: String,
+                         dragging id: CGWindowID) -> (action: DropAction, landing: CGRect, uuid: String)? {
+        if let (action, rect, key) = chipHit(at: location, from: uuid) {
+            return (action, CGRect(x: rect.midX - 28, y: rect.midY - 16, width: 56, height: 32), key)
+        }
+        guard isAllWindows, let source = state.displays[uuid] else { return nil }
+        let own = windows.first { $0.id == id }?.space?.id
+        let global = CGPoint(x: location.x + source.quartzOrigin.x, y: location.y + source.quartzOrigin.y)
+        for (key, display) in state.displays {
+            let local = CGPoint(x: global.x - display.quartzOrigin.x, y: global.y - display.quartzOrigin.y)
+            guard CGRect(origin: .zero, size: display.size).contains(local) else { continue }
+            var lanes = display.headers.map { ExposeLayout.Lane(space: $0.spaceID, rect: $0.lane) }
+            if let lane = display.newLane, display.add?.isBusy != true {
+                lanes.append(ExposeLayout.Lane(space: ExposeLayout.newSpaceLane, rect: lane))
+            }
+            let chips = display.chips.map(\.rect) + [display.add?.rect].compactMap { $0 }
+            guard let hit = ExposeLayout.laneHit(at: local, lanes: lanes, chips: chips, own: own) else { return nil }
+            if hit == ExposeLayout.newSpaceLane, let lane = display.newLane {
+                // Into the lane's "+", where the new Desktop's section will start.
+                return (.newSpace(key), CGRect(x: lane.minX + 4, y: lane.midY - 16, width: 56, height: 32), key)
+            }
+            guard let header = display.headers.first(where: { $0.spaceID == hit }),
+                  let space = SpacesModel.shared.spaces.first(where: { $0.id == hit }) else { return nil }
+            // Into the section's header, next to its title: where the window will be listed.
+            return (.space(space), CGRect(x: header.rect.minX + 4, y: header.rect.midY - 16, width: 56, height: 32), key)
         }
         return nil
     }
@@ -947,23 +1504,34 @@ final class ExposeController {
             drag.location = location
             drag.global = global
         }
-        let target = chipHit(at: location, from: uuid)?.chip.id
-        if state.dropTarget != target {
-            withAnimation(spring(0.2)) { state.dropTarget = target }
+        var target: CGSSpaceID?
+        var new: String?
+        switch dropHit(at: location, from: uuid, dragging: id)?.action {
+        case .space(let space)?: target = space.id
+        case .newSpace(let display)?: new = display
+        case nil: break
+        }
+        if state.dropTarget != target || state.dropNew != new {
+            withAnimation(spring(0.2)) {
+                state.dropTarget = target
+                state.dropNew = new
+            }
         }
     }
 
     func dragEnded(_ id: CGWindowID, uuid: String, location: CGPoint) {
         state.dropTarget = nil
-        guard let (chip, chipUUID) = chipHit(at: location, from: uuid),
-              let source = state.displays[uuid], let target = state.displays[chipUUID],
+        state.dropNew = nil
+        guard let hit = dropHit(at: location, from: uuid, dragging: id),
+              let source = state.displays[uuid], let target = state.displays[hit.uuid],
               let (tile, _) = tile(id), !tile.isShelf,
               let window = windows.first(where: { $0.id == id })
         else {
             withAnimation(spring(0.3)) { drag.id = nil; drag.sourceUUID = nil }
             return
         }
-        if window.space?.id == chip.id {
+        let chipUUID = hit.uuid
+        if case .space(let destination) = hit.action, window.space?.id == destination.id {
             withAnimation(spring(0.3)) { drag.id = nil; drag.sourceUUID = nil }
             return
         }
@@ -975,28 +1543,45 @@ final class ExposeController {
             drag.id = nil
             drag.sourceUUID = nil
         }
-        // The chip in the source panel's coordinates: on another display the tile flies off this
-        // screen's edge towards it.
+        // The chip (or section header) in the source panel's coordinates: on another display the
+        // tile flies off this screen's edge towards it.
         let dx = target.quartzOrigin.x - source.quartzOrigin.x, dy = target.quartzOrigin.y - source.quartzOrigin.y
-        let landing = CGRect(x: chip.rect.midX + dx - 28, y: chip.rect.midY + dy - 16, width: 56, height: 32)
+        let landing = hit.landing.offsetBy(dx: dx, dy: dy)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            withAnimation(self.spring(0.32)) {
+            withAnimation(WindowDragMotion.gate(self.spring(0.32))) {
                 self.state.leaving[id] = landing
                 self.state.moving.insert(id)
             }
         }
-        let gen = generation
-        HotkeyLog.write("expose move wid=\(id) → space=\(chip.space.number)")
-        runMove(window.info, to: chip.space) { [weak self] error in
+        let destination: SpaceRef
+        switch hit.action {
+        case .space(let space):
+            destination = space
+        case .newSpace(let display):
+            // Create first, then move, as the overview's "+" tile does: the tile waits in the "+"
+            // (spinning) until macOS has made the Desktop, then the move runs through `runMove`.
+            HotkeyLog.write("expose move wid=\(id) → new desktop on display=\(display.prefix(8))")
+            pendingCreateMove = (id, window.info, chipUUID)
+            if !addSpace(on: display) {
+                pendingCreateMove = nil
+                DispatchQueue.main.async { [weak self] in self?.restoreTile(id) }
+            }
+            return
+        }
+        HotkeyLog.write("expose move wid=\(id) → space=\(destination.number)")
+        runMove(window.info, to: destination, completion: moveFinished(id, reportOn: chipUUID, gen: generation))
+    }
+
+    /// What every Exposé move does once `runMove` answers: on failure the tile flies back home and
+    /// the reason shows on `uuid`; on success the window is re-read where it now lives.
+    private func moveFinished(_ id: CGWindowID, reportOn uuid: String, gen: Int) -> (String?) -> Void {
+        return { [weak self] error in
             guard let self, self.generation == gen else { return }
             if let error {
                 HotkeyLog.write("expose move failed wid=\(id): \(error)")
-                withAnimation(self.spring(0.34)) {
-                    self.state.leaving[id] = nil
-                    self.state.moving.remove(id)
-                }
-                self.showError(error, on: chipUUID)
+                self.restoreTile(id)
+                self.showError(error, on: uuid)
                 return
             }
             HotkeyLog.write("expose move ok wid=\(id)")
@@ -1009,25 +1594,65 @@ final class ExposeController {
         }
     }
 
-    /// The one place that calls WindowMover. The plan is read off the main thread; strategies
-    /// that drive the real cursor (titlebar drag) need the overlays to step aside (invisible,
-    /// click-through) while they run. `completion` gets nil on success or a readable reason.
+    /// A tile that flew into a chip goes back to its slot (the move or the new Desktop failed).
+    private func restoreTile(_ id: CGWindowID) {
+        withAnimation(spring(0.34)) {
+            state.leaving[id] = nil
+            state.moving.remove(id)
+        }
+    }
+
+    /// The person moved it: a good spot on its new desktop, now or when that desktop is shown.
+    private static func landed(_ window: WindowInfo, on space: SpaceRef) {
+        WindowLanding.shared.arrived(windowID: window.id, spaceID: space.id, displayUUID: space.displayUUID,
+                                     hint: nil, origin: window.frame)
+    }
+
+    /// The one place that calls WindowMover. The plan is read off the main thread.
+    ///
+    /// A silent move (process assignment, a hop to a display that stays put) runs under the open
+    /// Exposé. A carry (titlebar drag + Space switches) cannot: the real window has to be grabbed
+    /// with nothing above it. So once the tile has flown into its chip, Exposé fades away, the
+    /// window is carried straight to the destination desktop (the pointer hidden and the person's
+    /// mouse held off) and focused there; Exposé comes back only to say why, if the move failed.
+    /// `completion` gets nil on success or a readable reason.
     private func runMove(_ window: WindowInfo, to space: SpaceRef, completion: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let planned = WindowMover.plan(window, to: space)
             DispatchQueue.main.async {
                 guard let self else { return }
-                if case .failure(let error) = planned {
-                    completion(error.localizedDescription)
+                let plan: WindowMover.PlannedMove
+                switch planned {
+                case .failure(let error): completion(error.localizedDescription); return
+                case .success(let value): plan = value
+                }
+                guard !plan.isSilent else {
+                    WindowMover.move(window, to: space) { result in
+                        if case .failure(let error) = result { completion(error.localizedDescription); return }
+                        Self.landed(window, on: space)
+                        completion(nil)
+                    }
                     return
                 }
-                let silent: Bool = { if case .success(let plan) = planned { return plan.isSilent } else { return true } }()
-                if !silent { self.setPassThrough(true) }
-                WindowMover.move(window, to: space) { [weak self] result in
-                    if !silent { self?.setPassThrough(false) }
-                    switch result {
-                    case .success: completion(nil)
-                    case .failure(let error): completion(error.localizedDescription)
+                let gen = self.generation
+                // Let the tile land in its chip first: that is the "where it goes" the person sees
+                // (no wait when "Animate window drag" is off).
+                DispatchQueue.main.asyncAfter(deadline: .now() + WindowDragMotion.carryLead) { [weak self] in
+                    guard let self, self.generation == gen else { return }
+                    self.stepAside(true) {
+                        WindowMover.move(window, to: space, options: .follow) { [weak self] result in
+                            guard let self, self.generation == gen else { return }
+                            switch result {
+                            case .success:
+                                // Already out of sight; the person is on the destination now.
+                                self.close(animated: false)
+                                Self.landed(window, on: space)
+                                completion(nil)
+                            case .failure(let error):
+                                self.stepAside(false) {}
+                                completion(error.localizedDescription)
+                            }
+                        }
                     }
                 }
             }
@@ -1036,13 +1661,30 @@ final class ExposeController {
 
     private var passThrough = false
 
-    private func setPassThrough(_ on: Bool) {
+    /// Plays Exposé's own exit animation and takes the panels out of the window list (nothing may
+    /// sit above the window being grabbed) for a carry; or brings them back when it failed.
+    /// Window-level alpha animations are avoided: on these borderless panels they proved unreliable.
+    private func stepAside(_ on: Bool, then done: @escaping () -> Void) {
         passThrough = on
-        for panel in panels.values {
-            panel.ignoresMouseEvents = on
-            panel.alphaValue = on ? 0 : 1
+        guard on else {
+            for panel in panels.values {
+                panel.ignoresMouseEvents = false
+                panel.orderFrontRegardless()
+            }
+            withAnimation(enterAnimation) { state.phase = .shown }
+            NSApp.activate(ignoringOtherApps: true)
+            (panels[screenUnderMouse()?.displayUUID ?? ""] ?? panels.values.first)?.makeKeyAndOrderFront(nil)
+            done()
+            return
         }
-        if !on { (panels[screenUnderMouse()?.displayUUID ?? ""] ?? panels.values.first)?.makeKey() }
+        panels.values.forEach { $0.ignoresMouseEvents = true }
+        withAnimation(exitAnimation) { state.phase = .exiting }
+        let gen = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + exitDuration) { [weak self] in
+            guard let self, self.generation == gen else { return }
+            self.panels.values.forEach { $0.orderOut(nil) }
+            done()
+        }
     }
 
     // MARK: - Keyboard
@@ -1061,6 +1703,19 @@ final class ExposeController {
     private func handle(_ event: NSEvent) {
         guard !isClosing else { return }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // Desktop keys first: while "Remove Desktop N?" is asked, ↩ and Esc answer it.
+        if let key = ExposeLayout.spaceKey(keyCode: event.keyCode, command: flags.contains(.command),
+                                           confirming: SpaceLifecycleUI.shared.confirming != nil,
+                                           searching: !state.query.isEmpty) {
+            switch key {
+            case .add: addSpaceUnderPointer()          // ⌘N
+            case .remove: removeBrowsedSpace()         // ⌘⌫ / ⌘⌦
+            case .confirm: confirmRemove()
+            case .cancel: cancelRemove()
+            case .clearSearch: setQuery("")
+            }
+            return
+        }
         if flags.contains(.command) {
             switch event.keyCode {
             // ⌘W / ⌘M act on the selected window only once the person chose it (arrows, Tab,
@@ -1068,15 +1723,27 @@ final class ExposeController {
             case 13: closeSelectedWindow()            // ⌘W
             case 46: minimizeSelectedWindow()         // ⌘M
             case 12: close(animated: true)            // ⌘Q closes Exposé, never quits apps
-            default: break
+            case 123: browseStep(-1)                  // ⌘← previous desktop (look, don't go)
+            case 124: browseStep(1)                   // ⌘→ next desktop
+            default:
+                // ⌘1 / ⌘2 / ⌘3: This App · Active Desktops · All Windows.
+                if let mode = ExposeMode.forCommandDigit(keyCode: event.keyCode) { selectMode(mode) }
             }
             return
         }
         switch event.keyCode {
-        case 53: // esc
-            if state.preview != nil { togglePreview() } else if !state.query.isEmpty { setQuery("") } else { close(animated: true) }
-        case 36, 76: // return
-            if let id = state.selectedID { commit(id) }
+        case 53: // esc: preview, then search, then a browsed desktop, then Exposé itself
+            if state.preview != nil {
+                togglePreview()
+            } else if !state.query.isEmpty {
+                setQuery("")
+            } else if !state.browsing.isEmpty {
+                stopBrowsing()
+            } else {
+                close(animated: true)
+            }
+        case 36, 76: // return: the selected window; with none, the browsed desktop
+            if let id = state.selectedID { commit(id) } else { enterBrowsedSpace() }
         case 49 where state.query.isEmpty: // space
             togglePreview()
         case 48: // tab
@@ -1136,7 +1803,7 @@ final class ExposeController {
         case "ignored": break
         case "state":
             let tiles = state.displays.values.map { "\($0.name): tiles=\($0.tiles.count) shelf=\($0.shelf.count) chips=\($0.chips.count)" }
-            HotkeyLog.write("expose state visible=\(isVisible) panels=\(panels.count) mode=\(state.mode) selected=\(state.selectedID ?? 0) \(tiles.joined(separator: " | "))")
+            HotkeyLog.write("expose state visible=\(isVisible) panels=\(panels.count) mode=\(state.mode) selected=\(state.selectedID ?? 0) browsing=\(state.browsing.values.map(String.init)) \(tiles.joined(separator: " | "))")
             // Global Quartz centres, so a script can drive real mouse drags.
             for display in state.displays.values {
                 let o = display.quartzOrigin
@@ -1145,6 +1812,12 @@ final class ExposeController {
                 }
                 for c in display.chips {
                     HotkeyLog.write("expose chip n=\(c.space.number) id=\(c.id) at=\(Int(c.rect.midX + o.x)),\(Int(c.rect.midY + o.y))")
+                }
+                if let a = display.add {
+                    HotkeyLog.write("expose add-chip display=\(display.uuid.prefix(8)) full=\(a.isFull) busy=\(a.isBusy) at=\(Int(a.rect.midX + o.x)),\(Int(a.rect.midY + o.y))")
+                }
+                if let lane = display.newLane {
+                    HotkeyLog.write("expose new-lane display=\(display.uuid.prefix(8)) at=\(Int(lane.midX + o.x)),\(Int(lane.midY + o.y))")
                 }
             }
         default: toggle(mode)

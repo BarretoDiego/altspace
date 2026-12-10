@@ -22,7 +22,7 @@ enum SingleInstance {
         let companions = [
             "--doctor", "--selftest", "--windows-selftest", "--environments-selftest",
             "--expose-selftest", "--takeover-selftest", "--switcher-selftest", "--appearance-snapshots",
-            "--mission-control-selftest", "--mission-control-snapshots",
+            "--mission-control-selftest", "--mission-control-snapshots", "--overview-selftest",
             "--native-takeover-watchdog",
         ]
         return arguments.contains { companions.contains($0) }

@@ -22,7 +22,7 @@ struct ExposeDisplayView: View {
             ExposeScrim(style: style)
                 .opacity(phase == .shown ? 1 : 0)
                 .contentShape(Rectangle())
-                .onTapGesture { controller.backgroundClicked() }
+                .onTapGesture { controller.backgroundClicked(on: uuid) }
 
             if let display = state.displays[uuid] {
                 ExposeTitleBlock(display: display, mode: state.mode, appPID: state.appPID,
@@ -33,27 +33,86 @@ struct ExposeDisplayView: View {
                     .opacity(shown ? 1 : 0)
                     .offset(y: shown || reduceMotion ? 0 : -10)
 
+                ExposeModeBar(mode: state.mode) { controller.selectMode($0) }
+                    .frame(width: display.modesRect.width, height: display.modesRect.height, alignment: .leading)
+                    .position(x: display.modesRect.midX, y: display.modesRect.midY)
+                    .opacity(shown ? 1 : 0)
+                    .offset(y: shown || reduceMotion ? 0 : -10)
+
                 ForEach(display.chips) { chip in
                     ExposeChipView(chip: chip, isDropTarget: state.dropTarget == chip.id,
-                                   isDragging: drag.id != nil) {
-                        controller.switchToSpace(chip.space)
-                    }
+                                   isDragging: drag.id != nil, isConfirming: state.confirming == chip.id,
+                                   action: { controller.chipClicked(chip) },
+                                   enter: { controller.switchToSpace(chip.space) },
+                                   remove: { controller.requestRemove(chip.space) })
                     .frame(width: chip.rect.width, height: chip.rect.height)
                     .position(x: chip.rect.midX, y: chip.rect.midY)
                     .opacity(shown ? 1 : 0)
                     .offset(y: shown || reduceMotion ? 0 : -12)
+                    // A new Desktop's chip grows in; a removed one's shrinks away.
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
                 }
 
-                ExposeHintBar(mode: state.mode, searching: !state.query.isEmpty)
+                if let add = display.add {
+                    ExposeAddChipView(add: add, isDropTarget: state.dropNew == uuid, isDragging: drag.id != nil) {
+                        controller.addSpace(on: uuid)
+                    }
+                    .frame(width: add.rect.width, height: add.rect.height)
+                    .position(x: add.rect.midX, y: add.rect.midY)
+                    .opacity(shown ? 1 : 0)
+                    .offset(y: shown || reduceMotion ? 0 : -12)
+                }
+
+                ExposeHintBar(mode: state.mode, searching: !state.query.isEmpty,
+                              browsing: !state.browsing.isEmpty, confirming: state.confirming != nil)
                     .frame(width: display.hintsRect.width, height: display.hintsRect.height)
                     .position(x: display.hintsRect.midX, y: display.hintsRect.midY)
                     .opacity(shown ? 1 : 0)
+
+                // All Windows: the browsed Space's section, and the section a dragged window would
+                // move to. Behind the headers and tiles (declared before them, default zIndex), never
+                // in the way of a click.
+                let dragSpace = draggedSpace
+                ForEach(display.headers) { header in
+                    let isTarget = drag.id != nil && state.dropTarget == header.spaceID && header.spaceID != dragSpace
+                    if isTarget || header.isBrowsed {
+                        ExposeLaneHighlight(isDropTarget: isTarget)
+                            .frame(width: header.lane.width + 20, height: header.lane.height + 8)
+                            .position(x: header.lane.midX, y: header.lane.midY)
+                            .opacity(shown ? 1 : 0)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
 
                 ForEach(display.headers) { header in
                     ExposeSectionHeader(header: header)
                         .frame(width: header.rect.width, height: header.rect.height, alignment: .leading)
                         .position(x: header.rect.midX, y: header.rect.midY)
                         .opacity(shown ? 1 : 0)
+                }
+
+                // The header's hover area: its "×" (remove this Desktop) at the right end. A click
+                // anywhere else on it stays a click on the background.
+                ForEach(display.headers.filter { $0.space != nil }) { header in
+                    ExposeHeaderControls(header: header, isConfirming: state.confirming == header.spaceID,
+                                         isDragging: drag.id != nil,
+                                         remove: { header.space.map { controller.requestRemove($0, fromHeader: true) } },
+                                         background: { controller.backgroundClicked(on: uuid) })
+                        .frame(width: header.rect.width, height: header.rect.height)
+                        .position(x: header.rect.midX, y: header.rect.midY)
+                        .opacity(shown ? 1 : 0)
+                }
+
+                if let lane = display.newLane {
+                    ExposeNewLaneView(isDropTarget: state.dropNew == uuid, isDragging: drag.id != nil,
+                                      isBusy: display.add?.isBusy == true) {
+                        controller.addSpace(on: uuid)
+                    }
+                    .frame(width: lane.width, height: lane.height)
+                    .position(x: lane.midX, y: lane.midY)
+                    .opacity(shown ? 1 : 0)
+                    .transition(.opacity)
                 }
 
                 if let shelf = display.shelfRect {
@@ -84,10 +143,18 @@ struct ExposeDisplayView: View {
                     .zIndex(3500)
 
                 if let empty = display.empty {
-                    ExposeEmptyView(empty: empty, isApp: { if case .application = state.mode { return true } else { return false } }())
+                    ExposeEmptyView(empty: empty)
                         .position(x: display.area.midX, y: display.area.midY)
                         .opacity(shown ? 1 : 0)
                         .scaleEffect(shown ? 1 : style.motion.scale(0.96))
+                }
+
+                if let confirm = display.confirm {
+                    ExposeRemoveConfirmView(confirm: confirm, size: display.size,
+                                            cancel: { controller.cancelRemove() },
+                                            remove: { controller.confirmRemove() })
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+                        .zIndex(4500)
                 }
 
                 if let error = state.errors[uuid] {
@@ -110,6 +177,15 @@ struct ExposeDisplayView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .coordinateSpace(name: exposeSpace)
         .ignoresSafeArea()
+    }
+
+    /// The Space of the window being dragged (from any display): its own section is no target.
+    private var draggedSpace: CGSSpaceID? {
+        guard let id = drag.id else { return nil }
+        for display in state.displays.values {
+            if let tile = display.tiles.first(where: { $0.id == id }) { return tile.window.space?.id }
+        }
+        return nil
     }
 
     private func geometry(for tile: ExposeTileModel, phase: ExposeState.Phase) -> (rect: CGRect, opacity: Double, scale: CGFloat, z: Double) {
@@ -215,47 +291,83 @@ private struct ExposeTitleBlock: View {
         }
     }
 
+    /// The desktop this display is browsing from its chips (not where it really is).
+    private var browsedTitle: String? { display.chips.first(where: \.isBrowsed)?.title }
+
     private var title: String {
         switch mode {
         case .application: return appName
-        case .currentSpace: return display.chips.first(where: \.isCurrent)?.title ?? "This Desktop"
+        case .currentSpace: return browsedTitle ?? display.chips.first(where: \.isCurrent)?.title ?? "This Desktop"
         case .allWindows: return "All Windows"
         }
     }
 
     private var subtitle: String {
         let windows = "\(windowCount) window\(windowCount == 1 ? "" : "s")"
-        return "\(windows) · \(display.name)"
+        guard let browsedTitle else { return "\(windows) · \(display.name)" }
+        switch mode {
+        case .currentSpace: return "\(windows) · Click empty space to go there"
+        case .application, .allWindows: return "\(windows) · Looking at \(browsedTitle)"
+        }
     }
 }
 
-/// The keyboard model, in one slim bar at the bottom: the same keys work in every mode.
+/// The keyboard model, in one slim bar at the bottom: the same keys work in every mode. The bar
+/// drops its less important hints when the screen (or the theme's type size) leaves no room.
 private struct ExposeHintBar: View {
     let mode: ExposeMode
     let searching: Bool
+    let browsing: Bool
+    /// "Remove Desktop N?" is asked: ↩ and Esc answer it.
+    let confirming: Bool
     @SurfaceTokens(.expose) private var style
 
     var body: some View {
+        // The Desktop keys only on screens with room to spare: they never push out a hint the
+        // three older sizes show.
+        ViewThatFits(in: .horizontal) {
+            bar(.wide)
+            bar(.full)
+            bar(.compact)
+            bar(.minimal)
+        }
+        .frame(maxWidth: .infinity)
+        .legible(style)
+        .allowsHitTesting(false)
+    }
+
+    private enum Density { case wide, full, compact, minimal }
+
+    private func bar(_ density: Density) -> some View {
         HStack(spacing: 16) {
-            hint("↩", "Open")
-            hint("← →", "Select")
-            if case .application = mode { hint("⇥", "Next app") } else { hint("⇥", "Next window") }
-            hint("Space", "Preview")
-            hint("⌘W", "Close window")
-            hint("⌘M", "Minimize")
-            Text("Type to filter")
-                .font(style.type.caption)
-                .foregroundStyle(style.tertiaryText)
-            hint("esc", searching ? "Clear search" : "Done")
+            hint("↩", confirming ? "Remove" : "Open")
+            if density != .minimal {
+                hint("← →", "Select")
+                if case .application = mode { hint("⇥", "Next app") } else { hint("⇥", "Next window") }
+                hint("Space", "Preview")
+            }
+            hint("⌘1 2 3", "View")
+            hint("⌘← →", "Desktops")
+            if density == .full || density == .wide {
+                hint("⌘W", "Close window")
+                hint("⌘M", "Minimize")
+            }
+            if density == .wide {
+                hint("⌘N", "New desktop")
+                if browsing { hint("⌘⌫", "Remove desktop") }
+            }
+            if density == .full || density == .wide {
+                Text("Type to filter")
+                    .font(style.type.caption)
+                    .foregroundStyle(style.tertiaryText)
+            }
+            hint("esc", confirming ? "Cancel" : (searching ? "Clear search" : (browsing ? "Back to current" : "Done")))
         }
         .lineLimit(1)
         .fixedSize()
         .padding(.horizontal, 14)
         .frame(maxHeight: .infinity)
         .labelPlate(style, in: Capsule())
-        .legible(style)
-        .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
@@ -268,18 +380,105 @@ private struct ExposeHintBar: View {
     }
 }
 
-// MARK: - Space chips
+// MARK: - Mode control
 
-private struct ExposeChipView: View {
-    let chip: ExposeChipModel
-    let isDropTarget: Bool
-    let isDragging: Bool
+/// "This App · Active Desktops · All Windows": switches Exposé's mode in place (⌘1 / ⌘2 / ⌘3).
+/// Themed like the Space chips, so the header reads as one row of controls.
+private struct ExposeModeBar: View {
+    let mode: ExposeMode
+    let select: (ExposeMode) -> Void
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius(9), style: .continuous)
+        HStack(spacing: 2) {
+            ForEach(ExposeMode.switchable, id: \.switcherTitle) { option in
+                ExposeModeSegment(option: option, isSelected: option.sameKind(as: mode)) { select(option) }
+            }
+        }
+        .padding(2)
+        .frame(maxHeight: .infinity)
+        .background(shape.fill(style.controlFill))
+        .overlay(shape.strokeBorder(style.hairline, lineWidth: max(1, style.borderWidth)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("View")
+    }
+}
+
+private struct ExposeModeSegment: View {
+    let option: ExposeMode
+    let isSelected: Bool
     let action: () -> Void
     @State private var hovered = false
     @SurfaceTokens(.expose) private var style
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius(7), style: .continuous)
+        Button(action: action) {
+            Text(option.switcherTitle)
+                .font(style.type.caption.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? style.primaryText : style.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 8)
+                .frame(maxHeight: .infinity)
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(isSelected ? style.foreground.opacity(0.22) : .clear, lineWidth: 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(style.motion.spring(response: 0.2), value: isSelected)
+        .help("\(option.switcherTitle) (\(option.switcherShortcut))")
+        .accessibilityLabel(option.switcherTitle)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var fill: Color {
+        if isSelected { return style.foreground.opacity(0.18) }
+        return hovered ? style.foreground.opacity(0.1) : .clear
+    }
+}
+
+/// An All Windows section's backdrop: the drop target while a window is dragged over it (accent,
+/// like a chip's drop highlight but quieter: it is a big area), or the Space being browsed.
+private struct ExposeLaneHighlight: View {
+    let isDropTarget: Bool
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius(14), style: .continuous)
+        shape
+            .fill(isDropTarget ? style.accent.opacity(0.14) : style.foreground.opacity(0.04))
+            .overlay(shape.strokeBorder(isDropTarget ? style.accent.opacity(0.75) : style.accent.opacity(0.35),
+                                        lineWidth: isDropTarget ? 2 : 1))
+            .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Space chips
+
+/// One click browses the Space (shows it here without going there); a double click goes there.
+private struct ExposeChipView: View {
+    let chip: ExposeChipModel
+    let isDropTarget: Bool
+    let isDragging: Bool
+    /// "Remove this Desktop?" hangs under this chip: its "×" stays.
+    let isConfirming: Bool
+    let action: () -> Void
+    let enter: () -> Void
+    let remove: () -> Void
+    @State private var hovered = false
+    @SurfaceTokens(.expose) private var style
+
+    /// Hovering a removable chip trades its window count for a "×" (not while dragging or removing).
+    private var showsRemove: Bool {
+        (hovered || isConfirming) && chip.removal == nil && !isDragging && !chip.isRemoving
+    }
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: style.radius(12), style: .continuous)
+        let removeShown = showsRemove
         Button(action: action) {
             HStack(spacing: chip.compact ? 5 : 7) {
                 // Compact chips are the number: it is always shown there, whatever the labels setting.
@@ -306,12 +505,13 @@ private struct ExposeChipView: View {
                     Text("\(chip.count)")
                         .font(style.type.caption.monospacedDigit())
                         .foregroundStyle(style.tertiaryText)
+                        .opacity(removeShown || chip.isRemoving ? 0 : 1)
                 }
             }
             .padding(.horizontal, chip.compact ? 8 : 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(stroke, lineWidth: isDropTarget ? 2 : max(1, style.borderWidth)))
+            .overlay(shape.strokeBorder(stroke, lineWidth: isDropTarget || chip.isBrowsed ? 2 : max(1, style.borderWidth)))
             .overlay {
                 if isDragging && !isDropTarget && !chip.isCurrent {
                     shape.strokeBorder(style.foreground.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -320,22 +520,305 @@ private struct ExposeChipView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .scaleEffect(isDropTarget ? style.motion.scale(1.08) : 1)
+        // The button already took the first click (browse); the second one goes there.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { enter() })
+        .help(help)
+        // A sibling over the button (never inside its label): its click is its own.
+        .overlay(alignment: .trailing) {
+            if chip.isRemoving {
+                ProgressView().controlSize(.mini)
+                    .padding(.trailing, chip.compact ? 6 : 9)
+                    .allowsHitTesting(false)
+            } else if removeShown {
+                ExposeRemoveButton(diameter: max(15, (chip.rect.height * 0.42).rounded()),
+                                   help: "Remove \(chip.title)", action: remove)
+                    .padding(.trailing, chip.compact ? 5 : 8)
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
+        }
+        // A Space macOS is removing steps back until it is gone.
+        .opacity(chip.isRemoving ? 0.45 : 1)
+        .scaleEffect(isDropTarget ? style.motion.scale(1.08) : (chip.isRemoving ? style.motion.scale(0.94) : 1))
         .shadow(color: isDropTarget ? style.accent.opacity(0.5) : .clear, radius: 12)
+        // On the whole chip, "×" included: moving onto the "×" must not end the hover.
         .onHover { hovered = $0 }
-        .help("Go to \(chip.title) — or drop a window here to move it")
-        .accessibilityLabel("\(chip.title), \(chip.count) windows\(chip.isCurrent ? ", current" : "")")
+        .animation(style.motion.ease(0.12), value: removeShown)
+        .animation(style.motion.ease(0.18), value: chip.isRemoving)
+        .accessibilityLabel("\(chip.title), \(chip.count) windows\(chip.isCurrent ? ", current" : "")\(chip.isBrowsed ? ", showing" : "")")
+        .accessibilityAction(named: "Go to \(chip.title)", enter)
+        .accessibilityAction(named: "Remove \(chip.title)") { if chip.removal == nil { remove() } }
     }
 
+    private var help: String {
+        let base = chip.isCurrent
+            ? "\(chip.title) (current) — drop a window here to move it"
+            : "Show \(chip.title) here · double-click to go there · drop a window to move it"
+        guard let removal = chip.removal else { return base }
+        return base + "\nCan’t remove: " + removal
+    }
+
+    /// Current = where the display is (solid number badge, neutral fill); browsed = what it shows
+    /// (accent ring and tint); a drop target outshines both.
     private var fill: Color {
         if isDropTarget { return style.accent.opacity(0.55) }
+        if chip.isBrowsed { return style.accent.opacity(0.2) }
         if chip.isCurrent { return style.foreground.opacity(0.18) }
         return hovered ? style.foreground.opacity(0.13) : style.controlFill
     }
 
     private var stroke: Color {
         if isDropTarget { return style.foreground.opacity(0.9) }
+        if chip.isBrowsed { return style.accent }
         return chip.isCurrent ? style.foreground.opacity(0.28) : style.hairline
+    }
+}
+
+// MARK: - Desktops: add / remove
+
+/// Destructive red, the same in every theme (the overview's "×" turns this colour on hover).
+private let exposeDestructive = Color(red: 0.86, green: 0.28, blue: 0.26)
+
+/// The small round "×" on a hovered chip or section header: the scheme's ink on a quiet disc,
+/// white on red once the pointer is on it.
+private struct ExposeRemoveButton: View {
+    let diameter: CGFloat
+    let help: String
+    let action: () -> Void
+    @State private var hovered = false
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: diameter * 0.46, weight: .bold))
+                .foregroundStyle(hovered ? Color.white : style.primaryText)
+                .frame(width: diameter, height: diameter)
+                .background(Circle().fill(hovered ? exposeDestructive : style.foreground.opacity(0.16)))
+                .overlay(Circle().strokeBorder(style.foreground.opacity(hovered ? 0 : 0.22), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(style.motion.ease(0.12), value: hovered)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// "+" at the end of the chip row: a new Desktop on this display. Spins while macOS adds it,
+/// takes a dragged window (new Desktop + move), and says why when the display is full.
+private struct ExposeAddChipView: View {
+    let add: ExposeAddChipModel
+    let isDropTarget: Bool
+    let isDragging: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius(12), style: .continuous)
+        let lit = (hovered || isDropTarget) && !add.isFull && !add.isBusy
+        // Never `.disabled`: a full "+" still shows its tooltip, and a click says why (the controller
+        // reports the limit).
+        Button {
+            guard !add.isBusy else { return }
+            action()
+        } label: {
+            ZStack {
+                if add.isBusy {
+                    ProgressView().controlSize(.small)
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: add.isFull ? "nosign" : "plus")
+                        .font(.system(size: style.type.size(13), weight: .semibold))
+                        .foregroundStyle(add.isFull ? style.quaternaryText : (lit ? style.primaryText : style.secondaryText))
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(shape.fill(isDropTarget ? style.accent.opacity(0.55) : (lit ? style.foreground.opacity(0.13) : style.controlFill)))
+            // Dashed like every "New Desktop" target (the overview's tile, the lane below).
+            .overlay(shape.strokeBorder(isDropTarget ? style.foreground.opacity(0.9)
+                                            : style.foreground.opacity(lit || isDragging ? 0.45 : max(0.22, style.shape.borderOpacity)),
+                                        style: StrokeStyle(lineWidth: isDropTarget ? 2 : 1.2, dash: isDropTarget ? [] : [4, 3])))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(isDropTarget ? style.motion.scale(1.1) : 1)
+        .shadow(color: isDropTarget ? style.accent.opacity(0.5) : .clear, radius: 12)
+        .onHover { hovered = $0 }
+        .animation(style.motion.ease(0.15), value: hovered)
+        .animation(style.motion.ease(0.18), value: add.isBusy)
+        .help(help)
+        .accessibilityLabel(add.isFull ? "Desktop limit reached" : (add.isBusy ? "Adding a Desktop" : "New Desktop"))
+    }
+
+    private var help: String {
+        if add.isFull { return "New Desktop — macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display" }
+        if add.isBusy { return "Adding a Desktop…" }
+        return "New Desktop (⌘N) · drop a window here to move it to a new Desktop"
+    }
+}
+
+/// All Windows: the slim dashed lane after the last section. Dropping a window makes a new
+/// Desktop for it; a click makes an empty one.
+private struct ExposeNewLaneView: View {
+    let isDropTarget: Bool
+    let isDragging: Bool
+    let isBusy: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius(12), style: .continuous)
+        let lit = (hovered || isDragging) && !isBusy
+        Button {
+            guard !isBusy else { return }
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                if isBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "plus")
+                        .font(.system(size: style.type.size(12), weight: .semibold))
+                }
+                Text(isBusy ? "Adding a Desktop…" : (isDragging ? "Drop here for a new Desktop" : "New Desktop"))
+                    .font(style.type.label)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isDropTarget || lit ? style.primaryText : style.tertiaryText)
+            .legible(style)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(shape.fill(isDropTarget ? style.accent.opacity(0.14) : (lit ? style.foreground.opacity(0.05) : .clear)))
+            .overlay(shape.strokeBorder(isDropTarget ? style.accent.opacity(0.75)
+                                            : style.foreground.opacity(lit ? 0.4 : max(0.18, style.shape.borderOpacity)),
+                                        style: StrokeStyle(lineWidth: isDropTarget ? 2 : 1.2, dash: isDropTarget ? [] : [7, 6])))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(style.motion.ease(0.15), value: hovered)
+        .animation(style.motion.ease(0.18), value: isDropTarget)
+        .help("New Desktop (⌘N) · drop a window here to move it to a new Desktop")
+        .accessibilityLabel("New Desktop")
+    }
+}
+
+/// An All Windows section header's hover area: "×" at its right end while the pointer is on the
+/// header (or while its question is open). Anywhere else on it, a click is a background click.
+private struct ExposeHeaderControls: View {
+    let header: ExposeHeaderModel
+    let isConfirming: Bool
+    let isDragging: Bool
+    let remove: () -> Void
+    let background: () -> Void
+    @State private var hovered = false
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let showsRemove = (hovered || isConfirming) && header.removal == nil && !header.isRemoving && !isDragging
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture(perform: background)
+            .overlay(alignment: .trailing) {
+                if header.isRemoving {
+                    ProgressView().controlSize(.small)
+                        .allowsHitTesting(false)
+                } else if showsRemove {
+                    ExposeRemoveButton(diameter: 20, help: "Remove \(header.title)", action: remove)
+                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                }
+            }
+            .onHover { hovered = $0 }
+            .animation(style.motion.ease(0.12), value: showsRemove)
+            .help(header.removal.map { "Can’t remove \(header.title): \($0)" } ?? "")
+    }
+}
+
+/// "Remove Desktop 3? Its 4 windows move to Desktop 2." hanging under the chip (or header "×")
+/// it was asked from, inside the screen. ↩ removes, Esc or a click elsewhere keeps it.
+private struct ExposeRemoveConfirmView: View {
+    let confirm: ExposeConfirmModel
+    let size: CGSize
+    let cancel: () -> Void
+    let remove: () -> Void
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let width = style.scaled(300)
+        let shape = RoundedRectangle(cornerRadius: style.radius(12), style: .continuous)
+        let shadow = style.shadow(2)
+        let x = min(max(confirm.anchor.midX, width / 2 + 16), size.width - width / 2 - 16)
+        // Hangs 10 pt under the anchor; above it when a low section header leaves no room below.
+        let above = confirm.anchor.maxY + 10 + style.scaled(150) > size.height - 16
+        // Its own size only: the padding around it takes no clicks.
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Remove \(confirm.title)?")
+                .font(style.type.title)
+                .foregroundStyle(style.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if let detail = confirm.detail {
+                Text(detail)
+                    .font(style.type.body)
+                    .foregroundStyle(style.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                ExposeConfirmButton(title: "Cancel", key: "esc", destructive: false, action: cancel)
+                ExposeConfirmButton(title: "Remove", key: "↩", destructive: true, action: remove)
+            }
+            .padding(.top, 2)
+        }
+        .padding(14)
+        .frame(width: width, alignment: .leading)
+        .background(shape.fill(style.scrimColor.opacity(0.9)))
+        .overlay(shape.strokeBorder(style.border, lineWidth: max(1, style.borderWidth)))
+        .shadow(color: shadow.color, radius: shadow.radius, y: shadow.y)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .padding(.leading, x - width / 2)
+        .padding(.top, above ? 0 : confirm.anchor.maxY + 10)
+        .padding(.bottom, above ? size.height - confirm.anchor.minY + 10 : 0)
+        .frame(width: size.width, height: size.height, alignment: above ? .bottomLeading : .topLeading)
+        .position(x: size.width / 2, y: size.height / 2)
+    }
+}
+
+private struct ExposeConfirmButton: View {
+    let title: String
+    let key: String
+    let destructive: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @SurfaceTokens(.expose) private var style
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius(8), style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(style.type.emphasis)
+                Text(key)
+                    .font(style.type.caption)
+                    .opacity(0.7)
+            }
+            // White on the destructive red; the scheme's ink on its control fill.
+            .foregroundStyle(destructive ? Color.white : style.primaryText)
+            .padding(.horizontal, 12)
+            .frame(minHeight: style.scaled(28))
+            .background(shape.fill(destructive ? exposeDestructive.opacity(hovered ? 1 : 0.88)
+                                               : (hovered ? style.foreground.opacity(0.14) : style.controlFill)))
+            .overlay(shape.strokeBorder(destructive ? .clear : style.hairline, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(style.motion.ease(0.12), value: hovered)
+        .accessibilityLabel(title)
     }
 }
 
@@ -349,7 +832,7 @@ private struct ExposeSectionHeader: View {
         HStack(spacing: 8) {
             Text(header.title)
                 .font(style.type.emphasis)
-                .foregroundStyle(style.primaryText)
+                .foregroundStyle(header.isBrowsed ? style.accent : style.primaryText)
             if header.isCurrent && style.labels.currentBadge {
                 Text("CURRENT")
                     .font(style.type.caps)
@@ -364,8 +847,12 @@ private struct ExposeSectionHeader: View {
             Rectangle()
                 .fill(style.hairline)
                 .frame(height: 1)
+                // Room for the hover "×" at the right end (`ExposeHeaderControls`).
+                .padding(.trailing, header.space == nil ? 0 : 28)
         }
         .legible(style)
+        // A Space macOS is removing steps back until it is gone.
+        .opacity(header.isRemoving ? 0.45 : 1)
         .allowsHitTesting(false)
     }
 }
@@ -440,7 +927,7 @@ struct ExposeTileView: View, Equatable {
         let shown = dragging ? ExposeDragState.draggedRect(for: rect, at: drag.location) : rect
         let radius = style.radius(tile.isShelf ? 7 : 10)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let dim = tile.isShelf && !isHovered && !isSelected
+        let dim = (tile.isShelf || tile.dimmed) && !isHovered && !isSelected
         let shadow = style.shadow(chrome ? 2 : 1)
 
         ExposeThumbContent(thumb: thumb, window: tile.window.info, size: rect.size, placeholder: !atOrigin)
@@ -665,7 +1152,6 @@ private struct ExposeDragProxy: View {
 
 private struct ExposeEmptyView: View {
     let empty: ExposeEmptyModel
-    let isApp: Bool
     @SurfaceTokens(.expose) private var style
 
     var body: some View {
@@ -681,7 +1167,7 @@ private struct ExposeEmptyView: View {
                 .font(style.type.display)
                 .foregroundStyle(style.primaryText)
             HStack(spacing: 6) {
-                if isApp { KeyCap(text: "⇥") }
+                if let key = empty.key { KeyCap(text: key) }
                 Text(empty.detail)
                     .font(style.type.body)
                     .foregroundStyle(style.secondaryText)

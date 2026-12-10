@@ -17,6 +17,8 @@ struct OverviewView: View {
     @State private var renaming: String?
     /// Cards keep their identity across rows, so adding/removing a Space reflows smoothly.
     @Namespace private var lifecycleGrid
+    /// Dock icons share one namespace per panel, so a moved window's icon glides between docks.
+    @Namespace private var dockIcons
     /// Read once per open: these are system calls, not something to repeat on every render.
     @State private var needsAccessibility = !AXIsProcessTrusted()
     @State private var needsScreen = !CGPreflightScreenCaptureAccess()
@@ -52,6 +54,7 @@ struct OverviewView: View {
         .onAppear {
             presentation.appeared(display: displayUUID ?? "all")
             OverviewSpaceControls.installKeyMonitorIfNeeded()
+            OverviewDockUI.shared.reset()
             if let displayUUID, nativeMode { OverviewGrid.columns[displayUUID] = max(1, localSpaces.count) }
         }
         .onChange(of: model.filter) { _, _ in
@@ -90,6 +93,11 @@ struct OverviewView: View {
             .ignoresSafeArea()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The Arrange sheet sits over the whole panel (header and footer included) and opens
+        // from the card that asked for it; the grid below never reflows for it.
+        .overlayPreferenceValue(OverviewCardBoundsKey.self) { anchors in
+            OverviewArrangeLayer(displayUUID: displayUUID, cardAnchors: anchors)
+        }
         .onAppear {
             DispatchQueue.main.async { if isKeyDisplay { filterFocused = true } }
         }
@@ -219,19 +227,24 @@ struct OverviewView: View {
     private func section(_ group: DisplayGroup, available: CGSize, showHeader: Bool) -> some View {
         let aspect = displayAspect(group.id)
         let labelHeight = SpaceCard.labelHeight(for: style)
+        // The dock under each card is part of the cell: the layout fits it before choosing the
+        // card width, so 1…4+ Spaces per display still fit the screen without scrolling.
+        let dockHeight = OverviewDockMetrics(style: style).height
         // The "+" tile takes a cell of its own, so the layout counts it.
         let showsAdd = OverviewSpaceControls.showsAddTile(filter: model.filter)
         let layout = OverviewGridLayout(count: group.spaces.count + (showsAdd ? 1 : 0), available: available,
-                                        aspect: aspect, labelHeight: labelHeight,
+                                        aspect: aspect, labelHeight: labelHeight + dockHeight,
                                         gap: style.gap, rowGap: style.rowGap,
                                         cardWidthRange: style.cardWidthRange)
         OverviewGrid.columns[group.id] = layout.columns
         // Live previews capture at the size the largest window tile is drawn (pixels).
         model.liveTilePixels = max(model.liveTilePixels, layout.cardWidth * style.screen.backingScale)
         let rows = chunk(group.spaces, size: layout.columns)
-        let cell = CGSize(width: layout.cardWidth, height: layout.cardWidth / aspect + labelHeight)
+        let cardSize = CGSize(width: layout.cardWidth, height: layout.cardWidth / aspect + labelHeight)
+        let cell = CGSize(width: cardSize.width, height: cardSize.height + dockHeight)
         let selectedID = model.visibleSpaces[safe: model.selection]?.id
         let tileOnOwnRow = showsAdd && group.spaces.count % layout.columns == 0
+        let snapEnabled = SnapModule.isEnabled
 
         return VStack(alignment: .leading, spacing: 12) {
             if showHeader {
@@ -250,34 +263,66 @@ struct OverviewView: View {
                 ForEach(rows, id: \.first?.id) { row in
                     HStack(spacing: style.gap) {
                         ForEach(row) { space in
-                            card(for: space, aspect: aspect)
-                                .frame(width: cell.width, height: cell.height)
-                                .modifier(SpaceCardLifecycle(space: space, isSelected: space.id == selectedID,
-                                                             size: cell, namespace: lifecycleGrid))
+                            spaceCell(for: space, aspect: aspect, cardSize: cardSize, cell: cell,
+                                      isSelected: space.id == selectedID, snapEnabled: snapEnabled)
                         }
                         if showsAdd, !tileOnOwnRow, row.last?.id == group.spaces.last?.id {
-                            AddSpaceTile(displayUUID: group.id, spaceCount: group.spaces.count,
-                                         size: cell, namespace: lifecycleGrid)
+                            addTile(group, cardSize: cardSize, dockHeight: dockHeight)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
                 if tileOnOwnRow {
-                    AddSpaceTile(displayUUID: group.id, spaceCount: group.spaces.count,
-                                 size: cell, namespace: lifecycleGrid)
+                    addTile(group, cardSize: cardSize, dockHeight: dockHeight)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
         }
     }
 
-    private func card(for space: SpaceRef, aspect: CGFloat) -> some View {
+    /// The "+" tile keeps a card's footprint; the dock row under it stays empty.
+    private func addTile(_ group: DisplayGroup, cardSize: CGSize, dockHeight: CGFloat) -> some View {
+        AddSpaceTile(displayUUID: group.id, spaceCount: group.spaces.count,
+                     size: cardSize, namespace: lifecycleGrid)
+            .padding(.bottom, dockHeight)
+    }
+
+    /// A desktop card, its "Layout on open" badge, its dock and its lifecycle chrome (the "×" and
+    /// the layout button on the selected card). The card reports its bounds so the Arrange sheet
+    /// can open from it.
+    private func spaceCell(for space: SpaceRef, aspect: CGFloat, cardSize: CGSize, cell: CGSize,
+                           isSelected: Bool, snapEnabled: Bool) -> some View {
+        let windows = cardWindows(for: space)
+        // The dock and the layouts take every window up to one past the layout limit (the card
+        // draws 8): a ninth window has a layout, a tenth says "too many" instead of being left out.
+        let arranged = windows.isEmpty ? windows
+            : model.cardWindows(for: space, limit: OverviewDockLayouts.maxWindows + 1)
+        let isCurrent = space.id == currentID(on: space.displayUUID)
+        let labelHeight = SpaceCard.labelHeight(for: style)
+        return VStack(spacing: 0) {
+            card(for: space, aspect: aspect, windows: windows, isCurrent: isCurrent)
+                .frame(width: cardSize.width, height: cardSize.height)
+                .overlay(alignment: .bottomLeading) {
+                    PendingLayoutBadge(space: space)
+                        .padding(.leading, 8)
+                        .padding(.bottom, labelHeight + 8)
+                }
+                .anchorPreference(key: OverviewCardBoundsKey.self, value: .bounds) { [space.id: $0] }
+            OverviewSpaceDock(space: space, windows: arranged, isCurrent: isCurrent, width: cardSize.width,
+                              snapEnabled: snapEnabled, iconNamespace: dockIcons)
+        }
+        .frame(width: cell.width, height: cell.height)
+        .modifier(SpaceCardLifecycle(space: space, isSelected: isSelected, size: cell, namespace: lifecycleGrid,
+                                     arrangeWindows: arranged, snapEnabled: snapEnabled))
+    }
+
+    private func card(for space: SpaceRef, aspect: CGFloat, windows: [WindowInfo], isCurrent: Bool) -> some View {
         let index = model.visibleSpaces.firstIndex(of: space)
         return SpaceCard(
             space: space,
-            isCurrent: space.id == currentID(on: space.displayUUID),
+            isCurrent: isCurrent,
             isSelected: index == model.selection,
-            windows: cardWindows(for: space),
+            windows: windows,
             name: store.name(for: space),
             color: store.color(for: space),
             symbol: store.symbol(for: space),
