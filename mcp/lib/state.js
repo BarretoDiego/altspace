@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Leitura do estado que o app AltSpace espelha em Application Support.
 // Nada aqui escreve: o MCP só lê arquivos e manda comandos pelo esquema altspace://.
 

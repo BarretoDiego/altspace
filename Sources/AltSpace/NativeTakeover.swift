@@ -53,10 +53,10 @@ enum NativeTakeover {
 
         var title: String {
             switch self {
-            case .hotCorners: return "Hot corners (Mission Control / Application windows)"
-            case .gestures: return "Trackpad and Magic Mouse gestures"
-            case .keyboardShortcuts: return "Keyboard shortcuts ⌃↑ / ⌃↓"
-            case .windowTiling: return "Window tiling and drag to top"
+            case .hotCorners: return String(localized: "Hot corners (Mission Control / Application windows)")
+            case .gestures: return String(localized: "Trackpad and Magic Mouse gestures")
+            case .keyboardShortcuts: return String(localized: "Keyboard shortcuts ⌃↑ / ⌃↓")
+            case .windowTiling: return String(localized: "Window tiling and drag to top")
             }
         }
 
@@ -75,8 +75,11 @@ enum NativeTakeover {
         var takenAt: Date?
 
         var summary: String {
-            guard isActive, !owned.isEmpty else { return "Native Mission Control is untouched." }
-            return owned.map { "\($0.title): \(keys[$0]?.count ?? 0) setting(s)" }.joined(separator: "; ")
+            guard isActive, !owned.isEmpty else { return String(localized: "Native Mission Control is untouched.") }
+            return owned.map { area in
+                let count = keys[area]?.count ?? 0
+                return String(localized: "\(area.title): \(count) settings")
+            }.joined(separator: "; ")
         }
     }
 

@@ -313,7 +313,7 @@ private struct OverviewArrangeSheet: View {
 
     private func header(_ target: OverviewDockUI.Target, name: String) -> some View {
         let count = target.windows.count
-        let windowsText = count == 1 ? "1 window" : "\(count) windows"
+        let windowsText = String(localized: "\(count) windows")
         return HStack(alignment: .top, spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: style.controlRadius, style: .continuous)
@@ -330,7 +330,7 @@ private struct OverviewArrangeSheet: View {
                     .font(style.type.headline)
                     .foregroundStyle(style.primaryText)
                     .lineLimit(1)
-                Text("\(windowsText) · \(context.displayName)")
+                Text(verbatim: "\(windowsText) · \(context.displayName)")
                     .font(style.type.label)
                     .foregroundStyle(style.secondaryText)
                     .lineLimit(1)
@@ -450,7 +450,7 @@ private struct OverviewArrangeSheet: View {
                     .help("Don’t apply \(pending.title) when \(name) opens")
                 }
             } else {
-                Text(chosen.map { "\($0.title) selected" } ?? "Choose a layout first")
+                Text(chosen.map { String(localized: "\($0.title) selected") } ?? String(localized: "Choose a layout first"))
                     .font(style.type.label)
                     .foregroundStyle(style.tertiaryText)
                     .lineLimit(1)
@@ -482,7 +482,7 @@ private struct OverviewArrangeSheet: View {
 
     private func sectionTitle<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
+            Text(loc(title))
                 .font(style.type.caps)
                 .foregroundStyle(style.tertiaryText)
                 .textCase(.uppercase)
@@ -496,7 +496,7 @@ private struct OverviewArrangeSheet: View {
     private func keyHint(_ keys: String, _ text: String) -> some View {
         HStack(spacing: 4) {
             ArrangeKeyCap(text: keys, style: style)
-            Text(text)
+            Text(loc(text))
                 .font(style.type.caption)
                 .foregroundStyle(style.tertiaryText)
         }
@@ -711,8 +711,9 @@ private struct ArrangeOption: View {
         .animation(style.motion.ease(0.12), value: isFocused)
         .animation(style.motion.ease(0.12), value: isChosen)
         .accessibilityLabel("\(layout.title) layout")
-        .accessibilityValue(isCurrentLayout ? "Current" : (isPending ? "Applies on open" : ""))
-        .accessibilityHint(target.isCurrent ? "Arranges the windows now" : "Selects it; then choose when to arrange")
+        .accessibilityValue(isCurrentLayout ? String(localized: "Current") : (isPending ? String(localized: "Applies on open") : ""))
+        .accessibilityHint(target.isCurrent ? String(localized: "Arranges the windows now")
+                                            : String(localized: "Selects it; then choose when to arrange"))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
@@ -796,7 +797,7 @@ private struct ArrangeSlot: View {
                           let id = OverviewDragPayload.windowID(from: string) else { return }
                     DispatchQueue.main.async {
                         if !OverviewDockUI.shared.assign(id, toSlot: index, windows: windows) {
-                            OverviewFeedback.shared.show("Only windows of \(Store.shared.name(for: space)) can take a slot here.")
+                            OverviewFeedback.shared.show(String(localized: "Only windows of \(Store.shared.name(for: space)) can take a slot here."))
                         }
                     }
                 }
@@ -804,7 +805,8 @@ private struct ArrangeSlot: View {
             }
             .animation(style.motion.ease(0.12), value: targeted)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Slot \(index + 1)" + (window.map { ": \(OverviewDockIcon.label(for: $0))" } ?? ""))
+            .accessibilityLabel(window.map { String(localized: "Slot \(index + 1): \(OverviewDockIcon.label(for: $0))") }
+                                ?? String(localized: "Slot \(index + 1)"))
     }
 }
 
@@ -841,7 +843,7 @@ private struct ArrangeEmptyState: View {
                     WindowModules.shared.setSnap(true)
                     // Refused while Rectangle runs (`setSnap` keeps it off): say why.
                     if !SnapModule.isEnabled {
-                        OverviewFeedback.shared.show("Quit Rectangle first — Snap can’t run beside it.")
+                        OverviewFeedback.shared.show(String(localized: "Quit Rectangle first — Snap can’t run beside it."))
                     }
                 }
                 .padding(.top, 4)
@@ -902,7 +904,7 @@ private struct ArrangeActionButton: View {
     var body: some View {
         let lit = hovering && enabled
         Button(action: action) {
-            Label(title, systemImage: systemImage)
+            Label(loc(title), systemImage: systemImage)
                 .font(style.type.emphasis)
                 .foregroundStyle(prominent ? style.primaryText : style.secondaryText)
                 .lineLimit(1)
@@ -931,7 +933,7 @@ private struct ArrangeTextButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title)
+            Text(loc(title))
                 .font(style.type.label)
                 .foregroundStyle(style.accent)
                 .underline(hovering)
@@ -991,7 +993,7 @@ private struct ArrangeBadge: View {
             if let systemImage {
                 Image(systemName: systemImage).font(.system(size: style.type.size(8), weight: .semibold))
             }
-            Text(text).font(style.type.micro)
+            Text(loc(text)).font(style.type.micro)
         }
         .foregroundStyle(style.accent)
         .padding(.horizontal, 6)

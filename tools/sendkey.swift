@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Posts a synthetic keystroke, so the app's global shortcuts can be tested without hands.
 // Usage: swift sendkey.swift 19 ctrl,alt  (key codes are macOS virtual key codes)
 import Foundation

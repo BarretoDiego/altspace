@@ -40,7 +40,8 @@ enum Design {
     /// `LG FULL HD` reads like a part number; `LG Full HD` reads like a monitor.
     static func cleanDisplayName(_ raw: String) -> String {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != "Display" else { return "Display" }
+        // The WindowServer's fallback name ("Display") is ours to translate; real names are the system's.
+        guard !name.isEmpty, name != "Display" else { return String(localized: "Display") }
         let acronyms: Set<String> = ["HD", "FHD", "QHD", "UHD", "4K", "5K", "IPS", "LED", "LCD", "OLED", "HDR"]
         let words = name.split(separator: " ").map { word -> String in
             let token = String(word)
@@ -196,13 +197,13 @@ struct PermissionBanner: View {
     @Environment(\.colorScheme) private var scheme
 
     private var title: String {
-        needsAccessibility ? "Accessibility access is off" : "Previews are hidden"
+        needsAccessibility ? String(localized: "Accessibility access is off") : String(localized: "Previews are hidden")
     }
 
     private var detail: String {
         needsAccessibility
-            ? "AltSpace can’t answer ⌥Tab or ⌘Tab until macOS trusts it."
-            : "Allow Screen Recording to see live previews instead of app icons."
+            ? String(localized: "AltSpace can’t answer ⌥Tab or ⌘Tab until macOS trusts it.")
+            : String(localized: "Allow Screen Recording to see live previews instead of app icons.")
     }
 
     var body: some View {
@@ -218,7 +219,9 @@ struct PermissionBanner: View {
                 Text(detail)
                     .font(Design.Typeface.label)
                     .foregroundStyle(.primary.opacity(0.66))
-                    .lineLimit(1)
+                    // Portuguese runs ~30% longer: wrap to a second line rather than cut it off.
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 12)
@@ -241,7 +244,8 @@ struct PermissionBanner: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
-        .frame(height: 52)
+        .padding(.vertical, 6)
+        .frame(minHeight: 52)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.primary.opacity(scheme == .dark ? 0.055 : 0.045))
@@ -254,12 +258,13 @@ struct PermissionBanner: View {
 }
 
 struct KeyCap: View {
+    /// A key glyph ("⌘", "⇥") or a key name ("Space", "esc"); names go through `loc`.
     let text: String
 
     @Environment(\.settingsChrome) private var settingsChrome
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(settingsChrome ? .system(size: 12, weight: .medium, design: .rounded) : Design.Typeface.key)
             .foregroundStyle(.primary.opacity(0.85))
             .padding(.horizontal, settingsChrome ? 6 : 5)
@@ -278,6 +283,7 @@ struct KeyCap: View {
 /// A small, habit-forming button used inside cards and setup rows. Inside the Settings window
 /// (`settingsChrome`) it is the native bordered push button, so every page — including the
 /// ones other modules contribute — shows the same macOS control with 13 pt text.
+/// `title` is English source text, shown through `loc` (call sites pass literals).
 struct SoftButton: View {
     let title: String
     var prominent: Bool = false
@@ -288,17 +294,17 @@ struct SoftButton: View {
     var body: some View {
         if settingsChrome {
             if prominent {
-                Button(title, action: action)
+                Button(loc(title), action: action)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
             } else {
-                Button(title, action: action)
+                Button(loc(title), action: action)
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
             }
         } else {
             Button(action: action) {
-                Text(title)
+                Text(loc(title))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(prominent ? Color.white : Color.primary)
                     .padding(.horizontal, prominent ? 14 : 12)

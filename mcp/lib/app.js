@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Falar com o AltSpace: cada comando é um `open -g "altspace://..."`.
 // O -g evita que o app roube o foco de quem chamou.
 

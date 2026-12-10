@@ -119,9 +119,10 @@ final class CommandRouter {
             let verb = argument.lowercased()
             if verb == "save" || verb == "update" {
                 let name = url.pathComponents.dropFirst(2).joined(separator: "/")
+                let shown = name.isEmpty ? String(localized: "Environment") : name
                 let what = verb == "save"
-                    ? "save the current windows as a new environment “\(name.isEmpty ? "Environment" : name)”"
-                    : "overwrite the environment “\(name)” with the current windows"
+                    ? String(localized: "save the current windows as a new environment “\(shown)”")
+                    : String(localized: "overwrite the environment “\(name)” with the current windows")
                 guard allowed(what) else { return }
             }
             _ = EnvironmentLinks.handle(url)
@@ -176,7 +177,7 @@ final class CommandRouter {
                        follow: value("follow") == "1")
 
         case "save-layout":
-            guard allowed("overwrite the saved window layout with the current one") else { return }
+            guard allowed(String(localized: "overwrite the saved window layout with the current one")) else { return }
             DisplayLayoutKeeper.shared.saveManual(name: "default")
             DisplayLayoutKeeper.shared.saveNow(reason: "url")
 
@@ -225,11 +226,11 @@ final class CommandRouter {
     private func confirm(_ what: String) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Allow a link to \(what)?"
-        alert.informativeText = "An altspace:// link asked for this. If you did not just click or run something that should do it, choose Don't Allow."
+        alert.messageText = String(localized: "Allow a link to \(what)?")
+        alert.informativeText = String(localized: "An altspace:// link asked for this. If you did not just click or run something that should do it, choose Don't Allow.")
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Don't Allow")
-        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: String(localized: "Don't Allow"))
+        alert.addButton(withTitle: String(localized: "Allow"))
         let allowed = alert.runModal() == .alertSecondButtonReturn
         HotkeyLog.write("link confirmation \(allowed ? "allowed" : "refused"): \(what)")
         return allowed
@@ -251,26 +252,26 @@ final class CommandRouter {
         if !SnapModule.isEnabled {
             if WindowModules.shared.runState(.snap) == .paused {
                 let name = WindowModules.shared.runningCompetitor(for: .snap)?.localizedName ?? "Rectangle"
-                return "Snap is paused while \(name) is running."
+                return String(localized: "Snap is paused while \(name) is running.")
             }
-            return "Snap is off. Turn it on in Settings › Modules."
+            return String(localized: "Snap is off. Turn it on in Settings › Modules.")
         }
         if !WindowAX.isTrusted {
-            return "Snap needs Accessibility permission; AltSpace could not move the window."
+            return String(localized: "Snap needs Accessibility permission; AltSpace could not move the window.")
         }
         if WindowAX.frontWindow() == nil {
-            return "Snap found no window in front to move."
+            return String(localized: "Snap found no window in front to move.")
         }
         return nil
     }
 
     private func snap(_ argument: String) {
         guard !argument.isEmpty else {
-            snapProblem("altspace://snap needs an action — try altspace://snap/left-half.")
+            snapProblem(String(localized: "altspace://snap needs an action — try altspace://snap/left-half."))
             return
         }
         guard let action = SnapAction.linkName(argument) else {
-            snapProblem("No Snap action named “\(argument)”. Try left-half, top-right, maximize…")
+            snapProblem(String(localized: "No Snap action named “\(argument)”. Try left-half, top-right, maximize…"))
             return
         }
         if let reason = snapBlockedReason() { snapProblem(reason); return }
@@ -279,7 +280,7 @@ final class CommandRouter {
 
     private func snapPreset(_ argument: String) {
         guard !argument.isEmpty else {
-            snapProblem("altspace://snap-preset needs a preset id or name.")
+            snapProblem(String(localized: "altspace://snap-preset needs a preset id or name."))
             return
         }
         let preset = SnapModule.preset(matching: argument)
@@ -293,16 +294,16 @@ final class CommandRouter {
                 SnapModule.perform(action)
                 return
             }
-            snapProblem("No Snap preset named “\(argument)”.")
+            snapProblem(String(localized: "No Snap preset named “\(argument)”."))
             return
         }
         guard preset.enabled else {
-            snapProblem("The Snap preset “\(preset.name)” is turned off.")
+            snapProblem(String(localized: "The Snap preset “\(preset.name)” is turned off."))
             return
         }
         if let reason = snapBlockedReason() { snapProblem(reason); return }
         if !SnapModule.performPreset(id: preset.id) {
-            snapProblem("The Snap preset “\(preset.name)” has no shape to apply.")
+            snapProblem(String(localized: "The Snap preset “\(preset.name)” has no shape to apply."))
         }
     }
 
@@ -312,9 +313,14 @@ final class CommandRouter {
         if let number = Int(argument), let space = model.spaces.first(where: { $0.number == number }) {
             return space
         }
+        // The shown name ("Mesa 3" in Portuguese) and the API's English default ("Desktop 3")
+        // both address an unnamed Space.
         let name = argument.lowercased()
-        return model.spaces.first { store.name(for: $0).lowercased() == name }
-            ?? model.spaces.first { store.name(for: $0).lowercased().hasPrefix(name) }
+        func names(_ space: SpaceRef) -> [String] {
+            [store.name(for: space).lowercased(), store.apiName(for: space).lowercased()]
+        }
+        return model.spaces.first { names($0).contains(name) }
+            ?? model.spaces.first { names($0).contains { $0.hasPrefix(name) } }
     }
 
     private func moveWindow(_ argument: String, pid: Int32? = nil, title: String? = nil, follow: Bool = false) {

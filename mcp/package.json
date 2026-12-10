@@ -1,7 +1,7 @@
 {
   "name": "altspace-mcp",
   "version": "0.1.0",
-  "description": "Servidor MCP para o AltSpace: listar, trocar e renomear Spaces do macOS e mover janelas entre eles, de qualquer cliente MCP.",
+  "description": "MCP server for AltSpace: list, switch and rename macOS Spaces and move windows between them from any MCP client.",
   "mcpName": "app.altspace/altspace",
   "type": "module",
   "bin": {

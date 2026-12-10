@@ -166,7 +166,7 @@ enum EnvironmentPlatform {
     /// it. Completion on main with an error text, nil on success.
     static func launch(_ app: LaunchApp, activate: Bool, completion: @escaping (String?) -> Void) {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else {
-            completion("\(app.name) is not installed")
+            completion(String(localized: "\(app.name) is not installed"))
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()

@@ -118,8 +118,8 @@ private struct SwitcherHeader: View {
     private var countText: String {
         let count = session.entries.count
         switch session.trigger {
-        case .apps where session.expandedPID == nil: return count == 1 ? "1 app" : "\(count) apps"
-        default: return count == 1 ? "1 window" : "\(count) windows"
+        case .apps where session.expandedPID == nil: return String(localized: "\(count) apps")
+        default: return String(localized: "\(count) windows")
         }
     }
 }
@@ -132,7 +132,7 @@ private struct SearchPill: View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(style.type.font(11, .semibold))
-            Text(query.isEmpty ? "Type to filter" : query)
+            Text(query.isEmpty ? String(localized: "Type to filter") : query)
                 .font(style.type.font(13, query.isEmpty ? .regular : .semibold))
                 .lineLimit(1)
         }
@@ -200,7 +200,7 @@ private struct Hint: View {
                 .padding(.horizontal, 4)
                 .frame(minWidth: 18, minHeight: 18)
                 .background(style.controlFill, in: RoundedRectangle(cornerRadius: style.radius(4), style: .continuous))
-            Text(text)
+            Text(loc(text))
                 .font(style.type.font(11.5, .semibold))
                 .foregroundStyle(style.primaryText.opacity(0.90))
         }
@@ -282,7 +282,7 @@ private struct EmptyState: View {
             Image(systemName: query.isEmpty ? "macwindow" : "magnifyingglass")
                 .font(.system(size: style.scaled(24), weight: .light))
                 .foregroundStyle(style.secondaryText)
-            Text(query.isEmpty ? "No windows to switch to" : "Nothing matches “\(query)”")
+            Text(query.isEmpty ? String(localized: "No windows to switch to") : String(localized: "Nothing matches “\(query)”"))
                 .font(style.type.font(14, .medium))
                 .foregroundStyle(style.primaryText)
             if !query.isEmpty {
@@ -391,7 +391,7 @@ private struct HoverButtons: View {
             } action: { frame in
                 session.hitFrames[key] = frame
             }
-            .accessibilityLabel(symbol == "xmark" ? "Close window" : "Minimize window")
+            .accessibilityLabel(symbol == "xmark" ? String(localized: "Close window") : String(localized: "Minimize window"))
     }
 }
 
@@ -411,10 +411,10 @@ private func switcherLocation(_ entry: SwitcherEntry, session: SwitcherSession, 
     }
     if let uuid = window.displayUUID, uuid != session.panelDisplayUUID,
        let index = session.snapshot.displays.firstIndex(where: { $0.uuid == uuid }) {
-        parts.append("Display \(index + 1)")
+        parts.append(String(localized: "Display \(index + 1)"))
     }
     if repeatsApp { parts.append(entry.appName) }
-    if let ordinal { parts.append("window \(ordinal)") }
+    if let ordinal { parts.append(String(localized: "window \(ordinal)")) }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
@@ -743,7 +743,7 @@ private struct BadgeView: View {
         switch badge {
         case .windowCount(let count):
             if inline || !compact {
-                Text(count == 1 ? "1 window" : "\(count) windows")
+                Text(String(localized: "\(count) windows"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
                     .padding(.horizontal, 6)

@@ -38,10 +38,10 @@ enum MissionControlSnap {
     /// What the footer says about the layers while `layer` is active.
     static func hint(for layer: Layer) -> String {
         switch layer {
-        case .edges: return "⌥ thirds · ⌃ sixths · ⌥⌃ eighths"
-        case .thirds: return "⌥ thirds · add ⌃ for eighths"
-        case .sixths: return "⌃ sixths · add ⌥ for eighths"
-        case .eighths: return "⌥⌃ eighths"
+        case .edges: return String(localized: "⌥ thirds · ⌃ sixths · ⌥⌃ eighths")
+        case .thirds: return String(localized: "⌥ thirds · add ⌃ for eighths")
+        case .sixths: return String(localized: "⌃ sixths · add ⌥ for eighths")
+        case .eighths: return String(localized: "⌥⌃ eighths")
         }
     }
 

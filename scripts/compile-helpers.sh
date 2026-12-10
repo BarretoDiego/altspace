@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Compiles the QA helper sources into the QA directory (default /tmp/altspace-qa).
 # No packages are downloaded or installed: these small Swift files from scripts/ plus the
 # existing tools/sendkey.swift are compiled with the system Swift toolchain.

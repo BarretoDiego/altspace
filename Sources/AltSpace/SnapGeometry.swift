@@ -21,6 +21,7 @@ enum SnapAction: String, CaseIterable, Codable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The raw value is the English name and the catalog key: show it with `loc(group.rawValue)`.
     enum Group: String, CaseIterable {
         case halves = "Halves"
         case corners = "Corners"
@@ -48,6 +49,8 @@ enum SnapAction: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    /// English name, also the catalog key (`resources/Localization/modules.json`): selftests and
+    /// `displayTitle(portrait:)` compare and compose it, so screens show it with `loc(title)`.
     var title: String {
         switch self {
         case .leftHalf: return "Left Half"
@@ -752,6 +755,7 @@ struct SnapZone: Equatable {
 extension SnapAction {
     /// The name of the tile where it actually lands: on a portrait screen thirds stack and sixths
     /// and eighths become two columns, so "Top Center Sixth" is drawn at the top right.
+    /// English, like `title` (every combination is in the catalog); shown with `loc(_:)`.
     func displayTitle(portrait: Bool) -> String {
         guard portrait, let tile = portraitTile else { return title }
         switch group {

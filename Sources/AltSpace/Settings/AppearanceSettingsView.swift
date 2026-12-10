@@ -51,7 +51,7 @@ struct AppearanceSettingsView: View {
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 10) {
-            Text(title)
+            Text(loc(title))
                 .font(Design.Typeface.body)
             Spacer(minLength: 8)
             content()
@@ -75,9 +75,10 @@ struct AppearanceSettingsView: View {
             SettingsDivider()
 
             HStack(spacing: 10) {
+                let preset = loc(AppearancePresets.title(store.appearance.basePreset))
                 Text(store.appearance.matchesBasePreset
-                     ? "Using \(AppearancePresets.title(store.appearance.basePreset))."
-                     : "Based on \(AppearancePresets.title(store.appearance.basePreset)), modified.")
+                     ? String(localized: "Using \(preset).")
+                     : String(localized: "Based on \(preset), modified."))
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -95,7 +96,7 @@ struct AppearanceSettingsView: View {
         return group("Colors") {
             row("Appearance") {
                 Picker("Appearance", selection: $store.appearance.colorScheme) {
-                    ForEach(AppearanceColorScheme.allCases) { Text($0.title).tag($0) }
+                    ForEach(AppearanceColorScheme.allCases) { Text(loc($0.title)).tag($0) }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -187,7 +188,7 @@ struct AppearanceSettingsView: View {
             LabeledSlider("Spring bounciness", value: $store.appearance.motion.bounciness,
                           range: MotionSettings.ranges.bounce, format: .percent)
             SettingsPickerRow("Space change", selection: $store.appearance.motion.spaceTransition) {
-                ForEach(SpaceTransitionStyle.allCases) { Text($0.title).tag($0) }
+                ForEach(SpaceTransitionStyle.allCases) { Text(loc($0.title)).tag($0) }
             }
             toggle("Follow Reduce Motion", $store.appearance.motion.honorReduceMotion)
             toggle("Go opaque with Reduce Transparency", $store.appearance.motion.reduceTransparencyFallback)
@@ -203,7 +204,7 @@ struct AppearanceSettingsView: View {
         @Bindable var store = store
         return group("Per Surface") {
             Picker("Surface", selection: $surface) {
-                ForEach(AppearanceSurface.allCases) { Text($0.title).tag($0) }
+                ForEach(AppearanceSurface.allCases) { Text(loc($0.title)).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -211,7 +212,7 @@ struct AppearanceSettingsView: View {
             SurfaceOverrideEditor(surface: surface)
 
             if store.appearance.overrides[surface] != nil {
-                SoftButton(title: "Use Global Settings for \(surface.title)") { store.clearOverride(surface) }
+                SoftButton(title: String(localized: "Use Global Settings for \(loc(surface.title))")) { store.clearOverride(surface) }
             }
 
             note("Each overlay inherits the settings above unless you customize it here.")
@@ -251,13 +252,13 @@ struct AppearanceSettingsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose an AltSpace theme (.json)"
+        panel.message = String(localized: "Choose an AltSpace theme (.json)")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try store.importTheme(from: url)
-            message = "Imported \(url.lastPathComponent)."
+            message = String(localized: "Imported \(url.lastPathComponent).")
         } catch {
-            message = store.lastError ?? "Could not import \(url.lastPathComponent)."
+            message = store.lastError ?? String(localized: "Could not import \(url.lastPathComponent).")
         }
     }
 
@@ -268,9 +269,9 @@ struct AppearanceSettingsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try store.export(to: url)
-            message = "Exported to \(url.lastPathComponent)."
+            message = String(localized: "Exported to \(url.lastPathComponent).")
         } catch {
-            message = "Could not export: \(error.localizedDescription)"
+            message = String(localized: "Could not export: \(error.localizedDescription)")
         }
     }
 
@@ -289,6 +290,7 @@ private struct PresetTile: View {
 
     var body: some View {
         let appearance = AppearancePresets.appearance(for: preset)
+        let title = loc(AppearancePresets.title(preset))
         let screen = AppearanceScreen.reference
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
@@ -304,10 +306,10 @@ private struct PresetTile: View {
                         .strokeBorder(isSelected ? Color.accentColor : SettingsPalette.cardStroke,
                                       lineWidth: isSelected ? 2.5 : 1)
                 )
-                Text(AppearancePresets.title(preset))
+                Text(title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
-                Text(AppearancePresets.summary(preset))
+                Text(loc(AppearancePresets.summary(preset)))
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .lineLimit(2)
@@ -316,8 +318,8 @@ private struct PresetTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(AppearancePresets.title(preset)) theme")
-        .accessibilityHint(AppearancePresets.summary(preset))
+        .accessibilityLabel(String(localized: "\(title) theme"))
+        .accessibilityHint(loc(AppearancePresets.summary(preset)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -329,7 +331,7 @@ private struct TranslucencyControls: View {
 
     var body: some View {
         SettingsPickerRow("Material", selection: $value.material) {
-            ForEach(AppearanceMaterial.allCases) { Text($0.title).tag($0) }
+            ForEach(AppearanceMaterial.allCases) { Text(loc($0.title)).tag($0) }
         }
         SettingsToggleRow("Blur the background", isOn: $value.backgroundBlur)
         LabeledSlider("Panel opacity", value: $value.panelOpacity,
@@ -345,7 +347,7 @@ private struct TintControls: View {
 
     var body: some View {
         SettingsPickerRow("Surface tint", selection: $value.source) {
-            ForEach(TintSource.allCases) { Text($0.title).tag($0) }
+            ForEach(TintSource.allCases) { Text(loc($0.title)).tag($0) }
         }
         if value.source == .custom {
             HStack {
@@ -369,7 +371,7 @@ private struct SizeControls: View {
 
     var body: some View {
         SettingsPickerRow("Card size", selection: $value.cardSize, segmented: true) {
-            ForEach(CardSize.allCases) { Text($0.title).tag($0) }
+            ForEach(CardSize.allCases) { Text(loc($0.title)).tag($0) }
         }
         LabeledSlider("Card fine-tune", value: $value.cardScale, range: SizeSettings.ranges.card, format: .multiplier)
         LabeledSlider("Thumbnails (switcher, Exposé)", value: $value.thumbnailScale,
@@ -410,7 +412,7 @@ private struct SurfaceOverrideEditor: View {
                 store.appearance.overrides[surface] = override.isEmpty ? nil : override
             }
         )
-        SettingsToggleRow("\(title) for \(surface.title)", isOn: enabled)
+        SettingsToggleRow(String(localized: "\(loc(title)) for \(loc(surface.title))"), isOn: enabled)
         if enabled.wrappedValue {
             content(Binding<T>(
                 get: { store.appearance.overrides[surface]?[keyPath: path] ?? store.appearance[keyPath: global] },
@@ -442,14 +444,15 @@ struct LabeledSlider: View {
     var body: some View {
         // A fixed label column, so every slider in a card starts and ends at the same x.
         HStack(spacing: 10) {
-            Text(title)
+            Text(loc(title))
                 .font(Design.Typeface.body)
                 .lineLimit(2)
+                .minimumScaleFactor(0.9)
                 .frame(width: 168, alignment: .leading)
                 .accessibilityHidden(true)
             Slider(value: $value, in: range)
                 .frame(minWidth: 120)
-                .accessibilityLabel(title)
+                .accessibilityLabel(loc(title))
                 .accessibilityValue(formatted)
             Text(formatted)
                 .font(Design.Typeface.label)
@@ -463,8 +466,8 @@ struct LabeledSlider: View {
     private var formatted: String {
         switch format {
         case .percent: return "\(Int((value * 100).rounded()))%"
-        case .multiplier: return String(format: "%.2f×", value)
-        case .points: return String(format: "%.1f pt", value)
+        case .multiplier: return value.formatted(.number.precision(.fractionLength(2))) + "×"
+        case .points: return value.formatted(.number.precision(.fractionLength(1))) + " pt"
         }
     }
 }
@@ -485,11 +488,12 @@ struct AppearancePreviewBar: View {
                 Button {
                     withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
                 } label: {
-                    Label(expanded ? "Hide" : "Show", systemImage: expanded ? "chevron.up" : "chevron.down")
+                    Label(expanded ? String(localized: "Hide") : String(localized: "Show"),
+                          systemImage: expanded ? "chevron.up" : "chevron.down")
                         .labelStyle(.titleAndIcon)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(expanded ? "Hide live preview" : "Show live preview")
+                .accessibilityLabel(expanded ? String(localized: "Hide live preview") : String(localized: "Show live preview"))
             }
             if expanded {
                 AppearancePreviewStage(overview: store.surface(.overview),
@@ -528,23 +532,23 @@ struct SettingsPickerRow<Value: Hashable, Options: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(title)
+            Text(loc(title))
                 .font(Design.Typeface.body)
                 .accessibilityHidden(true)
             Spacer(minLength: 8)
             picker
                 .labelsHidden()
                 .fixedSize()
-                .accessibilityLabel(title)
+                .accessibilityLabel(loc(title))
         }
     }
 
     @ViewBuilder
     private var picker: some View {
         if segmented {
-            Picker(title, selection: $selection) { options }.pickerStyle(.segmented)
+            Picker(loc(title), selection: $selection) { options }.pickerStyle(.segmented)
         } else {
-            Picker(title, selection: $selection) { options }.pickerStyle(.menu)
+            Picker(loc(title), selection: $selection) { options }.pickerStyle(.menu)
         }
     }
 }

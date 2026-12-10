@@ -44,7 +44,7 @@ struct EnvironmentsSettingsView: View {
                 DuplicatesBanner(group: group) { keep in
                     let moved = manager.mergeDuplicates(keeping: keep.id)
                     if selection != keep.id { selection = nil }
-                    show("Kept “\(keep.name)”; \(moved) duplicate\(moved == 1 ? "" : "s") moved to the “superseded” folder (nothing was deleted).")
+                    show(String(localized: "Kept “\(keep.name)”; \(moved) duplicates moved to the “superseded” folder (nothing was deleted)."))
                 }
             }
 
@@ -55,7 +55,7 @@ struct EnvironmentsSettingsView: View {
                     updated.applyMode = mode
                     updated.icon = Self.icon(forName: name) ?? updated.icon
                     manager.save(updated)
-                    show("“\(name)” is set to “\(mode.label.lowercased())”.")
+                    show(String(localized: "“\(name)” is set to “\(mode.label.lowercased())”."))
                 }
             }
 
@@ -107,7 +107,7 @@ struct EnvironmentsSettingsView: View {
                              manager.markActive(id: environment.id)
                              capture = nil
                              selection = environment.id
-                             show("Saved “\(environment.name)”.")
+                             show(String(localized: "Saved “\(environment.name)”."))
                          },
                          onCancel: { capture = nil })
         }
@@ -154,7 +154,7 @@ struct EnvironmentsSettingsView: View {
         Menu {
             Button("Import Old Layout Snapshots") {
                 let count = manager.importOldLayouts()
-                show(count == 0 ? "No new layout snapshots to import." : "Imported \(count) layout snapshot(s).")
+                show(count == 0 ? String(localized: "No new layout snapshots to import.") : String(localized: "Imported \(count) layout snapshots."))
             }
         } label: {
             Label("More", systemImage: "ellipsis.circle")
@@ -213,7 +213,7 @@ struct EnvironmentsSettingsView: View {
 
     private func apply(_ id: String) {
         guard manager.applyingID == nil else { return }
-        show("Applying…")
+        show(String(localized: "Applying…"))
         manager.apply(id: id, trigger: .manual("settings")) { report in
             show(report.summary)
         }
@@ -222,27 +222,28 @@ struct EnvironmentsSettingsView: View {
     private func save() {
         guard let draft else { return }
         manager.save(draft)
-        show("Saved changes to “\(draft.name)”.")
+        show(String(localized: "Saved changes to “\(draft.name)”."))
     }
 
     private func update() {
         guard let id = selection, let updated = manager.updateFromCurrent(id: id) else { return }
         draft = updated
-        show("“\(updated.name)” now matches the current setup (\(updated.windowCount) windows).")
+        let windows = String(localized: "\(updated.windowCount) windows")
+        show(String(localized: "“\(updated.name)” now matches the current setup (\(windows))."))
     }
 
     private func duplicate() {
         guard let id = selection, let copy = manager.duplicate(id: id) else { return }
         selection = copy.id
-        show("Duplicated as “\(copy.name)”.")
+        show(String(localized: "Duplicated as “\(copy.name)”."))
     }
 
     private func delete() {
         guard let id = selection else { return }
-        let name = manager.environment(id)?.name ?? "environment"
+        let name = manager.environment(id)?.name ?? String(localized: "environment")
         selection = nil
         manager.delete(id: id)
-        show("Deleted “\(name)”.")
+        show(String(localized: "Deleted “\(name)”."))
     }
 
     private func export() {
@@ -250,11 +251,11 @@ struct EnvironmentsSettingsView: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "\(environment.name).altspace-environment.json"
-        panel.message = "Export “\(environment.name)” to use it on another Mac."
+        panel.message = String(localized: "Export “\(environment.name)” to use it on another Mac.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try manager.exportEnvironment(id: id, to: url)
-            show("Exported to \(url.lastPathComponent).")
+            show(String(localized: "Exported to \(url.lastPathComponent)."))
         } catch {
             show(error.localizedDescription)
         }
@@ -264,12 +265,12 @@ struct EnvironmentsSettingsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose an exported AltSpace environment."
+        panel.message = String(localized: "Choose an exported AltSpace environment.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let imported = try manager.importEnvironment(from: url)
             selection = imported.id
-            show("Imported “\(imported.name)”.")
+            show(String(localized: "Imported “\(imported.name)”."))
         } catch {
             show(error.localizedDescription)
         }
@@ -284,11 +285,11 @@ private struct MatchBadge: View {
 
     var body: some View {
         let (text, color): (String, Color) = {
-            if isActive { return ("Active", SettingsPalette.green) }
+            if isActive { return (String(localized: "Active"), SettingsPalette.green) }
             switch quality {
             case .exact, .sameDisplays, .sameModels: return (quality.shortLabel, SettingsPalette.blue)
-            case .partial: return ("Partial", SettingsPalette.orange)
-            case .none: return ("Not connected", SettingsPalette.secondaryText)
+            case .partial: return (String(localized: "Partial"), SettingsPalette.orange)
+            case .none: return (String(localized: "Not connected"), SettingsPalette.secondaryText)
             }
         }()
         Text(text)
@@ -297,7 +298,7 @@ private struct MatchBadge: View {
             .padding(.vertical, 2)
             .foregroundStyle(color)
             .background(Capsule().fill(color.opacity(0.14)))
-            .accessibilityLabel(isActive ? "Active, \(quality.label)" : quality.label)
+            .accessibilityLabel(isActive ? String(localized: "Active, \(quality.label)") : quality.label)
             .help(quality.label)
     }
 }
@@ -328,7 +329,7 @@ private struct EnvironmentRow: View {
                             ModeBadge(mode: environment.applyMode)
                             if environment.enforcement.enabled {
                                 StateBadge(text: "Kept", symbol: "lock", color: SettingsPalette.primaryText,
-                                           help: "While active, windows that drift are put back (\(environment.enforcement.userMove.label.lowercased()))")
+                                           help: String(localized: "While active, windows that drift are put back (\(environment.enforcement.userMove.label.lowercased()))"))
                             }
                         }
                         Text(summary)
@@ -345,8 +346,9 @@ private struct EnvironmentRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(environment.name), \(match.quality.label)\(isActive ? ", active" : "")")
-            .accessibilityHint(isSelected ? "Hides the editor" : "Shows the editor")
+            .accessibilityLabel(isActive ? String(localized: "\(environment.name), \(match.quality.label), active")
+                                : "\(environment.name), \(match.quality.label)")
+            .accessibilityHint(isSelected ? String(localized: "Hides the editor") : String(localized: "Shows the editor"))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
             if isApplying {
@@ -362,8 +364,9 @@ private struct EnvironmentRow: View {
     }
 
     private var summary: String {
-        let monitors = environment.displays.count == 1 ? "1 monitor" : "\(environment.displays.count) monitors"
-        let parts = [monitors, "\(environment.spaceCount) Spaces", "\(environment.windowCount) windows"]
+        let parts = [String(localized: "\(environment.displays.count) monitors"),
+                     String(localized: "\(environment.spaceCount) Spaces"),
+                     String(localized: "\(environment.windowCount) windows")]
         return parts.joined(separator: " · ")
     }
 }
@@ -375,15 +378,15 @@ private struct StateBadge: View {
     let help: String
 
     var body: some View {
-        Label(text, systemImage: symbol)
+        Label(loc(text), systemImage: symbol)
             .labelStyle(.titleAndIcon)
             .font(Design.Typeface.caps)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .foregroundStyle(color)
             .background(Capsule().fill(color.opacity(0.14)))
-            .help(help)
-            .accessibilityLabel(help)
+            .help(loc(help))
+            .accessibilityLabel(loc(help))
     }
 }
 
@@ -409,15 +412,16 @@ private struct DuplicatesBanner: View {
 
     var body: some View {
         let keep = group.first { $0.id == keepID } ?? Self.suggested(group)
+        let names = group.map(\.name).joined(separator: ", ")
         VStack(alignment: .leading, spacing: 8) {
-            Label("\(group.map(\.name).joined(separator: ", ")) are for the same monitors.", systemImage: "square.on.square")
+            Label("\(names) are for the same monitors.", systemImage: "square.on.square")
                 .font(Design.Typeface.emphasis)
                 .fixedSize(horizontal: false, vertical: true)
             SettingsFootnote("Keep one; the others move to the “superseded” folder next to your environments (nothing is deleted, and moving a file back restores it).")
             HStack(spacing: 8) {
                 Picker("Keep", selection: Binding(get: { keep.id }, set: { keepID = $0 })) {
                     ForEach(group) { environment in
-                        Text("\(environment.name) — \(environment.windowCount) windows").tag(environment.id)
+                        Text(verbatim: "\(environment.name) — \(String(localized: "\(environment.windowCount) windows"))").tag(environment.id)
                     }
                 }
                 .fixedSize()
@@ -449,7 +453,9 @@ private struct NameSetupBanner: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("“\(environment.name)” came from an old layout snapshot\(remaining > 1 ? " (1 of \(remaining))" : ""). Name it and choose when it applies.",
+            Label(remaining > 1
+                    ? String(localized: "“\(environment.name)” came from an old layout snapshot (1 of \(remaining)). Name it and choose when it applies.")
+                    : String(localized: "“\(environment.name)” came from an old layout snapshot. Name it and choose when it applies."),
                   systemImage: "tag")
                 .font(Design.Typeface.emphasis)
                 .fixedSize(horizontal: false, vertical: true)
@@ -459,8 +465,8 @@ private struct NameSetupBanner: View {
                 TextField("Name", text: $name, prompt: Text("Home, Work…"))
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 180)
-                Button("Home") { name = "Home" }
-                Button("Work") { name = "Work" }
+                Button("Home") { name = String(localized: "Home") }
+                Button("Work") { name = String(localized: "Work") }
                 Picker("When these monitors connect", selection: $mode) {
                     ForEach(AutoApplyMode.allCases) { Text($0.label).tag($0) }
                 }
@@ -499,8 +505,8 @@ private struct SuggestionBanner: View {
     }
 
     private var acceptTitle: String {
-        if case .update = suggestion.kind { return "Update" }
-        return "Apply"
+        if case .update = suggestion.kind { return String(localized: "Update") }
+        return String(localized: "Apply")
     }
 }
 
@@ -553,8 +559,8 @@ struct EnvironmentMonitorDiagram: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel(displays.isEmpty ? "No monitors"
-                            : displays.map { "\($0.name), \($0.resolutionLabel)\($0.isMain ? ", main" : "")" }.joined(separator: "; "))
+        .accessibilityLabel(displays.isEmpty ? String(localized: "No monitors")
+                            : displays.map { $0.isMain ? String(localized: "\($0.name), \($0.resolutionLabel), main") : "\($0.name), \($0.resolutionLabel)" }.joined(separator: "; "))
     }
 
     static func union(_ displays: [DisplayDescriptor]) -> CGRect? {
@@ -589,7 +595,7 @@ private struct SpaceLayoutDiagram: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel(windows.isEmpty ? "No windows" : windows.map(\.appName).joined(separator: ", "))
+        .accessibilityLabel(windows.isEmpty ? String(localized: "No windows") : windows.map(\.appName).joined(separator: ", "))
     }
 }
 
@@ -683,7 +689,7 @@ private struct EnvironmentDetailView: View {
     @ViewBuilder
     private var actionButtons: some View {
         Button(action: onApply) {
-            Label(isApplying ? "Applying…" : "Apply Now", systemImage: "play.fill")
+            Label(isApplying ? String(localized: "Applying…") : String(localized: "Apply Now"), systemImage: "play.fill")
         }
         .buttonStyle(.borderedProminent)
         Button { confirmUpdate = true } label: {
@@ -750,9 +756,9 @@ private struct EnvironmentDetailView: View {
             ForEach(environment.displays) { display in
                 let d = display.descriptor
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(d.name + (d.isMain ? " (main)" : "") + (d.isBuiltin ? " · built-in" : ""))
+                    Text(verbatim: Self.displayTitle(d))
                         .font(Design.Typeface.emphasis)
-                    Text("\(d.resolutionLabel) · \(d.scale == 2 ? "Retina" : "\(d.scale)x")\(d.approximate ? " · estimated from an old layout" : "")\(match.mapping[d.uuid] == nil ? " · not connected" : "")")
+                    Text(verbatim: Self.displayDetail(d, connected: match.mapping[d.uuid] != nil))
                         .font(Design.Typeface.label)
                         .foregroundStyle(SettingsPalette.secondaryText)
                 }
@@ -772,11 +778,24 @@ private struct EnvironmentDetailView: View {
                     }
                     .padding(.top, 6)
                 } label: {
-                    Text("\(display.descriptor.name) — \(display.spaces.count) Spaces, \(display.windowCount) windows")
+                    Text(verbatim: "\(display.descriptor.name) — \(String(localized: "\(display.spaces.count) Spaces")), \(String(localized: "\(display.windowCount) windows"))")
                         .font(Design.Typeface.emphasis)
                 }
             }
         }
+    }
+}
+
+extension EnvironmentDetailView {
+    static func displayTitle(_ d: DisplayDescriptor) -> String {
+        d.name + (d.isMain ? " " + String(localized: "(main)") : "") + (d.isBuiltin ? " · " + String(localized: "built-in") : "")
+    }
+
+    static func displayDetail(_ d: DisplayDescriptor, connected: Bool) -> String {
+        var parts = [d.resolutionLabel, d.scale == 2 ? "Retina" : "\(d.scale)x"]
+        if d.approximate { parts.append(String(localized: "estimated from an old layout")) }
+        if !connected { parts.append(String(localized: "not connected")) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -786,7 +805,7 @@ private struct DetailHeading: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(.system(size: 13, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
     }
@@ -875,13 +894,13 @@ private struct WindowPlacementRow: View {
     }
 
     private var subtitle: String {
-        let title = window.title.isEmpty ? "untitled" : "“\(window.title)”"
+        let title = window.title.isEmpty ? String(localized: "untitled") : "“\(window.title)”"
         if let slot = window.snapSlot { return "\(title) · \(Self.slotLabel(slot))" }
         return "\(title) · \(Int(window.frame.width))×\(Int(window.frame.height))"
     }
 
     static func slotLabel(_ slot: String) -> String {
-        SnapAction(rawValue: slot)?.title ?? slot
+        SnapAction(rawValue: slot).map { loc($0.title) } ?? slot
     }
 }
 
@@ -1040,7 +1059,7 @@ private struct CaptureSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Save Current Setup").font(Design.Typeface.title)
-            TextField("Name (Casa, Trabalho…)", text: $name)
+            TextField("Name (Home, Work…)", text: $name)
                 .textFieldStyle(.roundedBorder)
 
             ScrollView {
@@ -1050,7 +1069,7 @@ private struct CaptureSheet: View {
                             EnvironmentMonitorDiagram(displays: allDisplays, highlighted: includedDisplays)
                                 .frame(height: 70)
                             ForEach(allDisplays) { display in
-                                Toggle("\(display.name) — \(display.resolutionLabel)", isOn: displayBinding(display.uuid))
+                                Toggle(isOn: displayBinding(display.uuid)) { Text(verbatim: "\(display.name) — \(display.resolutionLabel)") }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1082,13 +1101,13 @@ private struct CaptureSheet: View {
                         SettingsGroup("Preview") { SettingsCard {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(preview.displays) { display in
-                                    Text("\(display.descriptor.name): \(display.spaces.count) Spaces, \(display.windowCount) windows")
+                                    Text(verbatim: "\(display.descriptor.name): \(String(localized: "\(display.spaces.count) Spaces")), \(String(localized: "\(display.windowCount) windows"))")
                                         .font(Design.Typeface.body)
                                     ForEach(display.spaces.filter { !$0.windows.isEmpty }) { space in
                                         HStack(alignment: .top, spacing: 8) {
                                             SpaceLayoutDiagram(display: display.descriptor, windows: space.windows)
                                                 .frame(width: 72, height: 44)
-                                            Text("\(space.name ?? "Desktop \(space.position)"): " + space.windows.map(\.appName).joined(separator: ", "))
+                                            Text(verbatim: "\(space.name ?? String(localized: "Desktop \(space.position)")): " + space.windows.map(\.appName).joined(separator: ", "))
                                                 .font(Design.Typeface.label)
                                                 .foregroundStyle(SettingsPalette.secondaryText)
                                                 .fixedSize(horizontal: false, vertical: true)
@@ -1175,10 +1194,10 @@ private struct ApplyReportView: View {
                                 .foregroundStyle(color(item.outcome))
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text("\(item.appName)\(item.title.isEmpty ? "" : " — \(item.title)")")
+                                Text(verbatim: "\(item.appName)\(item.title.isEmpty ? "" : " — \(item.title)")")
                                     .font(Design.Typeface.label)
                                     .lineLimit(1)
-                                Text("\(item.spaceLabel) · \(item.outcome.label)")
+                                Text(verbatim: "\(item.spaceLabel) · \(item.outcome.label)")
                                     .font(Design.Typeface.label)
                                     .foregroundStyle(SettingsPalette.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1190,13 +1209,28 @@ private struct ApplyReportView: View {
                 .padding(.top, 4)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Last apply: \(report.name) (\(report.trigger))").font(Design.Typeface.emphasis)
+                    Text("Last apply: \(report.name) (\(Self.triggerLabel(report.trigger)))").font(Design.Typeface.emphasis)
                     Text(report.summary)
                         .font(Design.Typeface.label)
                         .foregroundStyle(report.error == nil ? SettingsPalette.secondaryText : SettingsPalette.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    /// The apply trigger's reason is an identifier ("menu", "displays changed"); this is its name.
+    static func triggerLabel(_ reason: String) -> String {
+        switch reason {
+        case "menu": return String(localized: "from the menu")
+        case "settings": return String(localized: "from Settings")
+        case "url": return String(localized: "from a link")
+        case "notification": return String(localized: "from a notification")
+        case "suggestion": return String(localized: "suggested")
+        case "launch": return String(localized: "at launch")
+        case "displays changed": return String(localized: "monitors changed")
+        case "woke up": return String(localized: "after waking")
+        default: return reason
         }
     }
 

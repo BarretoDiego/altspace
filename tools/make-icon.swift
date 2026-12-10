@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Draws the AltSpace app icon at 1024×1024 and writes it as PNG.
 //   swift tools/make-icon.swift out.png
 // Design: a dark squircle holding a 2×2 grid of frosted desktop cards; the front card glows

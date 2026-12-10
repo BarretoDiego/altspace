@@ -66,19 +66,14 @@ enum NativeTiling {
     /// One sentence for the Windows page, or nil when macOS tiling leaves every drag to Snap.
     static func snapNotice(for state: State) -> String? {
         var left: [String] = []
-        if state.edgeTiling { left.append("the side edges and corners") }
-        if state.topFill || state.topDragMissionControl { left.append("the top edge") }
-        if state.optionAccelerator { left.append("⌥-dragging") }
+        if state.edgeTiling { left.append(String(localized: "the side edges and corners")) }
+        if state.topFill || state.topDragMissionControl { left.append(String(localized: "the top edge")) }
+        if state.optionAccelerator { left.append(String(localized: "⌥-dragging")) }
         guard !left.isEmpty else { return nil }
-        let list: String
-        switch left.count {
-        case 1: list = left[0]
-        case 2: list = "\(left[0]) and \(left[1])"
-        default: list = left.dropLast().joined(separator: ", ") + " and " + left[left.count - 1]
-        }
-        return "macOS window tiling is on, so Snap leaves \(list) to macOS. Keyboard shortcuts still work. "
-            + "To use Snap’s areas there, let AltSpace take over “Window tiling and drag to top” in Settings › Modules, "
-            + "or turn tiling off in System Settings › Desktop & Dock."
+        let formatter = ListFormatter()
+        formatter.locale = Locale(identifier: AppLanguage.loaded)
+        let list = formatter.string(from: left) ?? left.joined(separator: ", ")
+        return String(localized: "macOS window tiling is on, so Snap leaves \(list) to macOS. Keyboard shortcuts still work. To use Snap’s areas there, let AltSpace take over “Window tiling and drag to top” in Settings › Modules, or turn tiling off in System Settings › Desktop & Dock.")
     }
 }
 

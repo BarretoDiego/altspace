@@ -88,7 +88,8 @@ struct IconView: View {
     }
 }
 
-/// A pressed-style control that always pairs one symbol with one verb.
+/// A pressed-style control that always pairs one symbol with one verb. `label` is English source
+/// text, shown through `loc`.
 struct IconButton: View {
     let icon: Icon
     let label: String
@@ -100,7 +101,7 @@ struct IconButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 IconView(icon, size: 11, color: tint)
-                Text(label)
+                Text(loc(label))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(tint)
             }
@@ -110,6 +111,6 @@ struct IconButton: View {
             .glassSurface(radius: 7, tint: tint.opacity(0.10), interactive: true)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(label))
+        .accessibilityLabel(Text(loc(label)))
     }
 }

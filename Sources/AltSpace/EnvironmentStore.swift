@@ -13,8 +13,8 @@ enum EnvironmentStoreError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .cannotWrite(let reason): return "Could not save the environment: \(reason)"
-        case .unreadable(let reason): return "That file is not an AltSpace environment (\(reason))."
+        case .cannotWrite(let reason): return String(localized: "Could not save the environment: \(reason)")
+        case .unreadable(let reason): return String(localized: "That file is not an AltSpace environment (\(reason)).")
         }
     }
 }
@@ -137,7 +137,7 @@ final class EnvironmentStore {
     }
 
     static func uniqueName(_ wanted: String, existing: [String]) -> String {
-        let base = wanted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Environment" : wanted
+        let base = wanted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Environment") : wanted
         let taken = Set(existing.map { $0.lowercased() })
         guard taken.contains(base.lowercased()) else { return base }
         var n = 2
@@ -192,7 +192,7 @@ final class EnvironmentStore {
             migrated.insert(layout.name)
             if existing.contains(where: { $0.source == "migrated:\(layout.name)" }) { continue }
             counter += 1
-            let base = layout.name.hasPrefix("auto-") ? "Monitor setup \(counter)" : layout.name
+            let base = layout.name.hasPrefix("auto-") ? String(localized: "Monitor setup \(counter)") : layout.name
             let entries = layout.entries.map {
                 LegacyLayoutEntry(spaceKey: $0.spaceKey, positionKey: $0.positionKey, bundleID: $0.bundleID,
                                   title: $0.title, frame: $0.frame)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 
 /// Spotlight-style relevance used by the overview filter and the quick switch. Pure and

@@ -74,21 +74,21 @@ enum MatchQuality: Int, Comparable, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .none: return "Not connected"
-        case .partial: return "Some monitors missing"
-        case .sameModels: return "Same monitor models"
-        case .sameDisplays: return "Same monitors, different arrangement"
-        case .exact: return "Exact match"
+        case .none: return String(localized: "Not connected")
+        case .partial: return String(localized: "Some monitors missing")
+        case .sameModels: return String(localized: "Same monitor models")
+        case .sameDisplays: return String(localized: "Same monitors, different arrangement")
+        case .exact: return String(localized: "Exact match")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .none: return "Not connected"
-        case .partial: return "Partial"
-        case .sameModels: return "Same models"
-        case .sameDisplays: return "Rearranged"
-        case .exact: return "Matches"
+        case .none: return String(localized: "Not connected")
+        case .partial: return String(localized: "Partial")
+        case .sameModels: return String(localized: "Same models")
+        case .sameDisplays: return String(localized: "Rearranged")
+        case .exact: return String(localized: "Matches")
         }
     }
 }
@@ -123,15 +123,15 @@ enum SkipReason: String, Codable, Equatable {
 
     var label: String {
         switch self {
-        case .disabled: return "turned off in the environment"
-        case .appNotRunning: return "app not running"
-        case .noMatchingWindow: return "no matching window"
-        case .spaceGone: return "Space gone"
-        case .displayMissing: return "display not connected"
-        case .moveRefused: return "move refused"
-        case .frameRefused: return "frame refused"
-        case .fullscreen: return "window is fullscreen"
-        case .cancelled: return "apply discarded"
+        case .disabled: return String(localized: "turned off in the environment")
+        case .appNotRunning: return String(localized: "app not running")
+        case .noMatchingWindow: return String(localized: "no matching window")
+        case .spaceGone: return String(localized: "Space gone")
+        case .displayMissing: return String(localized: "display not connected")
+        case .moveRefused: return String(localized: "move refused")
+        case .frameRefused: return String(localized: "frame refused")
+        case .fullscreen: return String(localized: "window is fullscreen")
+        case .cancelled: return String(localized: "apply discarded")
         }
     }
 }
@@ -156,11 +156,11 @@ enum PlacementOutcome: Equatable {
 
     var label: String {
         switch self {
-        case .placed: return "placed"
-        case .alreadyThere: return "already in place"
-        case .pendingVisit(let why): return "pending — \(why)"
-        case .pendingDisplay: return "pending — display not connected"
-        case .skipped(let reason): return "skipped — \(reason.label)"
+        case .placed: return String(localized: "placed")
+        case .alreadyThere: return String(localized: "already in place")
+        case .pendingVisit(let why): return String(localized: "pending — \(why)")
+        case .pendingDisplay: return String(localized: "pending — display not connected")
+        case .skipped(let reason): return String(localized: "skipped — \(reason.label)")
         }
     }
 }
@@ -754,7 +754,8 @@ enum EnvironmentMigration {
             } else {
                 let frames = slots.flatMap { bySlot[$0] ?? [] }.map(\.frame)
                 let union = frames.dropFirst().reduce(frames[0]) { $0.union($1) }
-                descriptor = DisplayDescriptor(uuid: displayUUID, name: "Display \(displayUUID.prefix(4))",
+                let shortID = String(displayUUID.prefix(4))
+                descriptor = DisplayDescriptor(uuid: displayUUID, name: String(localized: "Display \(shortID)"),
                                                frame: union, visibleFrame: union, approximate: true)
             }
             var environmentSpaces: [EnvironmentSpace] = []
@@ -1004,7 +1005,7 @@ extension EnvironmentCore {
         check(detectSlot(uwVisible, in: uwVisible) == "maximize", "maximize detected before halves")
         check(detectSlot(CGRect(x: 100, y: 100, width: 800, height: 600), in: uwVisible) == nil, "free window is not a slot")
 
-        let halfPlacement = WindowPlacement(bundleID: "com.apple.Safari", appName: "Safari", title: "Docs",
+        let halfPlacement = WindowPlacement(bundleID: "com.apple.Safari", appName: "Safari", title: "Docs",  // l10n-ignore
                                             frame: leftHalfUW, relative: relative(leftHalfUW, in: uwVisible),
                                             snapSlot: "leftHalf")
         let onQHD = mapFrame(halfPlacement, savedDisplay: ultrawide, target: qhd)
@@ -1065,31 +1066,31 @@ extension EnvironmentCore {
         check(resolveSpace(EnvironmentSpace(position: 5), on: "MBA-1", topology: workTopology) == nil, "missing position → nil")
 
         // Windows ----------------------------------------------------------------------------
-        let tabA = WindowPlacement(id: "A", bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",
+        let tabA = WindowPlacement(id: "A", bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",  // l10n-ignore
                                    windowIndex: 0, frame: CGRect(x: 0, y: 0, width: 700, height: 500), relative: .zero)
-        let tabB = WindowPlacement(id: "B", bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",
+        let tabB = WindowPlacement(id: "B", bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",  // l10n-ignore
                                    windowIndex: 1, frame: CGRect(x: 800, y: 0, width: 700, height: 500), relative: .zero)
-        let inbox = WindowPlacement(id: "C", bundleID: "com.apple.mail", appName: "Mail", title: "Inbox (3)",
+        let inbox = WindowPlacement(id: "C", bundleID: "com.apple.mail", appName: "Mail", title: "Inbox (3)",  // l10n-ignore
                                     windowIndex: 0, frame: CGRect(x: 0, y: 0, width: 900, height: 700), relative: .zero)
-        let renamed = WindowPlacement(id: "D", bundleID: "com.apple.TextEdit", appName: "TextEdit", title: "Draft.txt",
+        let renamed = WindowPlacement(id: "D", bundleID: "com.apple.TextEdit", appName: "TextEdit", title: "Draft.txt",  // l10n-ignore
                                       windowIndex: 1, frame: CGRect(x: 0, y: 0, width: 500, height: 400), relative: .zero)
         let regex = WindowPlacement(id: "E", bundleID: "com.apple.Terminal", appName: "Terminal", title: "",
                                     titleMatch: TitleMatch(kind: .regex, value: "^ssh .*prod"), fallbackToIndex: false,
                                     frame: .zero, relative: .zero)
         let live: [LiveWindow] = [
-            LiveWindow(id: 10, pid: 1, bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",
+            LiveWindow(id: 10, pid: 1, bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",  // l10n-ignore
                        frame: CGRect(x: 790, y: 0, width: 700, height: 500), spaceIDs: [1]),
-            LiveWindow(id: 11, pid: 1, bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",
+            LiveWindow(id: 11, pid: 1, bundleID: "com.google.Chrome", appName: "Chrome", title: "New Tab",  // l10n-ignore
                        frame: CGRect(x: 10, y: 0, width: 700, height: 500), spaceIDs: [1]),
-            LiveWindow(id: 20, pid: 2, bundleID: "com.apple.mail", appName: "Mail", title: "Inbox (5)",
+            LiveWindow(id: 20, pid: 2, bundleID: "com.apple.mail", appName: "Mail", title: "Inbox (5)",  // l10n-ignore
                        frame: .zero, spaceIDs: [1]),
-            LiveWindow(id: 30, pid: 3, bundleID: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt",
+            LiveWindow(id: 30, pid: 3, bundleID: "com.apple.TextEdit", appName: "TextEdit", title: "Notes.txt",  // l10n-ignore
                        frame: .zero, spaceIDs: [1]),
-            LiveWindow(id: 31, pid: 3, bundleID: "com.apple.TextEdit", appName: "TextEdit", title: "Untitled",
+            LiveWindow(id: 31, pid: 3, bundleID: "com.apple.TextEdit", appName: "TextEdit", title: "Untitled",  // l10n-ignore
                        frame: .zero, spaceIDs: [1]),
             LiveWindow(id: 40, pid: 4, bundleID: "com.apple.Terminal", appName: "Terminal", title: "bash",
                        frame: .zero, spaceIDs: [1]),
-            LiveWindow(id: 41, pid: 4, bundleID: "com.apple.Terminal", appName: "Terminal", title: "ssh deploy@prod-1",
+            LiveWindow(id: 41, pid: 4, bundleID: "com.apple.Terminal", appName: "Terminal", title: "ssh deploy@prod-1",  // l10n-ignore
                        frame: .zero, spaceIDs: [1]),
         ]
         let assigned = assignWindows([tabA, tabB, inbox, renamed, regex].map {
@@ -1106,10 +1107,10 @@ extension EnvironmentCore {
         let codeWindow = WindowPlacement(id: "P1", bundleID: "com.microsoft.VSCode", appName: "Code", title: "main.swift",
                                          frame: CGRect(x: -2560, y: -459, width: 1280, height: 1415),
                                          relative: CGRect(x: 0, y: 0, width: 0.5, height: 1), snapSlot: "leftHalf")
-        let slackWindow = WindowPlacement(id: "P2", bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", title: "Slack",
+        let slackWindow = WindowPlacement(id: "P2", bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", title: "Slack",  // l10n-ignore
                                           frame: CGRect(x: 0, y: 38, width: 1470, height: 856),
                                           relative: CGRect(x: 0, y: 0, width: 1, height: 1), snapSlot: "maximize")
-        let notRunning = WindowPlacement(id: "P3", bundleID: "com.spotify.client", appName: "Spotify", title: "Spotify",
+        let notRunning = WindowPlacement(id: "P3", bundleID: "com.spotify.client", appName: "Spotify", title: "Spotify",  // l10n-ignore
                                          frame: .zero, relative: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
         let workEnv = EnvironmentSetup(name: "Trabalho", displays: [
             EnvironmentDisplay(descriptor: laptop, spaces: [
@@ -1121,9 +1122,9 @@ extension EnvironmentCore {
             ]),
         ], apps: [LaunchApp(bundleID: "com.spotify.client", name: "Spotify")])
         let liveWork: [LiveWindow] = [
-            LiveWindow(id: 100, pid: 9, bundleID: "com.microsoft.VSCode", appName: "Code", title: "main.swift — AltSpace",
+            LiveWindow(id: 100, pid: 9, bundleID: "com.microsoft.VSCode", appName: "Code", title: "main.swift — AltSpace",  // l10n-ignore
                        frame: CGRect(x: 0, y: 38, width: 900, height: 700), spaceIDs: [workSpaces[1].id]),
-            LiveWindow(id: 200, pid: 8, bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", title: "Slack",
+            LiveWindow(id: 200, pid: 8, bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", title: "Slack",  // l10n-ignore
                        frame: CGRect(x: 0, y: 38, width: 1470, height: 856), spaceIDs: [workSpaces[0].id]),
         ]
         let running: Set<String> = ["com.microsoft.VSCode", "com.tinyspeck.slackmacgap"]
@@ -1160,7 +1161,7 @@ extension EnvironmentCore {
 
         // Migration --------------------------------------------------------------------------
         let legacy = [
-            LegacyLayoutEntry(spaceKey: "MBA-1#2", positionKey: nil, bundleID: "com.apple.Safari", title: "Docs",
+            LegacyLayoutEntry(spaceKey: "MBA-1#2", positionKey: nil, bundleID: "com.apple.Safari", title: "Docs",  // l10n-ignore
                               frame: CGRect(x: 0, y: 38, width: 735, height: 856)),
             LegacyLayoutEntry(spaceKey: "space:q-1", positionKey: "QHD-9#1", bundleID: "com.microsoft.VSCode", title: "a",
                               frame: CGRect(x: -2560, y: -459, width: 1280, height: 1415)),
@@ -1261,7 +1262,7 @@ extension EnvironmentCore {
                   && FileManager.default.fileExists(atPath: fresh.directory.appendingPathComponent(".migrated-layouts.json").path),
                   "migration records itself even when there is nothing to migrate")
             let layout = WindowLayout(name: "auto-new", savedAt: t0, entries: [
-                WindowLayoutEntry(spaceKey: "space:S1", bundleID: "com.apple.Safari", title: "Inbox",
+                WindowLayoutEntry(spaceKey: "space:S1", bundleID: "com.apple.Safari", title: "Inbox",  // l10n-ignore
                                   frame: CGRect(x: 0, y: 25, width: 800, height: 600), isOnPrimaryDisplay: true),
             ])
             let encoder = JSONEncoder()

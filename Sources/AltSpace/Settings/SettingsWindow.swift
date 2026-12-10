@@ -44,7 +44,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "AltSpace Settings"
+        window.title = String(localized: "AltSpace Settings")
         // Like System Settings: a unified toolbar row holds the traffic lights over the sidebar and
         // the page title over the content (drawn by SettingsView), so the title text is hidden.
         let toolbar = NSToolbar(identifier: "altspace.settings.toolbar")

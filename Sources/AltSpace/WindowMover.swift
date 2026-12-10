@@ -109,30 +109,30 @@ enum WindowMover {
         var errorDescription: String? {
             switch self {
             case .fullscreen:
-                return "Windows in a full-screen Space can’t be moved, and nothing can be moved into one."
+                return String(localized: "Windows in a full-screen Space can’t be moved, and nothing can be moved into one.")
             case .sessionLocked:
-                return "The screen is locked. Unlock it and try again."
+                return String(localized: "The screen is locked. Unlock it and try again.")
             case .noAccessibility:
-                return "AltSpace needs Accessibility to move this window. Grant it in System Settings › Privacy & Security › Accessibility."
+                return String(localized: "AltSpace needs Accessibility to move this window. Grant it in System Settings › Privacy & Security › Accessibility.")
             case .noSuchWindow:
-                return "That window is no longer open."
+                return String(localized: "That window is no longer open.")
             case .noSuchSpace:
-                return "That desktop no longer exists."
+                return String(localized: "That desktop no longer exists.")
             case .sameSpace:
-                return "The window is already on that desktop."
+                return String(localized: "The window is already on that desktop.")
             case .apiRefused(let code):
                 if code == Self.shortcutsDisabledCode {
-                    return "Moving one window of an app with several windows needs the “Move left/right a space” shortcuts (⌃← ⌃→) enabled in System Settings › Keyboard › Keyboard Shortcuts › Mission Control."
+                    return String(localized: "Moving one window of an app with several windows needs the “Move left/right a space” shortcuts (⌃← ⌃→) enabled in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.")
                 }
                 if code == Self.notSilentCode {
-                    return "Moving this window would take over the pointer or switch desktops, so it was left for a manual move."
+                    return String(localized: "Moving this window would take over the pointer or switch desktops, so it was left for a manual move.")
                 }
                 if code == Self.notOnTopCode {
-                    return "The window couldn’t be picked up to be moved. Try again with the window visible."
+                    return String(localized: "The window couldn’t be picked up to be moved. Try again with the window visible.")
                 }
-                return "macOS refused to move the window (code \(code))."
+                return String(localized: "macOS refused to move the window (code \(Int(code))).")
             case .timeout:
-                return "The window did not arrive on that desktop. It may have stayed where it was."
+                return String(localized: "The window did not arrive on that desktop. It may have stayed where it was.")
             }
         }
 

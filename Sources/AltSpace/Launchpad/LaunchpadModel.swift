@@ -175,7 +175,7 @@ final class LaunchpadModel: ObservableObject {
                 }
                 guard !children.isEmpty else { continue }
                 let name = (item.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
-                next.append(.folder(name: name ?? "Folder", children: children,
+                next.append(.folder(name: name ?? String(localized: "Folder"), children: children,
                                     id: item.folderID ?? UUID().uuidString))
             }
         }
@@ -242,7 +242,7 @@ final class LaunchpadModel: ObservableObject {
             let children = item.children.filter(isVisible)
             guard !children.isEmpty, let folderID = item.folderID else { return nil }
             return LaunchpadCell(id: item.cellID, content: .folder(id: folderID),
-                                 title: item.name ?? "Folder", children: children)
+                                 title: item.name ?? String(localized: "Folder"), children: children)
         }
     }
 
@@ -331,8 +331,8 @@ final class LaunchpadModel: ObservableObject {
     }
 
     var openFolderName: String {
-        guard let id = openFolderID, let index = folderItemIndex(id) else { return "Folder" }
-        return items[index].name ?? "Folder"
+        guard let id = openFolderID, let index = folderItemIndex(id) else { return String(localized: "Folder") }
+        return items[index].name ?? String(localized: "Folder")
     }
 
     var isRenaming: Bool { renamingFolderID != nil }
@@ -524,7 +524,7 @@ final class LaunchpadModel: ObservableObject {
         guard value != page else { return }
         page = value
         if pageCount > 1 {
-            AccessibilityNotification.Announcement("Page \(value + 1) of \(pageCount)").post()
+            AccessibilityNotification.Announcement(String(localized: "Page \(value + 1) of \(pageCount)")).post()
         }
     }
 
@@ -625,7 +625,7 @@ final class LaunchpadModel: ObservableObject {
     func beginRename(folderID: String) {
         guard let index = folderItemIndex(folderID) else { return }
         if openFolderID != folderID { openFolder(id: folderID) }
-        renameDraft = items[index].name ?? "Folder"
+        renameDraft = items[index].name ?? String(localized: "Folder")
         renamingFolderID = folderID
     }
 
@@ -637,7 +637,7 @@ final class LaunchpadModel: ObservableObject {
         let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         renamingFolderID = nil
         var list = items
-        list[index].name = name.isEmpty ? "Folder" : name
+        list[index].name = name.isEmpty ? String(localized: "Folder") : name
         commit(list)
     }
 
@@ -997,7 +997,7 @@ final class LaunchpadModel: ObservableObject {
         let a = apps[first].flatMap { Self.categoryName(of: $0) }
         let b = second.flatMap { apps[$0] }.flatMap { Self.categoryName(of: $0) }
         if let a, second == nil || a == b { return a }
-        return "Folder"
+        return String(localized: "Folder")
     }
 
     /// "public.app-category.developer-tools" → "Developer Tools".
@@ -1006,9 +1006,27 @@ final class LaunchpadModel: ObservableObject {
               raw.hasPrefix("public.app-category.") else { return nil }
         let key = String(raw.dropFirst("public.app-category.".count))
         switch key {
-        case "graphics-design": return "Graphics & Design"
-        case "healthcare-fitness": return "Health & Fitness"
-        case "social-networking": return "Social"
+        case "business": return String(localized: "Business")
+        case "developer-tools": return String(localized: "Developer Tools")
+        case "education": return String(localized: "Education")
+        case "entertainment": return String(localized: "Entertainment")
+        case "finance": return String(localized: "Finance")
+        case "games": return String(localized: "Games")
+        case "graphics-design": return String(localized: "Graphics & Design")
+        case "healthcare-fitness": return String(localized: "Health & Fitness")
+        case "lifestyle": return String(localized: "Lifestyle")
+        case "medical": return String(localized: "Medical")
+        case "music": return String(localized: "Music")
+        case "news": return String(localized: "News")
+        case "photography": return String(localized: "Photography")
+        case "productivity": return String(localized: "Productivity")
+        case "reference": return String(localized: "Reference")
+        case "social-networking": return String(localized: "Social")
+        case "sports": return String(localized: "Sports")
+        case "travel": return String(localized: "Travel")
+        case "utilities": return String(localized: "Utilities")
+        case "video": return String(localized: "Video")
+        case "weather": return String(localized: "Weather")
         default:
             let words = key.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return words.isEmpty ? nil : words.joined(separator: " ")

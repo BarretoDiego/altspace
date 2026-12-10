@@ -284,15 +284,19 @@ enum SnapRectangleImport {
         var collisions: [Collision] = []
 
         var summary: String {
-            var parts = ["Imported \(shortcuts) Rectangle shortcut\(shortcuts == 1 ? "" : "s")"]
-            if !cleared.isEmpty { parts.append("\(cleared.count) left unassigned as in Rectangle") }
-            if !settings.isEmpty { parts.append("settings: " + settings.joined(separator: ", ")) }
+            var parts = [String(localized: "Imported \(shortcuts) Rectangle shortcuts")]
+            if !cleared.isEmpty { parts.append(String(localized: "\(cleared.count) left unassigned as in Rectangle")) }
+            if !settings.isEmpty {
+                let list = settings.joined(separator: ", ")
+                parts.append(String(localized: "settings: \(list)"))
+            }
             var text = parts.joined(separator: "; ") + "."
             if !unsupported.isEmpty {
-                text += " Not supported here: " + unsupported.sorted().joined(separator: ", ") + "."
+                let list = unsupported.sorted().joined(separator: ", ")
+                text += " " + String(localized: "Not supported here: \(list).")
             }
             if !collisions.isEmpty {
-                text += " \(collisions.count) shortcut\(collisions.count == 1 ? "" : "s") also used by AltSpace (Snap’s key wins while Snap is on)."
+                text += " " + String(localized: "\(collisions.count) shortcuts also used by AltSpace (Snap’s key wins while Snap is on).")
             }
             return text
         }
@@ -407,17 +411,17 @@ enum SnapRectangleImport {
             case 4: settings.repeatMode = .cycleDisplays
             case 5:
                 settings.repeatMode = .cycleSizes
-                report.unsupported.append("repeated commands mode \(mode) (using “cycle sizes”)")
+                report.unsupported.append(String(localized: "repeated commands mode \(mode) (using “cycle sizes”)"))
             case 6:
                 settings.repeatMode = .none
-                report.unsupported.append("repeated commands mode \(mode) (using “do nothing”)")
+                report.unsupported.append(String(localized: "repeated commands mode \(mode) (using “do nothing”)"))
             default:
-                report.unsupported.append("repeated commands mode \(mode) (kept AltSpace’s setting)")
+                report.unsupported.append(String(localized: "repeated commands mode \(mode) (kept AltSpace’s setting)"))
             }
-            report.settings.append("repeated commands")
+            report.settings.append(String(localized: "repeated commands"))
         }
         if let gap = ForeignPreferences.double(prefs["gapSize"]) {
-            settings.gaps.inner = CGFloat(max(0, gap)); report.settings.append("gaps")
+            settings.gaps.inner = CGFloat(max(0, gap)); report.settings.append(String(localized: "gaps"))
         }
         if let v = ForeignPreferences.double(prefs["screenEdgeGapTop"]) { settings.gaps.top = CGFloat(v) }
         if let v = ForeignPreferences.double(prefs["screenEdgeGapBottom"]) { settings.gaps.bottom = CGFloat(v) }
@@ -425,20 +429,20 @@ enum SnapRectangleImport {
         if let v = ForeignPreferences.double(prefs["screenEdgeGapRight"]) { settings.gaps.right = CGFloat(v) }
         if let v = ForeignPreferences.optionalBool(prefs["applyGapsToMaximize"]) { settings.gapsOnMaximize = v }
         if let w = ForeignPreferences.double(prefs["almostMaximizeWidth"]), w > 0, w <= 1 {
-            settings.almostMaximizeWidth = w; report.settings.append("almost-maximize size")
+            settings.almostMaximizeWidth = w; report.settings.append(String(localized: "almost-maximize size"))
         }
         if let h = ForeignPreferences.double(prefs["almostMaximizeHeight"]), h > 0, h <= 1 { settings.almostMaximizeHeight = h }
         if let step = ForeignPreferences.double(prefs["sizeOffset"]), step > 0 {
-            settings.sizeStep = step; report.settings.append("size step")
+            settings.sizeStep = step; report.settings.append(String(localized: "size step"))
         } else if let step = ForeignPreferences.double(prefs["widthStepSize"]), step > 0 {
-            settings.sizeStep = step; report.settings.append("size step")
+            settings.sizeStep = step; report.settings.append(String(localized: "size step"))
         }
         if let stage = ForeignPreferences.double(prefs["stageSize"]), stage > 0 { settings.stageSize = stage }
         if let always = ForeignPreferences.optionalBool(prefs["alwaysAccountForStage"]), always { settings.stageMode = .always }
 
         // Snap areas
         if let snapping = ForeignPreferences.optionalBool(prefs["windowSnapping"]) {
-            settings.dragToSnap = snapping; report.settings.append("snap by dragging")
+            settings.dragToSnap = snapping; report.settings.append(String(localized: "snap by dragging"))
         }
         if let v = ForeignPreferences.optionalBool(prefs["unsnapRestore"]) { settings.restoreSizeOnUnsnap = v }
         if let v = ForeignPreferences.optionalBool(prefs["footprintFade"]) { settings.animateFootprint = v }
@@ -451,10 +455,10 @@ enum SnapRectangleImport {
         if let v = ForeignPreferences.double(prefs["snapEdgeMarginTop"]) { settings.snapMargin = max(1, v) }
         if let v = ForeignPreferences.double(prefs["cornerSnapAreaSize"]), v > 0 { settings.cornerSize = v }
         if let v = ForeignPreferences.double(prefs["shortEdgeSnapAreaSize"]), v > 0 { settings.shortEdgeSize = v }
-        if let landscape = snapAreas(prefs["landscapeSnapAreas"], dropped: &report.unsupported, label: "landscape") {
-            settings.landscapeAreas = landscape; report.settings.append("snap areas")
+        if let landscape = snapAreas(prefs["landscapeSnapAreas"], dropped: &report.unsupported, label: String(localized: "landscape")) {
+            settings.landscapeAreas = landscape; report.settings.append(String(localized: "snap areas"))
         }
-        if let portrait = snapAreas(prefs["portraitSnapAreas"], dropped: &report.unsupported, label: "portrait") {
+        if let portrait = snapAreas(prefs["portraitSnapAreas"], dropped: &report.unsupported, label: String(localized: "portrait")) {
             settings.portraitAreas = portrait
         }
 
@@ -471,12 +475,12 @@ enum SnapRectangleImport {
             ignored.formUnion(list)
         }
         if ignored.count != settings.ignoredApps.count {
-            settings.ignoredApps = ignored.sorted(); report.settings.append("ignored apps")
+            settings.ignoredApps = ignored.sorted(); report.settings.append(String(localized: "ignored apps"))
         }
 
         // Features not built here
         if ForeignPreferences.optionalBool(prefs["todo"]) == true || prefs["todoMode"] != nil {
-            report.unsupported.append("Todo mode")
+            report.unsupported.append(String(localized: "Todo mode"))
         }
         return report
     }
@@ -494,18 +498,18 @@ enum SnapRectangleImport {
             defer { index += 2 }
             guard let edgeNumber = (array[index] as? NSNumber)?.intValue, let edge = SnapEdge(rawValue: edgeNumber),
                   let config = array[index + 1] as? [String: Any] else { continue }
-            let name = edge.title.lowercased()
+            let name = loc(edge.title).lowercased()
             if let number = (config["action"] as? NSNumber)?.intValue {
                 if let action = actionByNumber[number] {
                     result[SnapSettingsData.key(edge)] = .act(action)
                 } else {
-                    dropped.append("\(label) \(name) snap area (action \(number))")
+                    dropped.append(String(localized: "\(label) \(name) snap area (action \(number))"))
                 }
             } else if let number = (config["compound"] as? NSNumber)?.intValue {
                 if let compound = SnapCompound(rawValue: number), compound.isRectangleCompound {
                     result[SnapSettingsData.key(edge)] = .compound(compound)
                 } else {
-                    dropped.append("\(label) \(name) snap area (compound \(number))")
+                    dropped.append(String(localized: "\(label) \(name) snap area (compound \(number))"))
                 }
             }
         }
@@ -528,7 +532,7 @@ enum SnapRectangleImport {
     @discardableResult
     static func run() -> Report {
         guard let prefs = ForeignPreferences.read(WindowModules.rectangleBundleID) else {
-            return Report(unsupported: ["Rectangle preferences not found"])
+            return Report(unsupported: [String(localized: "Rectangle preferences not found")])
         }
         var settings = SnapSettings.shared.data
         var shortcuts = SnapShortcutStore.shared.items

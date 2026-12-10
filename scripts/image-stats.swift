@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Measures how much visual information a PNG really has. Used by the QA suite to tell
 // "the panel rendered" from "screencapture returned a flat/blank image" without a human
 // looking at the file. Pure Foundation/AppKit, no packages.

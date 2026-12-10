@@ -91,11 +91,11 @@ enum SnapRepeatMode: Int, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .none: return "Do nothing"
-        case .cycleSizes: return "Cycle sizes: ½ → ⅔ → ⅓"
-        case .adjacentDisplay: return "Move to the adjacent display"
-        case .cycleDisplays: return "Cycle through displays"
-        case .adjacentDisplayOrCycle: return "Halves: adjacent display · others: cycle sizes"
+        case .none: return String(localized: "Do nothing")
+        case .cycleSizes: return String(localized: "Cycle sizes: ½ → ⅔ → ⅓")
+        case .adjacentDisplay: return String(localized: "Move to the adjacent display")
+        case .cycleDisplays: return String(localized: "Cycle through displays")
+        case .adjacentDisplayOrCycle: return String(localized: "Halves: adjacent display · others: cycle sizes")
         }
     }
 }
@@ -106,9 +106,9 @@ enum SnapStageMode: Int, Codable, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .automatic: return "When Stage Manager is on"
-        case .always: return "Always"
-        case .never: return "Never"
+        case .automatic: return String(localized: "When Stage Manager is on")
+        case .always: return String(localized: "Always")
+        case .never: return String(localized: "Never")
         }
     }
 }
@@ -446,8 +446,8 @@ final class SnapShortcutStore: ObservableObject {
 
         var message: String {
             switch self {
-            case .altSpace(let title): return "Replaces AltSpace’s “\(title)” while Snap is on."
-            case .snap(let action): return "Same as “\(action.title)”."
+            case .altSpace(let title): return String(localized: "Replaces AltSpace’s “\(loc(title))” while Snap is on.")
+            case .snap(let action): return String(localized: "Same as “\(loc(action.title))”.")
             }
         }
     }

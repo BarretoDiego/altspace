@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds AltSpace.app from the SwiftPM package: an accessory (menu bar) app, ad-hoc signed.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,6 +16,10 @@ if [ -f "resources/AppIcon.icns" ]; then
     cp "resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
 
+# Translations: resources/Localization/*.json → <lang>.lproj/Localizable.{strings,stringsdict}.
+swift tools/l10n.swift build build/Localization
+cp -R build/Localization/*.lproj "$APP/Contents/Resources/"
+
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,6 +31,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>app.altspace.AltSpace</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string></array>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>

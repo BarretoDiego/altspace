@@ -115,9 +115,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         button.title = Self.truncated(name)
 
         if let space {
-            let display = displayInfo(for: space).map { " · display \($0.index)" } ?? ""
-            button.toolTip = "\(store.name(for: space)) · Space \(space.number)\(display)"
-            button.setAccessibilityLabel("AltSpace. Current Space: \(store.name(for: space)), number \(space.number).")
+            let name = store.name(for: space)
+            if let display = displayInfo(for: space) {
+                button.toolTip = String(localized: "\(name) · Space \(space.number) · display \(display.index)")
+            } else {
+                button.toolTip = String(localized: "\(name) · Space \(space.number)")
+            }
+            button.setAccessibilityLabel(String(localized: "AltSpace. Current Space: \(name), number \(space.number)."))
         } else {
             button.toolTip = nil
             button.setAccessibilityLabel("AltSpace")
@@ -193,12 +197,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         let current = model.currentSpace
         if let current, let display = displayInfo(for: current) {
-            addHeader(menu, "On \(store.name(for: current))",
+            addHeader(menu, String(localized: "On \(store.name(for: current))"),
                       font: .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), color: .labelColor)
-            addHeader(menu, "Display \(display.index) · \(Design.cleanDisplayName(display.name))",
+            addHeader(menu, String(localized: "Display \(display.index) · \(Design.cleanDisplayName(display.name))"),
                       font: .systemFont(ofSize: NSFont.smallSystemFontSize), color: .secondaryLabelColor)
         } else {
-            addHeader(menu, "No Space detected",
+            addHeader(menu, String(localized: "No Space detected"),
                       font: .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), color: .secondaryLabelColor)
         }
 
@@ -208,15 +212,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(spacesItem())
         menu.addItem(.separator())
 
-        addSurface(menu, .overview, "Spaces Overview", shortcut: "overview", symbol: "square.grid.2x2",
+        addSurface(menu, .overview, String(localized: "Spaces Overview"), shortcut: "overview", symbol: "square.grid.2x2",
                    #selector(showOverview))
         addSurface(menu, .missionControl, "Mission Control", shortcut: "missionControlSurface",
                    symbol: "rectangle.3.group", #selector(showMissionControl))
         addSurface(menu, .expose, "Exposé", shortcut: "exposeSpace", symbol: "macwindow.on.rectangle",
                    #selector(showExpose))
-        addSurface(menu, .switcher, "Window Switcher", shortcut: "switcher", symbol: "rectangle.stack",
+        addSurface(menu, .switcher, String(localized: "Window Switcher"), shortcut: "switcher", symbol: "rectangle.stack",
                    #selector(showSwitcher))
-        addSurface(menu, .quickSwitch, "Quick Switch", shortcut: "quickSwitch", symbol: "magnifyingglass",
+        addSurface(menu, .quickSwitch, String(localized: "Quick Switch"), shortcut: "quickSwitch", symbol: "magnifyingglass",
                    #selector(showQuickSwitch))
         addSurface(menu, .launchpad, "Launchpad", shortcut: "launchpad", symbol: "square.grid.3x3",
                    #selector(showLaunchpad))
@@ -229,24 +233,24 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let missing = PermissionAudit.shared.audit().filter { $0.level != .granted }.count
-        let permissions = NSMenuItem(title: "Permissions", action: #selector(openPermissions), keyEquivalent: "")
+        let permissions = NSMenuItem(title: String(localized: "Permissions"), action: #selector(openPermissions), keyEquivalent: "")
         permissions.target = self
         permissions.image = missing == 0
             ? Self.symbol("checkmark.shield")
             : Self.coloredSymbol("exclamationmark.shield.fill", color: .systemOrange)
-        permissions.badge = NSMenuItemBadge(string: missing == 0 ? "All granted"
-                                                    : "\(missing) \(missing == 1 ? "needs" : "need") attention")
-        permissions.setAccessibilityLabel(missing == 0 ? "Permissions, all granted"
-                                                       : "Permissions, \(missing) need attention")
+        permissions.badge = NSMenuItemBadge(string: missing == 0 ? String(localized: "All granted")
+                                                    : String(localized: "\(missing) need attention"))
+        permissions.setAccessibilityLabel(missing == 0 ? String(localized: "Permissions, all granted")
+                                                       : String(localized: "Permissions, \(missing) need attention"))
         menu.addItem(permissions)
 
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: String(localized: "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         settings.image = Self.symbol("gearshape")
         menu.addItem(settings)
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit AltSpace", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: String(localized: "Quit AltSpace"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
     }
@@ -264,40 +268,42 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         if !conflicts.isEmpty {
             let names = conflicts.compactMap { $0.localizedName }
-            let label = names.isEmpty ? "Another app" : names.joined(separator: " and ")
+            let label = Self.joinedNames(names)
             let reasons = conflicts.compactMap { Permissions.conflictReason(for: $0) }
-            let item = NSMenuItem(title: "Quit \(label)…", action: #selector(quitConflicts), keyEquivalent: "")
+            let answered = reasons.joined(separator: "; ")
+            let item = NSMenuItem(title: String(localized: "Quit \(label)…"), action: #selector(quitConflicts), keyEquivalent: "")
             item.target = self
             item.image = Self.coloredSymbol("exclamationmark.triangle.fill", color: .systemOrange)
             item.toolTip = reasons.isEmpty
-                ? "\(label) answers the same shortcuts as AltSpace. Quit it to give AltSpace the keys."
-                : "\(label) also answers \(reasons.joined(separator: "; ")). Quit it to give AltSpace the keys."
+                ? String(localized: "\(label) answers the same shortcuts as AltSpace. Quit it to give AltSpace the keys.")
+                : String(localized: "\(label) also answers \(answered). Quit it to give AltSpace the keys.")
             menu.addItem(item)
         }
 
         if !refused.isEmpty {
-            let title = refused.count == 1 ? "“\(refused[0].title)” Isn’t Working…"
-                                           : "\(refused.count) Shortcuts Aren’t Working…"
+            let title = refused.count == 1 ? String(localized: "“\(refused[0].title)” Isn’t Working…")
+                                           : String(localized: "\(refused.count) Shortcuts Aren’t Working…")
             let item = NSMenuItem(title: title, action: #selector(openShortcuts), keyEquivalent: "")
             item.target = self
             item.image = Self.coloredSymbol("exclamationmark.triangle.fill", color: .systemOrange)
-            item.toolTip = "macOS refused \(refused.map(\.title).joined(separator: ", ")): another app already uses the combination. Open Settings › Shortcuts to pick another."
+            let titles = refused.map(\.title).joined(separator: ", ")
+            item.toolTip = String(localized: "macOS refused \(titles): another app already uses the combination. Open Settings › Shortcuts to pick another.")
             menu.addItem(item)
         }
     }
 
     private func spacesItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Spaces", action: nil, keyEquivalent: "")
+        let root = NSMenuItem(title: String(localized: "Spaces"), action: nil, keyEquivalent: "")
         root.image = Self.symbol("rectangle.on.rectangle")
         let menu = NSMenu()
         menu.autoenablesItems = false
 
         for (index, display) in model.displays.enumerated() {
             if model.displays.count > 1 {
-                menu.addItem(.sectionHeader(title: "Display \(index + 1) · \(Design.cleanDisplayName(display.name))"))
+                menu.addItem(.sectionHeader(title: String(localized: "Display \(index + 1) · \(Design.cleanDisplayName(display.name))")))
             }
             for space in model.spaces where space.displayUUID == display.uuid {
-                let item = NSMenuItem(title: "\(space.number)  \(store.name(for: space))",
+                let item = NSMenuItem(title: "\(space.number)  \(store.name(for: space))", // l10n-ignore (number + name)
                                       action: #selector(switchToSpace(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = space
@@ -309,23 +315,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         if model.spaces.isEmpty {
-            addHeader(menu, "No Spaces visible", font: .menuFont(ofSize: 0), color: .secondaryLabelColor)
+            addHeader(menu, String(localized: "No Spaces visible"), font: .menuFont(ofSize: 0), color: .secondaryLabelColor)
         }
 
         menu.addItem(.separator())
         if let current = model.currentSpace {
-            let rename = NSMenuItem(title: "Rename “\(store.name(for: current))”…",
+            let rename = NSMenuItem(title: String(localized: "Rename “\(store.name(for: current))”…"),
                                     action: #selector(renameCurrent), keyEquivalent: "")
             rename.target = self
             menu.addItem(rename)
         }
 
-        let new = NSMenuItem(title: "New Desktop", action: #selector(newDesktop), keyEquivalent: "")
+        let new = NSMenuItem(title: String(localized: "New Desktop"), action: #selector(newDesktop), keyEquivalent: "")
         new.target = self
         menu.addItem(new)
         if let current = model.currentSpace,
            model.spaces.filter({ $0.displayUUID == current.displayUUID }).count > 1 {
-            let remove = NSMenuItem(title: "Remove “\(store.name(for: current))”", action: #selector(removeCurrentDesktop),
+            let remove = NSMenuItem(title: String(localized: "Remove “\(store.name(for: current))”"), action: #selector(removeCurrentDesktop),
                                     keyEquivalent: "")
             remove.target = self
             menu.addItem(remove)
@@ -338,16 +344,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// Actions only. The restore switches live in Settings › Environments › Window snapshots, so
     /// the menu and Settings cannot disagree about them.
     private func layoutItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Layout & Profiles", action: nil, keyEquivalent: "")
+        let root = NSMenuItem(title: String(localized: "Layout & Profiles"), action: nil, keyEquivalent: "")
         root.image = Self.symbol("rectangle.3.group")
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        addAction(menu, "Save Window Layout Now", #selector(saveLayout))
-        addAction(menu, "Restore Window Layout Now", #selector(restoreLayout))
+        addAction(menu, String(localized: "Save Window Layout Now"), #selector(saveLayout))
+        addAction(menu, String(localized: "Restore Window Layout Now"), #selector(restoreLayout))
         menu.addItem(.separator())
 
-        let profiles = NSMenuItem(title: "Apply Space Profile", action: nil, keyEquivalent: "")
+        let profiles = NSMenuItem(title: String(localized: "Apply Space Profile"), action: nil, keyEquivalent: "")
         profiles.image = Self.symbol("person.crop.rectangle.stack")
         let profileMenu = NSMenu()
         profileMenu.autoenablesItems = false
@@ -359,22 +365,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             profileMenu.addItem(item)
         }
         if available.isEmpty {
-            let none = NSMenuItem(title: "No Profiles Yet", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: String(localized: "No Profiles Yet"), action: nil, keyEquivalent: "")
             none.isEnabled = false
             profileMenu.addItem(none)
         }
         profiles.submenu = profileMenu
         menu.addItem(profiles)
-        addAction(menu, "Capture Current Setup as Profile…", #selector(captureProfile))
+        addAction(menu, String(localized: "Capture Current Setup as Profile…"), #selector(captureProfile))
         menu.addItem(.separator())
-        addAction(menu, "Layout Settings…", #selector(openEnvironments))
+        addAction(menu, String(localized: "Layout Settings…"), #selector(openEnvironments))
 
         root.submenu = menu
         return root
     }
 
     private func timeItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Time Today", action: nil, keyEquivalent: "")
+        let root = NSMenuItem(title: String(localized: "Time Today"), action: nil, keyEquivalent: "")
         root.image = Self.symbol("clock")
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -387,10 +393,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
 
         if model.spaces.isEmpty {
-            addHeader(menu, "Nothing tracked yet", font: .menuFont(ofSize: 0), color: .secondaryLabelColor)
+            addHeader(menu, String(localized: "Nothing tracked yet"), font: .menuFont(ofSize: 0), color: .secondaryLabelColor)
         } else {
             menu.addItem(.separator())
-            menu.addItem(Self.valueItem("Total", value: TimeTracker.format(total)))
+            menu.addItem(Self.valueItem(String(localized: "Total"), value: TimeTracker.format(total)))
         }
 
         root.submenu = menu
@@ -445,6 +451,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         item.badge = NSMenuItemBadge(string: value)
         item.setAccessibilityLabel("\(title), \(value)")
         return item
+    }
+
+    /// "Rectangle", "Rectangle and Magnet", "A, B and C" — app names joined the way the language
+    /// lists them; "Another app" when the names are unknown.
+    private static func joinedNames(_ names: [String]) -> String {
+        guard let last = names.last else { return String(localized: "Another app") }
+        guard names.count > 1 else { return last }
+        let head = names.dropLast().joined(separator: ", ")
+        return String(localized: "\(head) and \(last)")
     }
 
     /// "jump3" for Space 3, "jump0" for Space 10, like `ShortcutStore`.
@@ -563,13 +578,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func renameCurrent() {
         guard let current = model.currentSpace else { return }
         let alert = NSAlert()
-        alert.messageText = "Rename This Space"
-        alert.informativeText = "The name shows in the menu bar, the overview and the switcher."
+        alert.messageText = String(localized: "Rename This Space")
+        alert.informativeText = String(localized: "The name shows in the menu bar, the overview and the switcher.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = store.name(for: current)
         alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Rename"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             store.rename(current, to: field.stringValue)
@@ -594,9 +609,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // silently applying half of it.
         if !report.unmatchedEntries.isEmpty || !report.leftoverSpaces.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "Space Profile “\(profile.name)”"
+            alert.messageText = String(localized: "Space Profile “\(profile.name)”")
             alert.informativeText = report.summary
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: String(localized: "OK"))
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
@@ -604,13 +619,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func captureProfile() {
         let alert = NSAlert()
-        alert.messageText = "Capture This Setup as a Profile"
-        alert.informativeText = "The name, icon and color of every Space are saved under this name."
+        alert.messageText = String(localized: "Capture This Setup as a Profile")
+        alert.informativeText = String(localized: "The name, icon and color of every Space are saved under this name.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.placeholderString = "Profile name"
+        field.placeholderString = String(localized: "Profile name")
         alert.accessoryView = field
-        alert.addButton(withTitle: "Capture")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Capture"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return }
         _ = SpaceProfiles.shared.capture(name: field.stringValue)

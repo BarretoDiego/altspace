@@ -74,11 +74,11 @@ struct LaunchpadSettingsView: View {
 
     private var hiddenSummary: some View {
         let count = model.hiddenApps.count
-        return SettingsRow(count == 0 ? "No hidden apps" : (count == 1 ? "1 hidden app" : "\(count) hidden apps"),
+        return SettingsRow(count == 0 ? String(localized: "No hidden apps") : String(localized: "\(count) hidden apps"),
                            detail: "Hide an app from its right-click menu in the Launchpad. Hidden apps are left out of pages and search.") {
             if count > 0 {
                 HStack(spacing: 8) {
-                    Button(showsHiddenList ? "Done" : "Manage…") {
+                    Button(showsHiddenList ? String(localized: "Done") : String(localized: "Manage…")) {
                         withAnimation(.easeOut(duration: 0.15)) { showsHiddenList.toggle() }
                     }
                     Button("Show All") { model.unhideAll() }

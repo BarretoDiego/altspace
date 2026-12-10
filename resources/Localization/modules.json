@@ -1,0 +1,784 @@
+{
+  "Not connected": "Não conectado",
+  "Some monitors missing": "Faltam alguns monitores",
+  "Same monitor models": "Mesmos modelos de monitor",
+  "Same monitors, different arrangement": "Mesmos monitores, outra disposição",
+  "Exact match": "Correspondência exata",
+  "Partial": "Parcial",
+  "Same models": "Mesmos modelos",
+  "Rearranged": "Reorganizado",
+  "Matches": "Corresponde",
+  "turned off in the environment": "desativado no ambiente",
+  "app not running": "app não está aberto",
+  "no matching window": "nenhuma janela correspondente",
+  "Space gone": "Espaço não existe mais",
+  "display not connected": "tela não conectada",
+  "move refused": "movimento recusado",
+  "frame refused": "tamanho e posição recusados",
+  "window is fullscreen": "janela em tela cheia",
+  "apply discarded": "aplicação descartada",
+  "placed": "posicionada",
+  "already in place": "já está no lugar",
+  "pending — %@": "pendente — %@",
+  "pending — display not connected": "pendente — tela não conectada",
+  "skipped — %@": "ignorada — %@",
+  "Display %@": "Tela %@",
+  "Exact title": "Título exato",
+  "Title contains": "Título contém",
+  "Title starts with": "Título começa com",
+  "Title matches regex": "Título corresponde à regex",
+  "Any window of the app": "Qualquer janela do app",
+  "Apply automatically": "Aplicar automaticamente",
+  "Ask with a notification": "Perguntar com uma notificação",
+  "Only when I ask": "Só quando eu pedir",
+  "Offer to update the environment": "Oferecer atualizar o ambiente",
+  "Leave it alone": "Deixar como está",
+  "Put it back": "Colocar de volta",
+  "Could not save the environment: %@": "Não foi possível salvar o ambiente: %@",
+  "That file is not an AltSpace environment (%@).": "Esse arquivo não é um ambiente do AltSpace (%@).",
+  "Environment": "Ambiente",
+  "Monitor setup %lld": "Configuração de monitores %lld",
+  "%@ is not installed": "%@ não está instalado",
+  "%lld of %@ in place": "%lld de %@ no lugar",
+  "%lld pending": {
+    "en": {
+      "one": "%lld pending",
+      "other": "%lld pending"
+    },
+    "pt-BR": {
+      "one": "%lld pendente",
+      "other": "%lld pendentes"
+    }
+  },
+  "%lld skipped": {
+    "en": {
+      "one": "%lld skipped",
+      "other": "%lld skipped"
+    },
+    "pt-BR": {
+      "one": "%lld ignorada",
+      "other": "%lld ignoradas"
+    }
+  },
+  "%lld Spaces added": {
+    "en": {
+      "one": "%lld Space added",
+      "other": "%lld Spaces added"
+    },
+    "pt-BR": {
+      "one": "%lld Espaço adicionado",
+      "other": "%lld Espaços adicionados"
+    }
+  },
+  "%lld Spaces missing": {
+    "en": {
+      "one": "%lld Space missing",
+      "other": "%lld Spaces missing"
+    },
+    "pt-BR": {
+      "one": "%lld Espaço faltando",
+      "other": "%lld Espaços faltando"
+    }
+  },
+  "%lld Space names set": {
+    "en": {
+      "one": "%lld Space name set",
+      "other": "%lld Space names set"
+    },
+    "pt-BR": {
+      "one": "%lld nome de Espaço definido",
+      "other": "%lld nomes de Espaço definidos"
+    }
+  },
+  "launched %@": "abertos: %@",
+  "Apply “%@”? (%@)": "Aplicar “%@”? (%@)",
+  "You moved %@. Update “%@”?": "Você moveu %@. Atualizar “%@”?",
+  "“%@” was deleted while it was being applied; nothing was written back.": "“%@” foi apagado enquanto era aplicado; nada foi gravado.",
+  "“%@” was edited while it was being applied; the result was discarded so your edit stays.": "“%@” foi editado enquanto era aplicado; o resultado foi descartado para manter a sua edição.",
+  "Applying “%@” was interrupted; nothing was written back.": "A aplicação de “%@” foi interrompida; nada foi gravado.",
+  "%@ copy": "%@ cópia",
+  "AltSpace needs Accessibility to place windows.": "O AltSpace precisa de Acessibilidade para posicionar janelas.",
+  "%@ on %@": "%@ em %@",
+  "Desktop %lld of a display that is not connected": "Mesa %lld de uma tela que não está conectada",
+  "needs a drag; placed when you visit %@": "precisa ser arrastada; será posicionada quando você visitar %@",
+  "frame set when you open %@": "tamanho e posição definidos quando você abrir %@",
+  "its Space": "o Espaço dela",
+  "Environments": "Ambientes",
+  "Not now": "Agora não",
+  "Environments are turned off": "Os ambientes estão desativados",
+  "Turn Environments on in Settings to apply a setup automatically.": "Ative Ambientes nos Ajustes para aplicar uma configuração automaticamente.",
+  "No environments yet": "Nenhum ambiente ainda",
+  "not connected": "não conectado",
+  "Apply “%@” — %@": "Aplicar “%@” — %@",
+  "Save Current Setup as Environment…": "Salvar configuração atual como ambiente…",
+  "Update “%@” from Current": "Atualizar “%@” com a configuração atual",
+  "%lld windows placed when you visit their Space": {
+    "en": {
+      "one": "%lld window placed when you visit its Space",
+      "other": "%lld windows placed when you visit their Space"
+    },
+    "pt-BR": {
+      "one": "%lld janela será posicionada quando você visitar o Espaço dela",
+      "other": "%lld janelas serão posicionadas quando você visitar o Espaço delas"
+    }
+  },
+  "Environments Settings…": "Ajustes de Ambientes…",
+  "Save this setup as an environment": "Salvar esta configuração como ambiente",
+  "Monitors, Spaces (names, icons, colours) and where every window is are saved. You can choose apps to launch and rules in Settings.": "Monitores, Espaços (nomes, ícones, cores) e a posição de cada janela são salvos. Você pode escolher apps para abrir e regras nos Ajustes.",
+  "Home, Work…": "Casa, Trabalho…",
+  "Save": "Salvar",
+  "Cancel": "Cancelar",
+  "Apply": "Aplicar",
+  "Update Environment": "Atualizar ambiente",
+  "Keep As Is": "Manter como está",
+  "Apply “%@”?": "Aplicar “%@”?",
+  "%@. %@ on %@.": "%@. %@ em %@.",
+  "Update “%@”?": "Atualizar “%@”?",
+  "You moved %@. Keep this position in the environment?": "Você moveu %@. Manter esta posição no ambiente?",
+  "You moved %@ — %@. Keep this position in the environment?": "Você moveu %@ — %@. Manter esta posição no ambiente?",
+  "%lld Spaces": {
+    "en": {
+      "zero": "%lld Spaces",
+      "one": "%lld Space",
+      "other": "%lld Spaces"
+    },
+    "pt-BR": {
+      "zero": "%lld Espaços",
+      "one": "%lld Espaço",
+      "other": "%lld Espaços"
+    }
+  },
+  "Connected now": "Conectados agora",
+  "Re-check": "Verificar de novo",
+  "Look at the monitors again and apply the matching environment": "Verificar os monitores de novo e aplicar o ambiente correspondente",
+  "Kept “%@”; %lld duplicates moved to the “superseded” folder (nothing was deleted).": {
+    "en": {
+      "one": "Kept “%1$@”; %2$lld duplicate moved to the “superseded” folder (nothing was deleted).",
+      "other": "Kept “%1$@”; %2$lld duplicates moved to the “superseded” folder (nothing was deleted)."
+    },
+    "pt-BR": {
+      "one": "“%1$@” mantido; %2$lld duplicado foi para a pasta “superseded” (nada foi apagado).",
+      "other": "“%1$@” mantido; %2$lld duplicados foram para a pasta “superseded” (nada foi apagado)."
+    }
+  },
+  "“%@” is set to “%@”.": "“%@” está definido como “%@”.",
+  "Saved “%@”.": "“%@” salvo.",
+  "Save Current Setup…": "Salvar configuração atual…",
+  "Import…": "Importar…",
+  "Import Old Layout Snapshots": "Importar instantâneos de layout antigos",
+  "No new layout snapshots to import.": "Nenhum instantâneo de layout novo para importar.",
+  "Imported %lld layout snapshots.": {
+    "en": {
+      "one": "Imported %lld layout snapshot.",
+      "other": "Imported %lld layout snapshots."
+    },
+    "pt-BR": {
+      "one": "%lld instantâneo de layout importado.",
+      "other": "%lld instantâneos de layout importados."
+    }
+  },
+  "More": "Mais",
+  "More environment actions": "Mais ações de ambiente",
+  "Arrange your windows the way you like them, then choose Save Current Setup.": "Organize as janelas do jeito que quiser e escolha Salvar configuração atual.",
+  "Applying…": "Aplicando…",
+  "Saved changes to “%@”.": "Alterações em “%@” salvas.",
+  "“%@” now matches the current setup (%@).": "“%@” agora corresponde à configuração atual (%@).",
+  "Duplicated as “%@”.": "Duplicado como “%@”.",
+  "environment": "ambiente",
+  "Deleted “%@”.": "“%@” apagado.",
+  "Export “%@” to use it on another Mac.": "Exporte “%@” para usá-lo em outro Mac.",
+  "Exported to %@.": "Exportado para %@.",
+  "Choose an exported AltSpace environment.": "Escolha um ambiente do AltSpace exportado.",
+  "Imported “%@”.": "“%@” importado.",
+  "Active": "Ativo",
+  "Active, %@": "Ativo, %@",
+  "Kept": "Mantido",
+  "While active, windows that drift are put back (%@)": "Enquanto ativo, as janelas que saírem do lugar voltam (%@)",
+  "%@, %@, active": "%@, %@, ativo",
+  "Hides the editor": "Oculta o editor",
+  "Shows the editor": "Mostra o editor",
+  "Apply “%@” now": "Aplicar “%@” agora",
+  "%lld monitors": {
+    "en": {
+      "zero": "%lld monitors",
+      "one": "%lld monitor",
+      "other": "%lld monitors"
+    },
+    "pt-BR": {
+      "zero": "%lld monitores",
+      "one": "%lld monitor",
+      "other": "%lld monitores"
+    }
+  },
+  "Auto": "Auto",
+  "Asks": "Pergunta",
+  "Manual": "Manual",
+  "%@ are for the same monitors.": "%@ são para os mesmos monitores.",
+  "Keep one; the others move to the “superseded” folder next to your environments (nothing is deleted, and moving a file back restores it).": "Mantenha um; os outros vão para a pasta “superseded” ao lado dos seus ambientes (nada é apagado, e mover um arquivo de volta o restaura).",
+  "Keep": "Manter",
+  "Merge Duplicates": "Mesclar duplicados",
+  "“%@” came from an old layout snapshot (1 of %lld). Name it and choose when it applies.": "“%@” veio de um instantâneo de layout antigo (1 de %lld). Dê um nome e escolha quando ele é aplicado.",
+  "“%@” came from an old layout snapshot. Name it and choose when it applies.": "“%@” veio de um instantâneo de layout antigo. Dê um nome e escolha quando ele é aplicado.",
+  "Name": "Nome",
+  "Home": "Casa",
+  "Work": "Trabalho",
+  "When these monitors connect": "Quando estes monitores se conectarem",
+  "Not Now": "Agora não",
+  "Update": "Atualizar",
+  "No monitors": "Nenhum monitor",
+  "%@, %@, main": "%@, %@, principal",
+  "No windows": "Nenhuma janela",
+  "Delete “%@”?": "Apagar “%@”?",
+  "Delete": "Apagar",
+  "The environment file is removed. Your Spaces and windows are not touched.": "O arquivo do ambiente é removido. Seus Espaços e janelas não são alterados.",
+  "Replace the saved windows of “%@” with the current setup?": "Substituir as janelas salvas de “%@” pela configuração atual?",
+  "Update from Current": "Atualizar com a configuração atual",
+  "Name, icon, apply mode, rules and apps are kept. Monitors that are not connected keep their saved Spaces.": "Nome, ícone, modo de aplicação, regras e apps são mantidos. Monitores que não estão conectados mantêm os Espaços salvos.",
+  "Icon": "Ícone",
+  "Revert": "Reverter",
+  "Apply Now": "Aplicar agora",
+  "Duplicate": "Duplicar",
+  "Export…": "Exportar…",
+  "Delete…": "Apagar…",
+  "More actions for %@": "Mais ações para %@",
+  "Behaviour": "Comportamento",
+  "Add missing Spaces when applying automatically": "Adicionar Espaços que faltam ao aplicar automaticamente",
+  "Adding a Space briefly opens Mission Control under a cover. Manual applies always add them.": "Adicionar um Espaço abre o Mission Control por um instante, sob uma cobertura. Aplicações manuais sempre os adicionam.",
+  "Keep this environment respected": "Manter este ambiente respeitado",
+  "New windows of the apps in this environment go to their Space and position.": "Novas janelas dos apps deste ambiente vão para o Espaço e a posição delas.",
+  "Place new windows of these apps": "Posicionar novas janelas destes apps",
+  "When I move a window myself": "Quando eu mesmo mover uma janela",
+  "At most %lld corrections per window per minute": {
+    "en": {
+      "one": "At most %lld correction per window per minute",
+      "other": "At most %lld corrections per window per minute"
+    },
+    "pt-BR": {
+      "one": "No máximo %lld correção por janela por minuto",
+      "other": "No máximo %lld correções por janela por minuto"
+    }
+  },
+  "Monitors": "Monitores",
+  "(main)": "(principal)",
+  "built-in": "integrado",
+  "estimated from an old layout": "estimado a partir de um layout antigo",
+  "Spaces and windows": "Espaços e janelas",
+  "Desktop %lld": "Mesa %lld",
+  "Place %@": "Posicionar %@",
+  "How this window is recognised": "Como esta janela é reconhecida",
+  "Matching options for %@": "Opções de correspondência de %@",
+  "Match": "Correspondência",
+  "Title": "Título",
+  "Otherwise use the app's window #%lld": "Senão, usar a janela nº %lld do app",
+  "untitled": "sem título",
+  "Apps to launch": "Apps para abrir",
+  "Add App": "Adicionar app",
+  "Apps listed here are opened when the environment is applied and they are not running.": "Os apps listados aqui são abertos quando o ambiente é aplicado e não estão em execução.",
+  "Hidden": "Oculto",
+  "Remove %@": "Remover %@",
+  "Open with URL or path (optional)": "Abrir com URL ou caminho (opcional)",
+  "Arguments (optional, space separated)": "Argumentos (opcional, separados por espaço)",
+  "Rules": "Regras",
+  "Add Rule": "Adicionar regra",
+  "“Always on this Space” for an app, only while this environment is active. Needs “Keep this environment respected”.": "“Sempre neste Espaço” para um app, só enquanto este ambiente está ativo. Requer “Manter este ambiente respeitado”.",
+  "Monitor": "Monitor",
+  "Remove rule for %@": "Remover regra de %@",
+  "Save Current Setup": "Salvar configuração atual",
+  "Name (Home, Work…)": "Nome (Casa, Trabalho…)",
+  "Include": "Incluir",
+  "Window positions": "Posições das janelas",
+  "Space names, icons, colours and notes": "Nomes, ícones, cores e notas dos Espaços",
+  "Apps": "Apps",
+  "Place": "Posicionar",
+  "Launch": "Abrir",
+  "Preview": "Pré-visualização",
+  "Last apply: %@ (%@)": "Última aplicação: %@ (%@)",
+  "from the menu": "pelo menu",
+  "from Settings": "pelos Ajustes",
+  "from a link": "por um link",
+  "from a notification": "por uma notificação",
+  "suggested": "sugerida",
+  "at launch": "ao abrir",
+  "monitors changed": "monitores mudaram",
+  "after waking": "ao despertar",
+  "Halves": "Metades",
+  "Corners": "Cantos",
+  "Thirds": "Terços",
+  "Fourths": "Quartos",
+  "Sixths": "Sextos",
+  "Eighths": "Oitavos",
+  "Size": "Tamanho",
+  "Move to Edge": "Mover para a Borda",
+  "Displays": "Telas",
+  "Left Half": "Metade Esquerda",
+  "Right Half": "Metade Direita",
+  "Center Half": "Metade Central",
+  "Top Half": "Metade Superior",
+  "Bottom Half": "Metade Inferior",
+  "Top Left": "Superior Esquerdo",
+  "Top Right": "Superior Direito",
+  "Bottom Left": "Inferior Esquerdo",
+  "Bottom Right": "Inferior Direito",
+  "First Third": "Primeiro Terço",
+  "Center Third": "Terço Central",
+  "Last Third": "Último Terço",
+  "First Two Thirds": "Primeiros Dois Terços",
+  "Center Two Thirds": "Dois Terços Centrais",
+  "Last Two Thirds": "Últimos Dois Terços",
+  "First Fourth": "Primeiro Quarto",
+  "Second Fourth": "Segundo Quarto",
+  "Third Fourth": "Terceiro Quarto",
+  "Last Fourth": "Último Quarto",
+  "First Three Fourths": "Primeiros Três Quartos",
+  "Last Three Fourths": "Últimos Três Quartos",
+  "Top Left Sixth": "Sexto Superior Esquerdo",
+  "Top Center Sixth": "Sexto Superior Central",
+  "Top Right Sixth": "Sexto Superior Direito",
+  "Bottom Left Sixth": "Sexto Inferior Esquerdo",
+  "Bottom Center Sixth": "Sexto Inferior Central",
+  "Bottom Right Sixth": "Sexto Inferior Direito",
+  "Top Left Eighth": "Oitavo Superior Esquerdo",
+  "Top Center Left Eighth": "Oitavo Superior Central Esquerdo",
+  "Top Center Right Eighth": "Oitavo Superior Central Direito",
+  "Top Right Eighth": "Oitavo Superior Direito",
+  "Bottom Left Eighth": "Oitavo Inferior Esquerdo",
+  "Bottom Center Left Eighth": "Oitavo Inferior Central Esquerdo",
+  "Bottom Center Right Eighth": "Oitavo Inferior Central Direito",
+  "Bottom Right Eighth": "Oitavo Inferior Direito",
+  "Maximize": "Maximizar",
+  "Almost Maximize": "Quase Maximizar",
+  "Maximize Height": "Maximizar Altura",
+  "Larger": "Aumentar",
+  "Smaller": "Diminuir",
+  "Move to Center": "Mover para o Centro",
+  "Restore": "Restaurar",
+  "Next Display": "Próxima Tela",
+  "Previous Display": "Tela Anterior",
+  "Move to Left Edge": "Mover para a Borda Esquerda",
+  "Move to Right Edge": "Mover para a Borda Direita",
+  "Move to Top Edge": "Mover para a Borda Superior",
+  "Move to Bottom Edge": "Mover para a Borda Inferior",
+  "Top Left Corner": "Canto Superior Esquerdo",
+  "Top Edge": "Borda Superior",
+  "Top Right Corner": "Canto Superior Direito",
+  "Left Edge": "Borda Esquerda",
+  "Right Edge": "Borda Direita",
+  "Bottom Left Corner": "Canto Inferior Esquerdo",
+  "Bottom Edge": "Borda Inferior",
+  "Bottom Right Corner": "Canto Inferior Direito",
+  "Left half · top/bottom half near corners": "Metade esquerda · metade superior/inferior perto dos cantos",
+  "Right half · top/bottom half near corners": "Metade direita · metade superior/inferior perto dos cantos",
+  "Thirds · two thirds toward center": "Terços · dois terços em direção ao centro",
+  "Thirds · top/bottom half near corners": "Terços · metade superior/inferior perto dos cantos",
+  "Left or right half": "Metade esquerda ou direita",
+  "Top sixths from corners · maximize": "Sextos superiores a partir dos cantos · maximizar",
+  "Bottom sixths from corners · thirds": "Sextos inferiores a partir dos cantos · terços",
+  "Top or bottom half": "Metade superior ou inferior",
+  "Top eighths from corners · maximize": "Oitavos superiores a partir dos cantos · maximizar",
+  "Bottom eighths from corners · thirds": "Oitavos inferiores a partir dos cantos · terços",
+  "Left half · quarter near corners": "Metade esquerda · quarto perto dos cantos",
+  "Right half · quarter near corners": "Metade direita · quarto perto dos cantos",
+  "Nothing": "Nada",
+  "Top Third": "Terço Superior",
+  "Middle Third": "Terço do Meio",
+  "Bottom Third": "Terço Inferior",
+  "Top Fourth": "Quarto Superior",
+  "Upper Middle Fourth": "Quarto Médio Superior",
+  "Lower Middle Fourth": "Quarto Médio Inferior",
+  "Bottom Fourth": "Quarto Inferior",
+  "Top Two Thirds": "Dois Terços Superiores",
+  "Bottom Two Thirds": "Dois Terços Inferiores",
+  "Top Three Fourths": "Três Quartos Superiores",
+  "Bottom Three Fourths": "Três Quartos Inferiores",
+  "Middle Left Sixth": "Sexto do Meio Esquerdo",
+  "Middle Right Sixth": "Sexto do Meio Direito",
+  "Upper Middle Left Eighth": "Oitavo Médio Superior Esquerdo",
+  "Upper Middle Right Eighth": "Oitavo Médio Superior Direito",
+  "Lower Middle Left Eighth": "Oitavo Médio Inferior Esquerdo",
+  "Lower Middle Right Eighth": "Oitavo Médio Inferior Direito",
+  "top left": "superior esquerdo",
+  "top center": "superior central",
+  "top right": "superior direito",
+  "middle left": "meio à esquerda",
+  "middle center": "centro",
+  "middle right": "meio à direita",
+  "bottom left": "inferior esquerdo",
+  "bottom center": "inferior central",
+  "bottom right": "inferior direito",
+  "Left Third": "Terço Esquerdo",
+  "Right Third": "Terço Direito",
+  "Left Two Thirds": "Dois Terços à Esquerda",
+  "Right Two Thirds": "Dois Terços à Direita",
+  "Top Left Quarter": "Quarto Superior Esquerdo",
+  "Top Right Quarter": "Quarto Superior Direito",
+  "Bottom Left Quarter": "Quarto Inferior Esquerdo",
+  "Bottom Right Quarter": "Quarto Inferior Direito",
+  "Full Screen": "Tela Cheia",
+  "Almost Full": "Quase Cheia",
+  "Centered": "Centralizada",
+  "Full size": "Tamanho total",
+  "Centered Compact": "Centralizada Compacta",
+  "Centered Wide": "Centralizada Larga",
+  "the side edges and corners": "as bordas laterais e os cantos",
+  "the top edge": "a borda superior",
+  "⌥-dragging": "arrastar com ⌥",
+  "macOS window tiling is on, so Snap leaves %@ to macOS. Keyboard shortcuts still work. To use Snap’s areas there, let AltSpace take over “Window tiling and drag to top” in Settings › Modules, or turn tiling off in System Settings › Desktop & Dock.": "A organização de janelas lado a lado do macOS está ativada, então o Snap deixa %@ para o macOS. Os atalhos de teclado continuam funcionando. Para usar as áreas do Snap ali, deixe o AltSpace assumir “Organização lado a lado e arrastar para o topo” em Ajustes › Módulos, ou desative a organização lado a lado em Ajustes do Sistema › Mesa e Dock.",
+  "Window": "Janela",
+  "Your Presets": "Seus predefinidos",
+  "Top": "Superior",
+  "Bottom": "Inferior",
+  "Left": "Esquerda",
+  "Right": "Direita",
+  "Center": "Centro",
+  "Full": "Inteira",
+  "Upper Middle": "Meio Superior",
+  "Lower Middle": "Meio Inferior",
+  "Top Center": "Superior Central",
+  "Middle Left": "Meio Esquerdo",
+  "Middle Center": "Centro",
+  "Middle Right": "Meio Direito",
+  "Bottom Center": "Inferior Central",
+  "Left Quarter": "Quarto Esquerdo",
+  "Second Quarter": "Segundo Quarto",
+  "Third Quarter": "Terceiro Quarto",
+  "Right Quarter": "Quarto Direito",
+  "Do nothing": "Não fazer nada",
+  "Cycle sizes: ½ → ⅔ → ⅓": "Alternar tamanhos: ½ → ⅔ → ⅓",
+  "Move to the adjacent display": "Mover para a tela adjacente",
+  "Cycle through displays": "Alternar entre as telas",
+  "Halves: adjacent display · others: cycle sizes": "Metades: tela adjacente · outros: alternar tamanhos",
+  "When Stage Manager is on": "Quando o Stage Manager estiver ativado",
+  "Always": "Sempre",
+  "Never": "Nunca",
+  "Replaces AltSpace’s “%@” while Snap is on.": "Substitui “%@” do AltSpace enquanto o Snap está ativado.",
+  "Same as “%@”.": "Igual a “%@”.",
+  "No click needed": "Sem clique",
+  "Left button": "Botão esquerdo",
+  "Right button": "Botão direito",
+  "Either button": "Qualquer botão",
+  "Move shortcut key (only its modifiers are used)": "tecla do atalho de mover (só os modificadores são usados)",
+  "Resize shortcut key (only its modifiers are used)": "tecla do atalho de redimensionar (só os modificadores são usados)",
+  "Swift Shift preferences not found.": "Preferências do Swift Shift não encontradas.",
+  "%lld ignored apps": {
+    "en": {
+      "zero": "%lld ignored apps",
+      "one": "%lld ignored app",
+      "other": "%lld ignored apps"
+    },
+    "pt-BR": {
+      "zero": "%lld apps ignorados",
+      "one": "%lld app ignorado",
+      "other": "%lld apps ignorados"
+    }
+  },
+  "Imported Swift Shift: move %@, resize %@, %@.": "Swift Shift importado: mover %@, redimensionar %@, %@.",
+  "Not supported here: %@.": "Não suportado aqui: %@.",
+  "Imported %lld Rectangle shortcuts": {
+    "en": {
+      "zero": "Imported %lld Rectangle shortcuts",
+      "one": "Imported %lld Rectangle shortcut",
+      "other": "Imported %lld Rectangle shortcuts"
+    },
+    "pt-BR": {
+      "zero": "%lld atalhos do Rectangle importados",
+      "one": "%lld atalho do Rectangle importado",
+      "other": "%lld atalhos do Rectangle importados"
+    }
+  },
+  "%lld left unassigned as in Rectangle": {
+    "en": {
+      "one": "%lld left unassigned as in Rectangle",
+      "other": "%lld left unassigned as in Rectangle"
+    },
+    "pt-BR": {
+      "one": "%lld ficou sem atribuição, como no Rectangle",
+      "other": "%lld ficaram sem atribuição, como no Rectangle"
+    }
+  },
+  "settings: %@": "ajustes: %@",
+  "%lld shortcuts also used by AltSpace (Snap’s key wins while Snap is on).": {
+    "en": {
+      "one": "%lld shortcut also used by AltSpace (Snap’s key wins while Snap is on).",
+      "other": "%lld shortcuts also used by AltSpace (Snap’s key wins while Snap is on)."
+    },
+    "pt-BR": {
+      "one": "%lld atalho também é usado pelo AltSpace (a tecla do Snap vale enquanto o Snap está ativado).",
+      "other": "%lld atalhos também são usados pelo AltSpace (a tecla do Snap vale enquanto o Snap está ativado)."
+    }
+  },
+  "repeated commands mode %lld (using “cycle sizes”)": "modo de comandos repetidos %lld (usando “alternar tamanhos”)",
+  "repeated commands mode %lld (using “do nothing”)": "modo de comandos repetidos %lld (usando “não fazer nada”)",
+  "repeated commands mode %lld (kept AltSpace’s setting)": "modo de comandos repetidos %lld (mantido o ajuste do AltSpace)",
+  "repeated commands": "comandos repetidos",
+  "gaps": "espaçamentos",
+  "almost-maximize size": "tamanho de quase maximizar",
+  "size step": "passo de tamanho",
+  "snap by dragging": "ajustar ao arrastar",
+  "snap areas": "áreas de ajuste",
+  "ignored apps": "apps ignorados",
+  "Todo mode": "modo Todo",
+  "landscape": "paisagem",
+  "portrait": "retrato",
+  "%@ %@ snap area (action %lld)": "área de ajuste “%2$@” no modo %1$@ (ação %3$lld)",
+  "%@ %@ snap area (compound %lld)": "área de ajuste “%2$@” no modo %1$@ (composta %3$lld)",
+  "Rectangle preferences not found": "Preferências do Rectangle não encontradas",
+  "Spaces overview": "Visão geral dos Espaços",
+  "Quick switch": "Troca rápida",
+  "Spaces and windows (Mission Control)": "Espaços e janelas (Mission Control)",
+  "App and window switcher": "Alternador de apps e janelas",
+  "Space shortcuts": "Atalhos de Espaços",
+  "Animated Space changes": "Troca de Espaços animada",
+  "Disable native Mission Control": "Desativar o Mission Control nativo",
+  "Drag to move and resize": "Arrastar para mover e redimensionar",
+  "Every Space on every monitor, with windows you can drag between them. Replaces Mission Control.": "Todos os Espaços de todos os monitores, com janelas que você pode arrastar entre eles. Substitui o Mission Control.",
+  "Type a Space's name to jump to it.": "Digite o nome de um Espaço para ir até ele.",
+  "Every Space on top and the windows of the Space you pick, with drag between them.": "Todos os Espaços em cima e as janelas do Espaço que você escolher, com arrastar entre eles.",
+  "Every installed app in a grid, with folders, ordering and search.": "Todos os apps instalados em uma grade, com pastas, ordenação e busca.",
+  "Replaces ⌘Tab and ⌥Tab with app and window switching across Spaces.": "Substitui ⌘Tab e ⌥Tab pela troca de apps e janelas entre Espaços.",
+  "This app's windows, this Space's windows or every window, laid out to pick from. Replaces App Exposé.": "As janelas deste app, deste Espaço ou todas as janelas, dispostas para você escolher. Substitui o App Exposé.",
+  "Next, previous, back, jump to Space 1–10 and send the front window there.": "Próximo, anterior, voltar, ir para o Espaço 1–10 e enviar a janela da frente para lá.",
+  "Scroll through the Spaces to the one you picked instead of the hard cut.": "Rola pelos Espaços até o escolhido, em vez do corte seco.",
+  "Apple's Mission Control and App Exposé are replaced by AltSpace's whenever they open, and the triggers below are turned off in macOS. Everything is restored exactly when AltSpace quits. With the overview or Exposé module off, that one stays Apple's.": "O Mission Control e o App Exposé da Apple são substituídos pelos do AltSpace sempre que abrem, e os acionadores abaixo são desativados no macOS. Tudo é restaurado exatamente quando o AltSpace é encerrado. Com o módulo de visão geral ou de Exposé desativado, esse continua sendo o da Apple.",
+  "Shortcuts and screen-edge snapping, with a footprint showing where the window lands.": "Atalhos e encaixe nas bordas da tela, com uma prévia mostrando onde a janela vai ficar.",
+  "Hold modifiers to move or resize the window under the pointer.": "Mantenha modificadores pressionados para mover ou redimensionar a janela sob o ponteiro.",
+  "Recognize the connected monitors and apply that setup's Spaces and window layout automatically.": "Reconhece os monitores conectados e aplica automaticamente os Espaços e o layout de janelas dessa configuração.",
+  "AltSpace needs Accessibility to move and resize windows. Grant it in System Settings › Privacy & Security › Accessibility, then try again.": "O AltSpace precisa de Acessibilidade para mover e redimensionar janelas. Conceda em Ajustes do Sistema › Privacidade e Segurança › Acessibilidade e tente de novo.",
+  "There is no saved layout named “%@”.": "Não há nenhum layout salvo com o nome “%@”.",
+  "The layout “%@” is unreadable. Save it again to replace it.": "O layout “%@” não pode ser lido. Salve-o de novo para substituí-lo.",
+  "Could not write the layout: %@": "Não foi possível gravar o layout: %@",
+  "Restored %lld windows": {
+    "en": {
+      "zero": "Restored %lld windows",
+      "one": "Restored %lld window",
+      "other": "Restored %lld windows"
+    },
+    "pt-BR": {
+      "zero": "%lld janelas restauradas",
+      "one": "%lld janela restaurada",
+      "other": "%lld janelas restauradas"
+    }
+  },
+  "%lld moved to their Space": {
+    "en": {
+      "one": "%lld moved to its Space",
+      "other": "%lld moved to their Space"
+    },
+    "pt-BR": {
+      "one": "%lld movida para o Espaço dela",
+      "other": "%lld movidas para o Espaço delas"
+    }
+  },
+  "%lld stayed in the current Space": {
+    "en": {
+      "one": "%lld stayed in the current Space",
+      "other": "%lld stayed in the current Space"
+    },
+    "pt-BR": {
+      "one": "%lld ficou no Espaço atual",
+      "other": "%lld ficaram no Espaço atual"
+    }
+  },
+  "%lld skipped (app not running / Space gone)": {
+    "en": {
+      "one": "%lld skipped (app not running / Space gone)",
+      "other": "%lld skipped (app not running / Space gone)"
+    },
+    "pt-BR": {
+      "one": "%lld ignorada (app não aberto / Espaço não existe mais)",
+      "other": "%lld ignoradas (app não aberto / Espaço não existe mais)"
+    }
+  },
+  "%lld issues": {
+    "en": {
+      "one": "%lld issue",
+      "other": "%lld issues"
+    },
+    "pt-BR": {
+      "one": "%lld problema",
+      "other": "%lld problemas"
+    }
+  },
+  "Applied %lld of %@": "%lld de %@ aplicados",
+  "%lld had no matching Space": {
+    "en": {
+      "one": "%lld had no matching Space",
+      "other": "%lld had no matching Space"
+    },
+    "pt-BR": {
+      "one": "%lld não tinha Espaço correspondente",
+      "other": "%lld não tinham Espaço correspondente"
+    }
+  },
+  "%lld Spaces were left unchanged": {
+    "en": {
+      "one": "%lld Space was left unchanged",
+      "other": "%lld Spaces were left unchanged"
+    },
+    "pt-BR": {
+      "one": "%lld Espaço ficou sem alteração",
+      "other": "%lld Espaços ficaram sem alteração"
+    }
+  },
+  "Profile %lld": "Perfil %lld",
+  "Developer": "Desenvolvedor",
+  "Code": "Código",
+  "Terminal": "Terminal",
+  "Browser": "Navegador",
+  "Chat": "Chat",
+  "Docs": "Documentos",
+  "Music": "Música",
+  "Designer": "Designer",
+  "Canvas": "Canvas",
+  "Assets": "Recursos",
+  "References": "Referências",
+  "Inbox": "Entrada",
+  "Freelancer": "Freelancer",
+  "Clients": "Clientes",
+  "Invoices": "Faturas",
+  "Mail": "E-mail",
+  "Focus": "Foco",
+  "Portfolio": "Portfólio",
+  "Admin": "Administração",
+  "Personal": "Pessoal",
+  "Main": "Principal",
+  "Media": "Mídia",
+  "Games": "Jogos",
+  "Shopping": "Compras",
+  "Automatic": "Automática",
+  "Compact": "Compacta",
+  "Comfortable": "Confortável",
+  "Grid": "Grade",
+  "Density": "Densidade",
+  "Automatic sizes icons to the screen. Compact fits more apps per page; Comfortable shows bigger icons.": "Automática ajusta os ícones à tela. Compacta cabe mais apps por página; Confortável mostra ícones maiores.",
+  "Show background apps": "Mostrar apps em segundo plano",
+  "Include menu-bar helpers and background services (apps that set LSUIElement or LSBackgroundOnly).": "Inclui auxiliares da barra de menus e serviços em segundo plano (apps que definem LSUIElement ou LSBackgroundOnly).",
+  "Hidden apps": "Apps ocultos",
+  "Layout": "Layout",
+  "Reset layout": "Redefinir layout",
+  "Removes every folder and sorts all apps alphabetically. Hidden apps stay hidden.": "Remove todas as pastas e ordena todos os apps em ordem alfabética. Apps ocultos continuam ocultos.",
+  "Reset Layout…": "Redefinir layout…",
+  "Reset the Launchpad layout?": "Redefinir o layout do Launchpad?",
+  "Reset Layout": "Redefinir layout",
+  "All folders are removed and every app is sorted alphabetically. This cannot be undone.": "Todas as pastas são removidas e todos os apps são ordenados em ordem alfabética. Não é possível desfazer.",
+  "No hidden apps": "Nenhum app oculto",
+  "%lld hidden apps": {
+    "en": {
+      "one": "%lld hidden app",
+      "other": "%lld hidden apps"
+    },
+    "pt-BR": {
+      "one": "%lld app oculto",
+      "other": "%lld apps ocultos"
+    }
+  },
+  "Hide an app from its right-click menu in the Launchpad. Hidden apps are left out of pages and search.": "Oculte um app pelo menu de clique secundário no Launchpad. Apps ocultos ficam fora das páginas e da busca.",
+  "Done": "OK",
+  "Manage…": "Gerenciar…",
+  "Show All": "Mostrar todos",
+  "Show": "Mostrar",
+  "Show %@": "Mostrar %@",
+  "Search apps": "Buscar apps",
+  "Clear search": "Limpar busca",
+  "Launchpad options": "Opções do Launchpad",
+  "Show Background Apps": "Mostrar apps em segundo plano",
+  "Hidden Apps (%lld)": "Apps ocultos (%lld)",
+  "Show “%@”": "Mostrar “%@”",
+  "Launchpad Settings…": "Ajustes do Launchpad…",
+  "%@ folder": "Pasta %@",
+  "Folder name": "Nome da pasta",
+  "Rename folder": "Renomear pasta",
+  "Renames the folder": "Renomeia a pasta",
+  "%@, folder, %lld apps": {
+    "en": {
+      "zero": "%1$@, folder, %2$lld apps",
+      "one": "%1$@, folder, %2$lld app",
+      "other": "%1$@, folder, %2$lld apps"
+    },
+    "pt-BR": {
+      "zero": "%1$@, pasta, %2$lld apps",
+      "one": "%1$@, pasta, %2$lld app",
+      "other": "%1$@, pasta, %2$lld apps"
+    }
+  },
+  "Opens the folder": "Abre a pasta",
+  "Opens the app": "Abre o app",
+  "Open and Keep Launchpad Open": "Abrir e manter o Launchpad aberto",
+  "Open": "Abrir",
+  "Show in Finder": "Mostrar no Finder",
+  "Remove from Folder": "Remover da pasta",
+  "Add to Folder": "Adicionar à pasta",
+  "New Folder": "Nova pasta",
+  "Hide": "Ocultar",
+  "Rename…": "Renomear…",
+  "Ungroup": "Desagrupar",
+  "Loading apps…": "Carregando apps…",
+  "No apps match “%@”": "Nenhum app corresponde a “%@”",
+  "Show the hidden app “%@”": "Mostrar o app oculto “%@”",
+  "Show %lld hidden apps that match": {
+    "en": {
+      "one": "Show %lld hidden app that matches",
+      "other": "Show %lld hidden apps that match"
+    },
+    "pt-BR": {
+      "one": "Mostrar %lld app oculto correspondente",
+      "other": "Mostrar %lld apps ocultos correspondentes"
+    }
+  },
+  "Include %lld background apps": {
+    "en": {
+      "one": "Include %lld background app",
+      "other": "Include %lld background apps"
+    },
+    "pt-BR": {
+      "one": "Incluir %lld app em segundo plano",
+      "other": "Incluir %lld apps em segundo plano"
+    }
+  },
+  "No apps found": "Nenhum app encontrado",
+  "Every app is hidden": "Todos os apps estão ocultos",
+  "Show All Hidden Apps": "Mostrar todos os apps ocultos",
+  "%lld results": {
+    "en": {
+      "zero": "%lld results",
+      "one": "%lld result",
+      "other": "%lld results"
+    },
+    "pt-BR": {
+      "zero": "%lld resultados",
+      "one": "%lld resultado",
+      "other": "%lld resultados"
+    }
+  },
+  "%lld of %lld": "%lld de %lld",
+  "Page %lld": "Página %lld",
+  "Page %lld of %lld": "Página %lld de %lld",
+  "Previous page": "Página anterior",
+  "Next page": "Próxima página",
+  "Drop between apps to reorder  ·  Hold outside the folder to take the app out": "Solte entre apps para reordenar  ·  Segure fora da pasta para tirar o app",
+  "Hold over an app to make a folder  ·  ⌥ reorders only  ·  Hold at a side edge to turn the page": "Segure sobre um app para criar uma pasta  ·  ⌥ só reordena  ·  Segure numa borda lateral para virar a página",
+  "↩ saves the name  ·  Esc cancels": "↩ salva o nome  ·  Esc cancela",
+  "Esc closes the folder  ·  Click the name to rename  ·  Drag an app out to remove it": "Esc fecha a pasta  ·  Clique no nome para renomear  ·  Arraste um app para fora para removê-lo",
+  "↑↓←→ select  ·  ↩ opens  ·  ⌘↩ keeps Launchpad open  ·  Esc clears": "↑↓←→ seleciona  ·  ↩ abre  ·  ⌘↩ mantém o Launchpad aberto  ·  Esc limpa",
+  "Type to search  ·  Arrows select  ·  ⌘← ⌘→ or scroll to turn pages  ·  ↩ opens": "Digite para buscar  ·  Setas selecionam  ·  ⌘← ⌘→ ou role para virar páginas  ·  ↩ abre",
+  "Type to search  ·  Arrows select  ·  ↩ opens  ·  Drag an app onto another to make a folder": "Digite para buscar  ·  Setas selecionam  ·  ↩ abre  ·  Arraste um app sobre outro para criar uma pasta",
+  "Folder": "Pasta",
+  "Business": "Negócios",
+  "Developer Tools": "Ferramentas de Desenvolvedor",
+  "Education": "Educação",
+  "Entertainment": "Entretenimento",
+  "Finance": "Finanças",
+  "Graphics & Design": "Gráficos e Design",
+  "Health & Fitness": "Saúde e Fitness",
+  "Lifestyle": "Estilo de Vida",
+  "Medical": "Medicina",
+  "News": "Notícias",
+  "Photography": "Fotografia",
+  "Productivity": "Produtividade",
+  "Reference": "Referência",
+  "Social": "Redes Sociais",
+  "Sports": "Esportes",
+  "Travel": "Viagem",
+  "Utilities": "Utilitários",
+  "Video": "Vídeo",
+  "Weather": "Tempo"
+}

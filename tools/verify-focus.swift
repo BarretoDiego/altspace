@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Proves the one thing that matters when picking a window: you land on the Space it lives on.
 //   swift tools/verify-focus.swift
 import Foundation

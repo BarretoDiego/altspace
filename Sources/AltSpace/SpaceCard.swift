@@ -183,7 +183,7 @@ struct SpaceCard: View, Equatable {
                     .onTapGesture(count: 2) { startRename() }
             }
 
-            Text(windows.isEmpty ? "" : (windows.count == 1 ? "1 window" : "\(windows.count) windows"))
+            Text(windows.isEmpty ? "" : String(localized: "\(windows.count) windows"))
                 .font(style.type.caption)
                 .foregroundStyle(style.tertiaryText)
                 .lineLimit(1)
@@ -198,9 +198,9 @@ struct SpaceCard: View, Equatable {
     }
 
     private var accessibilityText: String {
-        var parts = [name, "Desktop \(space.number)"]
-        parts.append(windows.isEmpty ? "empty Space" : "\(windows.count) windows")
-        if isCurrent { parts.append("current Space") }
+        var parts = [name, String(localized: "Desktop \(space.number)")]
+        parts.append(windows.isEmpty ? String(localized: "empty Space") : String(localized: "\(windows.count) windows"))
+        if isCurrent { parts.append(String(localized: "current Space")) }
         parts.append(Design.cleanDisplayName(space.displayName))
         return parts.joined(separator: ", ")
     }

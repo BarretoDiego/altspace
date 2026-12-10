@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // End-to-end shortcut matrix for one AltSpace process. This is the QA-owned copy of
 // tools/verify-shortcuts.swift (the lead's file is not edited): it takes the PID under
 // test, emits one machine-readable RESULT line per assertion, restores every display to

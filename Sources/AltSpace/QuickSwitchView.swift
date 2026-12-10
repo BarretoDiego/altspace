@@ -47,7 +47,7 @@ private struct QuickSwitchContent: View {
     /// "Dia, Slack · 3 windows" — the point of the list is knowing where things are.
     private func contents(for space: SpaceRef) -> String {
         let windows = model.windows(on: space)
-        guard !windows.isEmpty else { return "Empty" }
+        guard !windows.isEmpty else { return String(localized: "Empty") }
         var names: [String] = []
         for window in windows where !names.contains(window.app) {
             names.append(window.app)
@@ -55,7 +55,7 @@ private struct QuickSwitchContent: View {
         }
         let apps = names.joined(separator: ", ")
         let count = windows.count
-        return "\(apps) · \(count) window\(count == 1 ? "" : "s")"
+        return "\(apps) · " + String(localized: "\(count) windows")
     }
 
     static let maxRows = QuickSwitchView.maxRows
@@ -274,7 +274,7 @@ private struct QuickSwitchContent: View {
         .onTapGesture { model.switchTo(space) }
         .onHover { inside in if inside, acceptsHover { model.selection = index } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(store.name(for: space)), Desktop \(space.number)\(space.id == model.currentSpace?.id ? ", current Space" : "")")
+        .accessibilityLabel(accessibilityText(for: space))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -307,13 +307,19 @@ private struct QuickSwitchContent: View {
         }
     }
 
+    private func accessibilityText(for space: SpaceRef) -> String {
+        var parts = [store.name(for: space), String(localized: "Desktop \(space.number)")]
+        if space.id == model.currentSpace?.id { parts.append(String(localized: "current Space")) }
+        return parts.joined(separator: ", ")
+    }
+
     /// Total Spaces, never only the filtered ones: "5 Spaces · 0 matches" tells the truth.
     private var countText: String {
         let total = model.spaces.count
-        let spaces = total == 1 ? "1 Space" : "\(total) Spaces"
+        let spaces = String(localized: "\(total) Spaces")
         let filtered = allMatches.count
         guard !model.filter.isEmpty else { return spaces }
-        return filtered == 1 ? "\(spaces) · 1 match" : "\(spaces) · \(filtered) matches"
+        return "\(spaces) · " + String(localized: "\(filtered) matches")
     }
 
     private func commit() {

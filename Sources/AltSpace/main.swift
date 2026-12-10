@@ -354,9 +354,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func warnWindowMove() {
         guard HotKeys.shared.isTrusted else { return }
         let alert = NSAlert()
-        alert.messageText = "This macOS build refused the window move"
-        alert.informativeText = "AltSpace asked the WindowServer to hand the front window to another Space and it returned an error. The rest of the app is unaffected."
-        alert.addButton(withTitle: "OK")
+        alert.messageText = String(localized: "This macOS build refused the window move")
+        alert.informativeText = String(localized: "AltSpace asked the WindowServer to hand the front window to another Space and it returned an error. The rest of the app is unaffected.")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
 }
@@ -470,6 +470,10 @@ if CommandLine.arguments.contains("--expose-selftest") {
     exit(result.passed ? 0 : 1)
 }
 
+if CommandLine.arguments.contains("--l10n-selftest") {
+    exit(L10nSelfTest.run())
+}
+
 if CommandLine.arguments.contains("--selftest") {
     let model = SpacesModel.shared
     model.refresh()
@@ -491,3 +495,71 @@ if CommandLine.arguments.contains("--selftest") {
 
 app.delegate = delegate
 app.run()
+
+// MARK: - Localization self-test (`--l10n-selftest`)
+
+/// Headless: reads the shipped Portuguese strings and checks a few lookups through the same
+/// `String(localized:)` path the app uses, plus that every English key has a Portuguese entry.
+/// Prefers the bundle's `pt-BR.lproj`; a plain `swift build` binary has none, so it falls back to
+/// `build/Localization/pt-BR.lproj` (`swift tools/l10n.swift build build/Localization`), else SKIP.
+enum L10nSelfTest {
+    static func run() -> Int32 {
+        let fm = FileManager.default
+        let fallback = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("build/Localization/pt-BR.lproj").path
+        let ptPath: String
+        if let bundled = Bundle.main.path(forResource: "pt-BR", ofType: "lproj") {
+            ptPath = bundled
+        } else if fm.fileExists(atPath: fallback) {
+            ptPath = fallback
+        } else {
+            print("l10n selftest SKIP: no pt-BR.lproj in the bundle or in build/Localization")
+            return 0
+        }
+        let enPath = URL(fileURLWithPath: ptPath).deletingLastPathComponent().appendingPathComponent("en.lproj").path
+        print("l10n selftest: \(ptPath)")
+        // An .lproj folder read as a flat bundle: its Localizable tables are the only ones, so every
+        // lookup answers in that language whatever the system's is.
+        guard let pt = Bundle(path: ptPath) else {
+            print("FAIL could not open \(ptPath) as a bundle")
+            return 1
+        }
+        let ptBR = Locale(identifier: "pt-BR")
+        var failures = 0
+        func expect(_ name: String, _ got: String, _ want: String) {
+            let ok = got == want
+            if !ok { failures += 1 }
+            print("\(ok ? "PASS" : "FAIL") \(name): got \"\(got)\", want \"\(want)\"")
+        }
+        let three = 3, one = 1, five = 5
+        expect("Desktop %lld (3)", String(localized: "Desktop \(three)", bundle: pt, locale: ptBR), "Mesa 3")
+        expect("%lld windows (1)", String(localized: "\(one) windows", bundle: pt, locale: ptBR), "1 janela")
+        expect("%lld windows (5)", String(localized: "\(five) windows", bundle: pt, locale: ptBR), "5 janelas")
+        expect("Language", String(localized: "Language", bundle: pt, locale: ptBR), "Idioma")
+        // A plural with other arguments around the count (positional forms in the stringsdict).
+        let layout = "Grid", space = "Mesa 2" // l10n-ignore (sample arguments)
+        expect("%@ doesn’t fit %lld windows on %@. (1)",
+               String(localized: "\(layout) doesn’t fit \(one) windows on \(space).", bundle: pt, locale: ptBR),
+               "Grid não comporta 1 janela em Mesa 2.")
+
+        func keys(_ directory: String) -> Set<String>? {
+            let strings = NSDictionary(contentsOfFile: directory + "/Localizable.strings") as? [String: String]
+            let plurals = NSDictionary(contentsOfFile: directory + "/Localizable.stringsdict") as? [String: Any]
+            guard let strings else { return nil }
+            return Set(strings.keys).union(plurals?.keys ?? [String: Any]().keys)
+        }
+        if let en = keys(enPath), let ptKeys = keys(ptPath) {
+            let missing = en.subtracting(ptKeys).sorted()
+            if missing.isEmpty {
+                print("PASS every English key (\(en.count)) has a pt-BR entry")
+            } else {
+                failures += 1
+                print("FAIL \(missing.count) English key(s) missing in pt-BR: \(missing.prefix(10).joined(separator: " | "))")
+            }
+        } else {
+            failures += 1
+            print("FAIL could not read Localizable.strings in \(enPath) and \(ptPath)")
+        }
+        print(failures == 0 ? "l10n selftest: all passed" : "l10n selftest: \(failures) failure(s)")
+        return failures == 0 ? 0 : 1
+    }
+}

@@ -104,11 +104,11 @@ struct TitleMatch: Codable, Equatable, Hashable {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .exact: return "Exact title"
-            case .contains: return "Title contains"
-            case .prefix: return "Title starts with"
-            case .regex: return "Title matches regex"
-            case .any: return "Any window of the app"
+            case .exact: return String(localized: "Exact title")
+            case .contains: return String(localized: "Title contains")
+            case .prefix: return String(localized: "Title starts with")
+            case .regex: return String(localized: "Title matches regex")
+            case .any: return String(localized: "Any window of the app")
             }
         }
     }
@@ -320,9 +320,9 @@ enum AutoApplyMode: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .automatic: return "Apply automatically"
-        case .ask: return "Ask with a notification"
-        case .never: return "Only when I ask"
+        case .automatic: return String(localized: "Apply automatically")
+        case .ask: return String(localized: "Ask with a notification")
+        case .never: return String(localized: "Only when I ask")
         }
     }
 }
@@ -339,9 +339,9 @@ enum UserMovePolicy: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .offerUpdate: return "Offer to update the environment"
-        case .ignore: return "Leave it alone"
-        case .putBack: return "Put it back"
+        case .offerUpdate: return String(localized: "Offer to update the environment")
+        case .ignore: return String(localized: "Leave it alone")
+        case .putBack: return String(localized: "Put it back")
         }
     }
 }

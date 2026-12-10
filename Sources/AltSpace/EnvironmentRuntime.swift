@@ -52,13 +52,17 @@ struct EnvironmentApplyReport: Equatable {
 
     var summary: String {
         if let error { return error }
-        var parts = ["\(placed) of \(items.count) windows in place"]
-        if pending > 0 { parts.append("\(pending) pending") }
-        if skipped > 0 { parts.append("\(skipped) skipped") }
-        if spacesCreated > 0 { parts.append("\(spacesCreated) Space(s) added") }
-        if spacesMissing > 0 { parts.append("\(spacesMissing) Space(s) missing") }
-        if metadataApplied > 0 { parts.append("\(metadataApplied) Space name(s) set") }
-        if !appsLaunched.isEmpty { parts.append("launched \(appsLaunched.joined(separator: ", "))") }
+        let windows = String(localized: "\(items.count) windows")
+        var parts = [String(localized: "\(placed) of \(windows) in place")]
+        if pending > 0 { parts.append(String(localized: "\(pending) pending")) }
+        if skipped > 0 { parts.append(String(localized: "\(skipped) skipped")) }
+        if spacesCreated > 0 { parts.append(String(localized: "\(spacesCreated) Spaces added")) }
+        if spacesMissing > 0 { parts.append(String(localized: "\(spacesMissing) Spaces missing")) }
+        if metadataApplied > 0 { parts.append(String(localized: "\(metadataApplied) Space names set")) }
+        if !appsLaunched.isEmpty {
+            let apps = appsLaunched.joined(separator: ", ")
+            parts.append(String(localized: "launched \(apps)"))
+        }
         if !appFailures.isEmpty { parts.append(appFailures.joined(separator: "; ")) }
         return parts.joined(separator: " · ")
     }
@@ -77,8 +81,8 @@ struct EnvironmentSuggestion: Equatable {
 
     var text: String {
         switch kind {
-        case .apply(let quality): return "Apply “\(name)”? (\(quality.label.lowercased()))"
-        case .update(_, _, let app): return "You moved \(app). Update “\(name)”?"
+        case .apply(let quality): return String(localized: "Apply “\(name)”? (\(quality.label.lowercased()))")
+        case .update(_, _, let app): return String(localized: "You moved \(app). Update “\(name)”?")
         }
     }
 }
@@ -119,9 +123,9 @@ final class EnvironmentApplySession {
         func message(environment name: String) -> String {
             switch self {
             case .commit: return ""
-            case .deleted: return "“\(name)” was deleted while it was being applied; nothing was written back."
-            case .edited: return "“\(name)” was edited while it was being applied; the result was discarded so your edit stays."
-            case .cancelled: return "Applying “\(name)” was interrupted; nothing was written back."
+            case .deleted: return String(localized: "“\(name)” was deleted while it was being applied; nothing was written back.")
+            case .edited: return String(localized: "“\(name)” was edited while it was being applied; the result was discarded so your edit stays.")
+            case .cancelled: return String(localized: "Applying “\(name)” was interrupted; nothing was written back.")
             }
         }
     }
@@ -389,7 +393,7 @@ final class EnvironmentManager: ObservableObject {
     func duplicate(id: String) -> EnvironmentSetup? {
         guard var copy = environment(id) else { return nil }
         copy.id = UUID().uuidString
-        copy.name = EnvironmentStore.uniqueName(copy.name + " copy", existing: environments.map(\.name))
+        copy.name = EnvironmentStore.uniqueName(String(localized: "\(copy.name) copy"), existing: environments.map(\.name))
         copy.createdAt = Date()
         copy.lastAppliedAt = nil
         copy.source = nil
@@ -485,7 +489,7 @@ final class EnvironmentManager: ObservableObject {
                 LaunchApp(bundleID: $0, name: EnvironmentPlatform.appName(bundleID: $0))
             }
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return EnvironmentSetup(name: EnvironmentStore.uniqueName(trimmed.isEmpty ? "Environment" : trimmed,
+            return EnvironmentSetup(name: EnvironmentStore.uniqueName(trimmed.isEmpty ? String(localized: "Environment") : trimmed,
                                                                       existing: environments.map(\.name)),
                                     icon: Self.suggestedIcon(for: topology.displays), displays: displays, apps: apps,
                                     source: "captured")
@@ -556,7 +560,7 @@ final class EnvironmentManager: ObservableObject {
             return
         }
         guard EnvironmentPlatform.isTrusted else {
-            report.error = "AltSpace needs Accessibility to place windows."
+            report.error = String(localized: "AltSpace needs Accessibility to place windows.")
             finish(report, session: nil, trigger: trigger, completion: completion)
             return
         }
@@ -730,7 +734,7 @@ final class EnvironmentManager: ObservableObject {
         for space in topology.spaces {
             guard let ref = refs.first(where: { $0.id == space.id }) else { continue }
             let display = topology.display(space.displayUUID)?.name ?? ref.displayName
-            labels[space.id] = "\(Store.shared.name(for: ref)) on \(display)"
+            labels[space.id] = String(localized: "\(Store.shared.name(for: ref)) on \(display)")
         }
         return labels
     }
@@ -770,7 +774,7 @@ final class EnvironmentManager: ObservableObject {
                 if let pending = result.pending { queued.append(pending) }
             }
             let label = planned.targetSpace.flatMap { labels[$0.id] }
-                ?? "Desktop \(planned.savedPosition) of a display that is not connected"
+                ?? String(localized: "Desktop \(planned.savedPosition) of a display that is not connected")
             items.append(EnvironmentApplyItem(id: planned.placement.id, appName: planned.placement.appName,
                                               title: planned.placement.title, spaceLabel: label, outcome: outcome))
         }
@@ -816,7 +820,8 @@ final class EnvironmentManager: ObservableObject {
                 return (.skipped(.fullscreen), nil)
             case .failure(let error) where EnvironmentPlatform.isNotSilentRefusal(error):
                 let here = window.spaceIDs.first ?? space.id
-                return (.pendingVisit("needs a drag; placed when you visit \(labels[here] ?? "its Space")"),
+                let destination = labels[here] ?? String(localized: "its Space")
+                return (.pendingVisit(String(localized: "needs a drag; placed when you visit \(destination)")),
                         PendingPlacement(kind: .move, environmentID: session.environment.id,
                                          placementID: planned.placement.id, window: window, targetSpace: space,
                                          frame: frameDone ? nil : frame, actOnSpaceID: here))
@@ -835,7 +840,8 @@ final class EnvironmentManager: ObservableObject {
             } else if topology.currentSpaceIDs.contains(space.id) && !needsMove {
                 return (.skipped(.frameRefused), nil)
             } else {
-                return (.pendingVisit("frame set when you open \(labels[space.id] ?? "its Space")"),
+                let destination = labels[space.id] ?? String(localized: "its Space")
+                return (.pendingVisit(String(localized: "frame set when you open \(destination)")),
                         PendingPlacement(kind: .frame, environmentID: session.environment.id,
                                          placementID: planned.placement.id, window: window, targetSpace: space,
                                          frame: frame, actOnSpaceID: space.id))
@@ -1070,9 +1076,9 @@ extension EnvironmentManager {
             EnvironmentSetup(name: name, displays: [
                 EnvironmentDisplay(descriptor: display, spaces: [
                     EnvironmentSpace(position: 1, spaceUUID: "s-1", windows: [
-                        WindowPlacement(id: "W1", bundleID: "com.example.app", appName: "Example", title: "Doc",
+                        WindowPlacement(id: "W1", bundleID: "com.example.app", appName: "Example", title: "Doc",  // l10n-ignore
                                         frame: CGRect(x: 0, y: 25, width: 700, height: 800), relative: .zero),
-                        WindowPlacement(id: "W2", bundleID: "com.example.app", appName: "Example", title: "Sheet",
+                        WindowPlacement(id: "W2", bundleID: "com.example.app", appName: "Example", title: "Sheet",  // l10n-ignore
                                         windowIndex: 1, frame: CGRect(x: 720, y: 25, width: 700, height: 800),
                                         relative: .zero),
                     ]),
@@ -1089,9 +1095,9 @@ extension EnvironmentManager {
                                key: "space:s-2")],
             currentSpaceIDs: [target])
         let liveWindows = [
-            LiveWindow(id: 42, pid: 100, bundleID: "com.example.app", appName: "Example", title: "Doc",
+            LiveWindow(id: 42, pid: 100, bundleID: "com.example.app", appName: "Example", title: "Doc",  // l10n-ignore
                        frame: CGRect(x: 0, y: 25, width: 700, height: 800), spaceIDs: [elsewhere]),
-            LiveWindow(id: 43, pid: 100, bundleID: "com.example.app", appName: "Example", title: "Sheet",
+            LiveWindow(id: 43, pid: 100, bundleID: "com.example.app", appName: "Example", title: "Sheet",  // l10n-ignore
                        frame: CGRect(x: 720, y: 25, width: 700, height: 800), spaceIDs: [elsewhere]),
         ]
         func plan(for environment: EnvironmentSetup) -> ApplyPlan {

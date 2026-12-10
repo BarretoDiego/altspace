@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds, signs with the stable "AltSpace Dev" identity when it exists, installs to /Applications.
 # The stable identity is what keeps macOS Accessibility and Screen Recording grants across builds:
 # with ad-hoc signing the grant is pinned to a cdhash that changes every time.

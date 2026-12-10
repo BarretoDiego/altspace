@@ -55,10 +55,10 @@ struct Shortcut: Codable, Identifiable, Equatable {
             18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9",
             26: "7", 27: "-", 28: "8", 29: "0", 30: "]", 31: "O", 32: "U", 33: "[",
             34: "I", 35: "P", 37: "L", 38: "J", 39: "'", 40: "K", 41: ";", 42: "\\",
-            43: ",", 44: "/", 45: "N", 46: "M", 47: ".", 48: "⇥", 49: "Space",
+            43: ",", 44: "/", 45: "N", 46: "M", 47: ".", 48: "⇥", 49: String(localized: "Space"),
             50: "`", 53: "esc", 96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8",
             101: "F9", 109: "F10", 103: "F11", 111: "F12", 120: "F2", 122: "F1",
-            123: "←", 124: "→", 125: "↓", 126: "↑", missionControlKey: "Mission Control key",
+            123: "←", 124: "→", 125: "↓", 126: "↑", missionControlKey: String(localized: "Mission Control key"),
         ]
         return names[code] ?? "key\(code)"
     }
@@ -91,68 +91,71 @@ final class ShortcutStore: ObservableObject {
 
     // MARK: - Defaults
 
+    /// Titles and groups are shown as they are (Settings › Shortcuts, the menu), so they are
+    /// localized here; `merge` always takes them from the code, never from the saved file, and
+    /// nothing matches on them (ids do that).
     static var defaults: [Shortcut] {
         let ctrlOpt = UInt32(controlKey) | UInt32(optionKey)
         let ctrlOptShift = ctrlOpt | UInt32(shiftKey)
         var list: [Shortcut] = [
-            .init(id: "switcher", title: "Window switcher", group: "Windows",
+            .init(id: "switcher", title: String(localized: "Window switcher"), group: String(localized: "Windows"),
                   keyCode: 48, carbonFlags: UInt32(optionKey), requiresTap: true, enabled: true),
             // ⌥⇧Tab is the conventional reverse of ⌥Tab (AltTab, Windows); it opens on the last window.
-            .init(id: "switcherReverse", title: "Window switcher, backwards (⌥⇧Tab)", group: "Windows",
+            .init(id: "switcherReverse", title: String(localized: "Window switcher, backwards (⌥⇧Tab)"), group: String(localized: "Windows"),
                   keyCode: 48, carbonFlags: UInt32(optionKey) | UInt32(shiftKey), requiresTap: true, enabled: true),
             // ⌘Tab replaces the system app switcher with ours (AltTab's whole point).
-            .init(id: "switcherCommand", title: "App switcher (replaces ⌘Tab)", group: "Windows",
+            .init(id: "switcherCommand", title: String(localized: "App switcher (replaces ⌘Tab)"), group: String(localized: "Windows"),
                   keyCode: 48, carbonFlags: UInt32(cmdKey), requiresTap: true, enabled: true),
-            .init(id: "switcherCommandReverse", title: "App switcher, backwards (⌘⇧Tab)", group: "Windows",
+            .init(id: "switcherCommandReverse", title: String(localized: "App switcher, backwards (⌘⇧Tab)"), group: String(localized: "Windows"),
                   keyCode: 48, carbonFlags: UInt32(cmdKey) | UInt32(shiftKey), requiresTap: true, enabled: true),
-            .init(id: "switcherSameApp", title: "Windows of the front app (⌥`)", group: "Windows",
+            .init(id: "switcherSameApp", title: String(localized: "Windows of the front app (⌥`)"), group: String(localized: "Windows"),
                   keyCode: 50, carbonFlags: UInt32(optionKey), requiresTap: true, enabled: true),
             // ⌃Tab is "next tab" in every browser and IDE; off by default (⌃↑ and ⌃⌥Tab cover it).
-            .init(id: "overviewControl", title: "Spaces overview (⌃Tab)", group: "Spaces",
+            .init(id: "overviewControl", title: String(localized: "Spaces overview (⌃Tab)"), group: String(localized: "Spaces"),
                   keyCode: 48, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: false),
-            .init(id: "overview", title: "Spaces overview", group: "Spaces",
+            .init(id: "overview", title: String(localized: "Spaces overview"), group: String(localized: "Spaces"),
                   keyCode: 48, carbonFlags: ctrlOpt, requiresTap: true, enabled: true),
             // ⌃Space: claimed only while macOS's own ⌃Space (previous input source, slot 60) is
             // off, as on a Mac with one keyboard layout; with it on, ⌃Space stays the system's.
-            .init(id: "quickSwitch", title: "Quick switch by name", group: "Spaces",
+            .init(id: "quickSwitch", title: String(localized: "Quick switch by name"), group: String(localized: "Spaces"),
                   keyCode: 49, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
-            .init(id: "launchpad", title: "Launchpad", group: "Apps",
+            .init(id: "launchpad", title: "Launchpad", group: String(localized: "Apps"), // l10n-ignore (product name)
                   keyCode: 37, carbonFlags: UInt32(controlKey) | UInt32(optionKey),
                   requiresTap: false, enabled: true),
             // The keyboard's Launchpad key: macOS 27 opens its Apps panel from it; ours instead.
-            .init(id: "launchpadKey", title: "Take over the Launchpad key (F4)", group: "Apps",
+            .init(id: "launchpadKey", title: String(localized: "Take over the Launchpad key (F4)"), group: String(localized: "Apps"),
                   keyCode: Shortcut.launchpadKey, carbonFlags: 0, requiresTap: true, enabled: true),
-            .init(id: "missionControlSurface", title: "Spaces and windows (Mission Control)", group: "Mission Control",
+            .init(id: "missionControlSurface", title: String(localized: "Spaces and windows (Mission Control)"), group: "Mission Control",
                   keyCode: 46, carbonFlags: UInt32(controlKey) | UInt32(optionKey),
                   requiresTap: false, enabled: true),
-            .init(id: "overviewO", title: "Spaces overview (no tap)", group: "Spaces",
+            .init(id: "overviewO", title: String(localized: "Spaces overview (no tap)"), group: String(localized: "Spaces"),
                   keyCode: 31, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
-            .init(id: "findWindow", title: "Find any window", group: "Windows",
+            .init(id: "findWindow", title: String(localized: "Find any window"), group: String(localized: "Windows"),
                   keyCode: 13, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
-            .init(id: "appExpose", title: "App Exposé (this app's windows)", group: "Mission Control",
+            .init(id: "appExpose", title: String(localized: "App Exposé (this app's windows)"), group: "Mission Control",
                   keyCode: 125, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
-            .init(id: "exposeSpace", title: "Exposé: windows of this Space", group: "Mission Control",
+            .init(id: "exposeSpace", title: String(localized: "Exposé: windows of this Space"), group: "Mission Control",
                   keyCode: 125, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
-            .init(id: "exposeAll", title: "Exposé: every window", group: "Mission Control",
+            .init(id: "exposeAll", title: String(localized: "Exposé: every window"), group: "Mission Control",
                   keyCode: 126, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
-            .init(id: "spaceNext", title: "Next Space", group: "Jump",
+            .init(id: "spaceNext", title: String(localized: "Next Space"), group: String(localized: "Jump"),
                   keyCode: 124, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
-            .init(id: "spacePrevious", title: "Previous Space", group: "Jump",
+            .init(id: "spacePrevious", title: String(localized: "Previous Space"), group: String(localized: "Jump"),
                   keyCode: 123, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
-            .init(id: "spaceBack", title: "Back to the last Space", group: "Jump",
+            .init(id: "spaceBack", title: String(localized: "Back to the last Space"), group: String(localized: "Jump"),
                   keyCode: 50, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
             // The dedicated Mission Control key, not plain F3 (99): that one belongs to the apps.
-            .init(id: "missionControlF3", title: "Take over the Mission Control key (F3)", group: "Mission Control",
+            .init(id: "missionControlF3", title: String(localized: "Take over the Mission Control key (F3)"), group: "Mission Control",
                   keyCode: Shortcut.missionControlKey, carbonFlags: 0, requiresTap: true, enabled: true),
-            .init(id: "missionControlUp", title: "Take over Mission Control (⌃↑)", group: "Mission Control",
+            .init(id: "missionControlUp", title: String(localized: "Take over Mission Control (⌃↑)"), group: "Mission Control",
                   keyCode: 126, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
         ]
         let digits: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
         for (offset, code) in digits.enumerated() {
             let number = (offset + 1) % 10
-            list.append(.init(id: "jump\(number)", title: "Go to Space \(number)", group: "Jump",
+            list.append(.init(id: "jump\(number)", title: String(localized: "Go to Space \(number)"), group: String(localized: "Jump"),
                               keyCode: code, carbonFlags: ctrlOpt, requiresTap: false, enabled: true))
-            list.append(.init(id: "send\(number)", title: "Send window to Space \(number)", group: "Windows",
+            list.append(.init(id: "send\(number)", title: String(localized: "Send window to Space \(number)"), group: String(localized: "Windows"),
                               keyCode: code, carbonFlags: ctrlOptShift, requiresTap: false, enabled: true))
         }
         return list
@@ -235,9 +238,9 @@ final class ShortcutStore: ObservableObject {
         var message: String {
             switch self {
             case .altSpace(let shortcut):
-                return "That combination already belongs to “\(shortcut.title)”."
+                return String(localized: "That combination already belongs to “\(shortcut.title)”.")
             case .snap(let action):
-                return "Snap’s “\(action.title)” takes that combination while Snap is on."
+                return String(localized: "Snap’s “\(action.title)” takes that combination while Snap is on.")
             }
         }
     }

@@ -701,31 +701,31 @@ final class ExposeController {
 
     private func emptyModel(query: String) -> ExposeEmptyModel {
         if !query.isEmpty {
-            return ExposeEmptyModel(pid: state.appPID, title: "No windows match “\(state.query)”",
-                                    detail: "Delete to edit the search · Esc to clear")
+            return ExposeEmptyModel(pid: state.appPID, title: String(localized: "No windows match “\(state.query)”"),
+                                    detail: String(localized: "Delete to edit the search · Esc to clear"))
         }
         switch state.mode {
         case .application:
-            return ExposeEmptyModel(pid: state.appPID, title: "\(state.appName) has no open windows",
-                                    detail: "Press Tab to show the next app", key: "⇥")
+            return ExposeEmptyModel(pid: state.appPID, title: String(localized: "\(state.appName) has no open windows"),
+                                    detail: String(localized: "Press Tab to show the next app"), key: "⇥")
         case .currentSpace:
-            return ExposeEmptyModel(pid: nil, title: "This Desktop is empty", detail: "Esc to go back")
+            return ExposeEmptyModel(pid: nil, title: String(localized: "This Desktop is empty"), detail: String(localized: "Esc to go back"))
         case .allWindows:
-            return ExposeEmptyModel(pid: nil, title: "No windows open", detail: "Esc to go back")
+            return ExposeEmptyModel(pid: nil, title: String(localized: "No windows open"), detail: String(localized: "Esc to go back"))
         }
     }
 
     private func browseEmptyModel(_ spaceTitle: String, query: String) -> ExposeEmptyModel {
         if !query.isEmpty {
-            return ExposeEmptyModel(pid: state.appPID, title: "No windows on \(spaceTitle) match “\(state.query)”",
-                                    detail: "Delete to edit the search · Esc to clear")
+            return ExposeEmptyModel(pid: state.appPID, title: String(localized: "No windows on \(spaceTitle) match “\(state.query)”"),
+                                    detail: String(localized: "Delete to edit the search · Esc to clear"))
         }
         let title: String = {
-            if case .application = state.mode { return "No \(state.appName) windows on \(spaceTitle)" }
-            return "\(spaceTitle) is empty"
+            if case .application = state.mode { return String(localized: "No \(state.appName) windows on \(spaceTitle)") }
+            return String(localized: "\(spaceTitle) is empty")
         }()
         return ExposeEmptyModel(pid: state.appPID, title: title,
-                                detail: "Go there — or click the background · Esc to go back", key: "↩")
+                                detail: String(localized: "Go there — or click the background · Esc to go back"), key: "↩")
     }
 
     private func chips(for spaces: [SpaceRef], current: CGSSpaceID?, browsed: CGSSpaceID?,
@@ -743,7 +743,7 @@ final class ExposeController {
 
     /// Why `space` can't be removed, in the words the overview uses; nil when it can.
     private static func removalReason(_ space: SpaceRef) -> String? {
-        SpaceLifecycle.shared.removability(of: space).map { $0.errorDescription ?? "macOS won’t remove it." }
+        SpaceLifecycle.shared.removability(of: space).map { $0.errorDescription ?? String(localized: "macOS won’t remove it.") }
     }
 
     /// The open "Remove Desktop N?" on this display: under the section header's "×" when it was
@@ -855,7 +855,7 @@ final class ExposeController {
         for (index, group) in groups.enumerated() {
             let bandHeight = bands[index]
             let space = spaces.first { $0.id == group.id }
-            let title = space.map { Store.shared.name(for: $0) } ?? "Other"
+            let title = space.map { Store.shared.name(for: $0) } ?? String(localized: "Other")
             let header = CGRect(x: area.minX, y: y, width: area.width, height: headerHeight)
             let band = CGRect(x: area.minX, y: y + headerHeight, width: area.width, height: bandHeight)
             headers.append(ExposeHeaderModel(id: "\(group.id)", spaceID: group.id, space: space, title: title,
@@ -1039,7 +1039,7 @@ final class ExposeController {
         let gen = generation
         ExposeAX.close(window.info) { [weak self] ok in
             guard let self, self.generation == gen else { return }
-            guard ok else { self.showError("Couldn’t close “\(window.displayTitle)”", on: window.displayUUID); return }
+            guard ok else { self.showError(String(localized: "Couldn’t close “\(window.displayTitle)”"), on: window.displayUUID); return }
             withAnimation(self.enterAnimation) {
                 self.windows.removeAll { $0.id == id }
                 self.relayout()
@@ -1059,7 +1059,7 @@ final class ExposeController {
         let gen = generation
         ExposeAX.setMinimized(window.info, true) { [weak self] ok in
             guard let self, self.generation == gen else { return }
-            guard ok else { self.showError("Couldn’t minimize “\(window.displayTitle)”", on: window.displayUUID); return }
+            guard ok else { self.showError(String(localized: "Couldn’t minimize “\(window.displayTitle)”"), on: window.displayUUID); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 guard let self, self.generation == gen, !self.isClosing else { return }
                 SpacesModel.shared.refresh()
@@ -1218,7 +1218,7 @@ final class ExposeController {
         guard !isClosing, isVisible else { return false }
         let count = SpacesModel.shared.spaces.filter { $0.displayUUID == uuid }.count
         guard count < SpaceLifecycle.maxSpacesPerDisplay else {
-            showError(LifecycleError.limitReached.errorDescription ?? "No room for another Desktop.", on: uuid)
+            showError(LifecycleError.limitReached.errorDescription ?? String(localized: "No room for another Desktop."), on: uuid)
             return false
         }
         guard !SpaceLifecycleUI.shared.creatingOn.contains(uuid) else { return false }
@@ -1286,7 +1286,7 @@ final class ExposeController {
     func requestRemove(_ space: SpaceRef, fromHeader: Bool = false) {
         guard !isClosing, isVisible else { return }
         if let reason = SpaceLifecycle.shared.removability(of: space) {
-            showError(reason.errorDescription ?? "That Desktop can’t be removed.", on: space.displayUUID)
+            showError(reason.errorDescription ?? String(localized: "That Desktop can’t be removed."), on: space.displayUUID)
             return
         }
         let ui = SpaceLifecycleUI.shared
@@ -1350,7 +1350,7 @@ final class ExposeController {
             guard let self, self.generation == gen else { return }
             self.removalPending.remove(space.id)
             guard landed else {
-                self.showError(LifecycleError.timeout.errorDescription ?? "macOS didn’t switch Desktops.",
+                self.showError(LifecycleError.timeout.errorDescription ?? String(localized: "macOS didn’t switch Desktops."),
                                on: space.displayUUID)
                 self.lifecycleSettled()
                 return

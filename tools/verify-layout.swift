@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Proves the arrangement survives: a window moved away comes back after a restore, and the
 // snapshot is stored per monitor arrangement.
 //   swift tools/verify-layout.swift

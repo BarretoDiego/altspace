@@ -36,9 +36,9 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         var title: String? {
             switch self {
             case .main: return nil
-            case .spaces: return "Spaces & Windows"
-            case .apps: return "Apps"
-            case .system: return "System"
+            case .spaces: return String(localized: "Spaces & Windows")
+            case .apps: return String(localized: "Apps")
+            case .system: return String(localized: "System")
             }
         }
 
@@ -59,35 +59,35 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: return "General"
-        case .modules: return "Modules"
-        case .appearance: return "Appearance"
-        case .shortcuts: return "Shortcuts"
-        case .profiles: return "Space Profiles"
-        case .windows: return "Snap & Drag"
-        case .environments: return "Environments"
-        case .switcher: return "Switcher"
-        case .launchpad: return "Launchpad"
-        case .permissions: return "Permissions"
-        case .diagnostics: return "Diagnostics"
-        case .about: return "About"
+        case .general: return String(localized: "General")
+        case .modules: return String(localized: "Modules")
+        case .appearance: return String(localized: "Appearance")
+        case .shortcuts: return String(localized: "Shortcuts")
+        case .profiles: return String(localized: "Space Profiles")
+        case .windows: return String(localized: "Snap & Drag")
+        case .environments: return String(localized: "Environments")
+        case .switcher: return String(localized: "Switcher")
+        case .launchpad: return String(localized: "Launchpad")
+        case .permissions: return String(localized: "Permissions")
+        case .diagnostics: return String(localized: "Diagnostics")
+        case .about: return String(localized: "About")
         }
     }
 
     var subtitle: String {
         switch self {
-        case .general: return "How AltSpace starts, and the setup guide."
-        case .modules: return "Turn each feature on or off. A module that is off answers none of its shortcuts."
-        case .appearance: return "Theme, translucency, colors, sizes and motion of the overview, switcher and other overlays. This window follows your Mac's appearance."
-        case .shortcuts: return "Every key combination AltSpace answers to."
-        case .profiles: return "Names, icons and colors for your Spaces, saved as profiles you can apply again."
-        case .windows: return "Snap windows with shortcuts and screen edges; move and resize them with modifier drags."
-        case .environments: return "Monitor setups with their Spaces and window layouts, and the window snapshots AltSpace keeps for each arrangement."
-        case .switcher: return "How the app and window switcher looks and where it appears."
-        case .launchpad: return "Pages, density, hidden apps and the saved layout of the Launchpad."
-        case .permissions: return "What macOS must allow, and how AltSpace proves it."
-        case .diagnostics: return "What AltSpace knows about itself, for troubleshooting."
-        case .about: return "Version, license and credits."
+        case .general: return String(localized: "How AltSpace starts, and the setup guide.")
+        case .modules: return String(localized: "Turn each feature on or off. A module that is off answers none of its shortcuts.")
+        case .appearance: return String(localized: "Theme, translucency, colors, sizes and motion of the overview, switcher and other overlays. This window follows your Mac's appearance.")
+        case .shortcuts: return String(localized: "Every key combination AltSpace answers to.")
+        case .profiles: return String(localized: "Names, icons and colors for your Spaces, saved as profiles you can apply again.")
+        case .windows: return String(localized: "Snap windows with shortcuts and screen edges; move and resize them with modifier drags.")
+        case .environments: return String(localized: "Monitor setups with their Spaces and window layouts, and the window snapshots AltSpace keeps for each arrangement.")
+        case .switcher: return String(localized: "How the app and window switcher looks and where it appears.")
+        case .launchpad: return String(localized: "Pages, density, hidden apps and the saved layout of the Launchpad.")
+        case .permissions: return String(localized: "What macOS must allow, and how AltSpace proves it.")
+        case .diagnostics: return String(localized: "What AltSpace knows about itself, for troubleshooting.")
+        case .about: return String(localized: "Version, license and credits.")
         }
     }
 
@@ -296,12 +296,39 @@ private struct SettingsSidebarRow: View {
 
 private struct GeneralSettingsView: View {
     @State private var loginStatus = LoginItem.status
+    @State private var language = AppLanguage.current
+    /// The choice differs from what this process loaded: offer the relaunch that applies it.
+    @State private var needsRelaunch = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsGroup("Startup") {
                 SettingsCard {
                     loginRow
+                }
+            }
+
+            SettingsGroup("Language") {
+                SettingsCard {
+                    SettingsRow("App language",
+                                detail: needsRelaunch ? "Relaunch AltSpace to switch the language."
+                                                      : "The language of AltSpace's menus, panels and settings.") {
+                        HStack(spacing: 8) {
+                            if needsRelaunch {
+                                SoftButton(title: "Relaunch Now") { AppLanguage.relaunch() }
+                            }
+                            Picker("", selection: $language) {
+                                ForEach(AppLanguage.allCases) { option in
+                                    Text(verbatim: option.title).tag(option)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            .onChange(of: language) { _, value in
+                                needsRelaunch = AppLanguage.select(value)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -410,21 +437,20 @@ private struct ModulesSettingsView: View {
     /// The area toggles only decide whether macOS's own trigger is turned off; while the
     /// takeover is on, the Mission Control / App Exposé a kept trigger opens is still replaced.
     private func areaDetail(_ area: NativeTakeover.Area, takeover: Bool) -> String {
-        guard takeover else { return "Stays with macOS while the takeover is off." }
-        let replaced = "What it opens is still replaced by AltSpace's (when that module is on)."
+        guard takeover else { return String(localized: "Stays with macOS while the takeover is off.") }
+        let replaced = String(localized: "What it opens is still replaced by AltSpace's (when that module is on).")
         guard areas[area] ?? false else {
             return area == .windowTiling
-                ? "macOS keeps its edge tiling and drag to top; Snap leaves those drags to macOS."
-                : "macOS keeps this trigger. \(replaced)"
+                ? String(localized: "macOS keeps its edge tiling and drag to top; Snap leaves those drags to macOS.")
+                : String(localized: "macOS keeps this trigger. \(replaced)")
         }
         if kept.contains(area) {
-            return "Some of it you turned back on in System Settings: that stays yours. \(replaced) "
-                + "Switch the area off and on to hand it over again."
+            return String(localized: "Some of it you turned back on in System Settings: that stays yours. \(replaced) Switch the area off and on to hand it over again.")
         }
-        if owned.contains(area) { return "Turned off in macOS now; given back exactly when AltSpace quits." }
+        if owned.contains(area) { return String(localized: "Turned off in macOS now; given back exactly when AltSpace quits.") }
         return area == .windowTiling
-            ? "Nothing to turn off right now (already off in macOS, or Snap and the Spaces overview are off)."
-            : "Nothing to turn off right now (already off in macOS, or its module is off)."
+            ? String(localized: "Nothing to turn off right now (already off in macOS, or Snap and the Spaces overview are off).")
+            : String(localized: "Nothing to turn off right now (already off in macOS, or its module is off).")
     }
 
     private func binding(_ module: FeatureModule) -> Binding<Bool> {
@@ -449,10 +475,11 @@ private struct ModulesSettingsView: View {
         }
         guard let running = WindowModules.shared.runningCompetitor(for: windowModule) else { return }
         let alert = NSAlert()
-        alert.messageText = "Quit \(windowModule.competitorName) to Turn On \(module.title)?"
-        alert.informativeText = "\(windowModule.competitorName) is running and answers the same shortcuts and drags. Both can't be on at once."
-        alert.addButton(withTitle: "Quit \(windowModule.competitorName)")
-        alert.addButton(withTitle: "Cancel")
+        let competitor = windowModule.competitorName
+        alert.messageText = String(localized: "Quit \(competitor) to Turn On \(loc(module.title))?")
+        alert.informativeText = String(localized: "\(competitor) is running and answers the same shortcuts and drags. Both can't be on at once.")
+        alert.addButton(withTitle: String(localized: "Quit \(competitor)"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         running.terminate()
         // Give it a moment to exit, then try again.
@@ -502,7 +529,7 @@ private struct SwitcherSettingsView: View {
                     VStack(spacing: 12) {
                         SettingsRow("Style", detail: nil) {
                             Picker("Style", selection: $style) {
-                                ForEach(SwitcherStyle.allCases) { Text($0.title).tag($0) }
+                                ForEach(SwitcherStyle.allCases) { Text(loc($0.title)).tag($0) }
                             }
                             .labelsHidden()
                             .pickerStyle(.segmented)
@@ -515,7 +542,7 @@ private struct SwitcherSettingsView: View {
                         SettingsDivider()
                         SettingsRow("Show on", detail: nil) {
                             Picker("Show on", selection: $screen) {
-                                ForEach(SwitcherScreenChoice.allCases) { Text($0.title).tag($0) }
+                                ForEach(SwitcherScreenChoice.allCases) { Text(loc($0.title)).tag($0) }
                             }
                             .labelsHidden()
                             .fixedSize()
@@ -599,8 +626,9 @@ private struct ShortcutsSettingsView: View {
             }
 
             if !refusedTitles.isEmpty {
+                let list = refusedTitles.joined(separator: ", ")
                 SettingsNoticeView(message: SettingsMessage(
-                    text: "macOS refused \(refusedTitles.count == 1 ? "one shortcut" : "\(refusedTitles.count) shortcuts") because another app already uses the combination: \(refusedTitles.joined(separator: ", ")). Record another combination or quit that app.",
+                    text: String(localized: "macOS refused \(refusedTitles.count) shortcuts because another app already uses the combination: \(list). Record another combination or quit that app."),
                     tone: .warning))
             }
 
@@ -623,7 +651,7 @@ private struct ShortcutsSettingsView: View {
                 SoftButton(title: "Restore Defaults") {
                     stopRecording()
                     store.resetAll()
-                    notice = SettingsMessage(text: "All shortcuts are back to their defaults.", tone: .success)
+                    notice = SettingsMessage(text: String(localized: "All shortcuts are back to their defaults."), tone: .success)
                 }
             }
         }
@@ -638,32 +666,34 @@ private struct ShortcutsSettingsView: View {
     }
 
     private var refusedTitles: [String] {
-        store.items.filter { failed.contains($0.id) && $0.enabled }.map(\.title)
+        store.items.filter { failed.contains($0.id) && $0.enabled }.map { loc($0.title) }
     }
 
     /// Why a row's combination will not fire right now, or nil when it will.
     private func status(_ item: Shortcut) -> (text: String, tone: SettingsMessage.Tone)? {
         guard item.enabled else { return nil }
         if failed.contains(item.id) {
-            return ("Not registered: another app already uses this combination.", .warning)
+            return (String(localized: "Not registered: another app already uses this combination."), .warning)
         }
         if DeadKeys.skipsByDefault(item, isDeadKey: DeadKeys.isDeadKey) {
-            return ("Off on this keyboard layout: \(item.display) types accents here. Record it again to use it anyway.", .info)
+            return (String(localized: "Off on this keyboard layout: \(item.display) types accents here. Record it again to use it anyway."), .info)
         }
         if let action = store.snapOverride(for: item.id) {
-            return ("Snap’s “\(action.title)” uses this combination while Snap is on.", .warning)
+            return (String(localized: "Snap’s “\(loc(action.title))” uses this combination while Snap is on."), .warning)
         }
         if let module = FeatureModule.allCases.first(where: { $0.owns(shortcutID: item.id) }), !module.isEnabled {
-            return ("Inactive: the \(module.title) module is off.", .info)
+            return (String(localized: "Inactive: the \(loc(module.title)) module is off."), .info)
         }
         return nil
     }
 
     private func shortcutRow(_ item: Shortcut) -> some View {
         let problem = status(item)
+        let title = loc(item.title)
+        let isRecording = recording == item.id
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
+                Text(title)
                     .font(Design.Typeface.body)
                     .foregroundStyle(item.enabled ? SettingsPalette.primaryText : SettingsPalette.secondaryText)
                     .lineLimit(2)
@@ -682,7 +712,7 @@ private struct ShortcutsSettingsView: View {
                 .opacity(item.enabled ? 1 : 0.55)
                 .accessibilityLabel("Current combination \(item.display)")
 
-            Button(recording == item.id ? "Press Keys…" : "Record") {
+            Button(isRecording ? String(localized: "Press Keys…") : String(localized: "Record")) {
                 if recording == item.id {
                     stopRecording()
                     notice = nil
@@ -691,18 +721,19 @@ private struct ShortcutsSettingsView: View {
                 }
             }
             .buttonStyle(.bordered)
-            .tint(recording == item.id ? Color.accentColor : nil)
-            .frame(width: 96)
-            .accessibilityLabel(recording == item.id ? "Listening for a new combination for \(item.title)"
-                                                     : "Record a new combination for \(item.title)")
+            .tint(isRecording ? Color.accentColor : nil)
+            .frame(minWidth: 96)
+            .fixedSize()
+            .accessibilityLabel(isRecording ? String(localized: "Listening for a new combination for \(title)")
+                                            : String(localized: "Record a new combination for \(title)"))
 
-            SettingsIconButton(icon: .restore, help: "Reset “\(item.title)” to its default") {
+            SettingsIconButton(icon: .restore, help: String(localized: "Reset “\(title)” to its default")) {
                 stopRecording()
                 store.reset(item.id)
-                notice = SettingsMessage(text: "“\(item.title)” is back to its default.", tone: .success)
+                notice = SettingsMessage(text: String(localized: "“\(title)” is back to its default."), tone: .success)
             }
 
-            Toggle("Enable \(item.title)", isOn: enabledBinding(item))
+            Toggle(String(localized: "Enable \(title)"), isOn: enabledBinding(item))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -726,7 +757,7 @@ private struct ShortcutsSettingsView: View {
         recording = item.id
         ShortcutRecorderGate.begin()
         notice = SettingsMessage(
-            text: "Listening for “\(item.title)”. Press a combination with ⌃, ⌥ or ⌘ (⇧ may be added). Esc cancels.",
+            text: String(localized: "Listening for “\(loc(item.title))”. Press a combination with ⌃, ⌥ or ⌘ (⇧ may be added). Esc cancels."),
             tone: .info
         )
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -772,7 +803,7 @@ private struct ShortcutsSettingsView: View {
         guard ShortcutStore.isUsableGlobal(keyCode: keyCode, carbonFlags: flags) else {
             // Keep listening: the person is still looking for the right combination.
             notice = SettingsMessage(
-                text: "Add ⌃, ⌥ or ⌘ — a shortcut with only ⇧, or no modifier, would fire while you type.",
+                text: String(localized: "Add ⌃, ⌥ or ⌘ — a shortcut with only ⇧, or no modifier, would fire while you type."),
                 tone: .warning
             )
             return nil
@@ -782,7 +813,7 @@ private struct ShortcutsSettingsView: View {
                                    requiresTap: false, enabled: true).display
 
         if let owner = store.conflictBy(item.id, keyCode: keyCode, carbonFlags: flags) {
-            notice = SettingsMessage(text: "\(pressedName): \(owner.message) Choose another one.", tone: .warning)
+            notice = SettingsMessage(text: String(localized: "\(pressedName): \(owner.message) Choose another one."), tone: .warning)
             stopRecording()
             return nil
         }
@@ -792,30 +823,31 @@ private struct ShortcutsSettingsView: View {
         let systemOwned = SystemShortcuts.isTaken(keyCode: keyCode, carbonFlags: flags)
         if systemOwned && !item.requiresTap {
             notice = SettingsMessage(
-                text: "macOS already uses \(pressedName) (System Settings › Keyboard › Keyboard Shortcuts). Choose another one, or turn it off there first.",
+                text: String(localized: "macOS already uses \(pressedName) (System Settings › Keyboard › Keyboard Shortcuts). Choose another one, or turn it off there first."),
                 tone: .warning)
             stopRecording()
             return nil
         }
 
         guard store.set(item.id, keyCode: keyCode, carbonFlags: flags, origin: "settings") else {
-            notice = SettingsMessage(text: "\(pressedName) can't be a global shortcut. Choose another one.", tone: .warning)
+            notice = SettingsMessage(text: String(localized: "\(pressedName) can't be a global shortcut. Choose another one."), tone: .warning)
             stopRecording()
             return nil
         }
         stopRecording()   // re-registers everything, so the result below is the real one
 
         let updated = store.item(item.id)?.display ?? pressedName
+        let title = loc(item.title)
         if CarbonHotKeys.shared.failedIDs.contains(item.id) {
             notice = SettingsMessage(
-                text: "“\(item.title)” is now \(updated), but macOS refused it: another app already uses that combination.",
+                text: String(localized: "“\(title)” is now \(updated), but macOS refused it: another app already uses that combination."),
                 tone: .warning)
         } else if systemOwned {
             notice = SettingsMessage(
-                text: "“\(item.title)” is now \(updated). macOS also uses it; AltSpace answers first while it runs.",
+                text: String(localized: "“\(title)” is now \(updated). macOS also uses it; AltSpace answers first while it runs."),
                 tone: .info)
         } else {
-            notice = SettingsMessage(text: "“\(item.title)” is now \(updated).", tone: .success)
+            notice = SettingsMessage(text: String(localized: "“\(title)” is now \(updated)."), tone: .success)
         }
         return nil
     }
@@ -915,7 +947,7 @@ private struct WindowSnapshotsSettingsView: View {
                 Text(displayName(layout))
                     .font(Design.Typeface.body)
                     .lineLimit(1)
-                Text("\(SettingsFormat.snapshot.string(from: layout.savedAt)) · \(SettingsFormat.windows(layout.entries.count))")
+                Text(verbatim: "\(SettingsFormat.snapshot.string(from: layout.savedAt)) · \(SettingsFormat.windows(layout.entries.count))") // l10n-ignore
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .lineLimit(1)
@@ -937,9 +969,10 @@ private struct WindowSnapshotsSettingsView: View {
 
     private func displayName(_ layout: WindowLayout) -> String {
         if layout.name.hasPrefix("auto-") {
-            return "Automatic · \(layout.name.suffix(6))"
+            let suffix = String(layout.name.suffix(6))
+            return String(localized: "Automatic · \(suffix)")
         }
-        return layout.name == "default" ? "Default" : layout.name
+        return layout.name == "default" ? String(localized: "Default") : layout.name
     }
 
     private func load() {
@@ -949,16 +982,16 @@ private struct WindowSnapshotsSettingsView: View {
     private func saveNow() {
         DisplayLayoutKeeper.shared.saveManual()
         DisplayLayoutKeeper.shared.saveNow(reason: "settings")
-        message = SettingsMessage(text: "Saving a snapshot of every Space…", tone: .info)
+        message = SettingsMessage(text: String(localized: "Saving a snapshot of every Space…"), tone: .info)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
             load()
-            message = SettingsMessage(text: "Snapshot saved.", tone: .success)
+            message = SettingsMessage(text: String(localized: "Snapshot saved."), tone: .success)
         }
     }
 
     private func restoreNow() {
         DisplayLayoutKeeper.shared.restoreCurrentArrangement(reason: "settings")
-        message = SettingsMessage(text: "Restoring windows on this monitor arrangement…", tone: .info)
+        message = SettingsMessage(text: String(localized: "Restoring windows on this monitor arrangement…"), tone: .info)
     }
 
     private func apply(_ layout: WindowLayout) {
@@ -966,7 +999,7 @@ private struct WindowSnapshotsSettingsView: View {
         let name = layout.name
         let store = layouts
         applying = name
-        message = SettingsMessage(text: "Applying “\(displayName(layout))”…", tone: .info)
+        message = SettingsMessage(text: String(localized: "Applying “\(displayName(layout))”…"), tone: .info)
 
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<RestoreReport, Error>
@@ -1092,13 +1125,13 @@ private struct ProfilesSettingsView: View {
     private func capture() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            message = SettingsMessage(text: "Name the profile first.", tone: .warning)
+            message = SettingsMessage(text: String(localized: "Name the profile first."), tone: .warning)
             return
         }
         let profile = SpaceProfiles.shared.capture(name: trimmed)
         name = ""
         load()
-        message = SettingsMessage(text: "“\(profile.name)” captured with \(SettingsFormat.spaces(profile.entries.count)).", tone: .success)
+        message = SettingsMessage(text: String(localized: "“\(profile.name)” captured with \(SettingsFormat.spaces(profile.entries.count))."), tone: .success)
     }
 
     private func apply(_ profile: SpaceProfile) {
@@ -1124,16 +1157,16 @@ private struct PermissionsSettingsView: View {
         VStack(alignment: .leading, spacing: 22) {
             if adHoc {
                 SettingsNoticeView(message: SettingsMessage(
-                    text: "This build is ad-hoc signed, so macOS ties every grant to the exact binary. Grants reset after each rebuild. Run tools/setup-signing.sh once to keep them.",
+                    text: String(localized: "This build is ad-hoc signed, so macOS ties every grant to the exact binary. Grants reset after each rebuild. Run tools/setup-signing.sh once to keep them."),
                     tone: .warning
                 ))
             }
 
             if !permissions.conflicts.isEmpty {
                 SettingsCard {
-                    SettingsRow("\(conflictNames) is running", detail: conflictDetail,
+                    SettingsRow(String(localized: "\(conflictNames) is running"), detail: conflictDetail,
                                 detailTint: SettingsPalette.orange) {
-                        SoftButton(title: "Quit \(permissions.conflicts.count == 1 ? "It" : "Them")",
+                        SoftButton(title: permissions.conflicts.count == 1 ? String(localized: "Quit It") : String(localized: "Quit Them"),
                                    action: permissions.quitConflicts)
                     }
                 }
@@ -1169,16 +1202,20 @@ private struct PermissionsSettingsView: View {
 
     private var conflictNames: String {
         let names = permissions.conflicts.compactMap { $0.localizedName }
-        return names.isEmpty ? "Another app" : names.joined(separator: " and ")
+        guard let last = names.last else { return String(localized: "Another app") }
+        guard names.count > 1 else { return last }
+        let first = names.dropLast().joined(separator: ", ")
+        return String(localized: "\(first) and \(last)")
     }
 
     private var conflictDetail: String {
         let reasons = permissions.conflicts.compactMap { app -> String? in
             guard let reason = Permissions.conflictReason(for: app) else { return nil }
-            return "\(app.localizedName ?? "It") answers \(reason)"
+            let name = app.localizedName ?? String(localized: "It")
+            return String(localized: "\(name) answers \(reason)")
         }
-        let lead = reasons.isEmpty ? "It answers the same shortcuts as AltSpace" : reasons.joined(separator: "; ")
-        return "\(lead). Quit it to hand the keys back to AltSpace."
+        let lead = reasons.isEmpty ? String(localized: "It answers the same shortcuts as AltSpace") : reasons.joined(separator: "; ")
+        return String(localized: "\(lead). Quit it to hand the keys back to AltSpace.")
     }
 
     private func capabilityRow(_ capability: Capability) -> some View {
@@ -1187,19 +1224,19 @@ private struct PermissionsSettingsView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
-                    Text(capability.title)
+                    Text(loc(capability.title))
                         .font(Design.Typeface.emphasis)
                     Text(levelLabel(capability.level))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(levelTint(capability.level))
                 }
 
-                Text(capability.detail)
+                Text(loc(capability.detail))
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(capability.proof)
+                Text(loc(capability.proof))
                     .font(.system(size: 11, weight: .regular, design: .monospaced))
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1257,9 +1294,9 @@ private struct PermissionsSettingsView: View {
 
     private func levelLabel(_ level: Capability.Level) -> String {
         switch level {
-        case .granted: return "Granted"
-        case .missing: return "Missing"
-        case .unknown: return "Unverified"
+        case .granted: return String(localized: "Granted")
+        case .missing: return String(localized: "Missing")
+        case .unknown: return String(localized: "Unverified")
         }
     }
 
@@ -1314,7 +1351,7 @@ private struct DiagnosticsSettingsView: View {
             HStack(spacing: 12) {
                 statTile(title: "Carbon hot keys", value: "\(registered)", healthy: registered > 0)
                 statTile(title: "Refused by macOS", value: "\(refused)", healthy: refused == 0)
-                statTile(title: "Event tap", value: tapInstalled ? "Installed" : "Off", healthy: tapInstalled)
+                statTile(title: "Event tap", value: tapInstalled ? String(localized: "Installed") : String(localized: "Off"), healthy: tapInstalled)
             }
 
             if let message {
@@ -1333,7 +1370,7 @@ private struct DiagnosticsSettingsView: View {
                                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                                     if index > 0 { SettingsDivider() }
                                     HStack(spacing: 12) {
-                                        Text(entry.label)
+                                        Text(loc(entry.label))
                                             .font(Design.Typeface.body)
                                         Spacer(minLength: 8)
                                         Text(entry.value)
@@ -1407,10 +1444,11 @@ private struct DiagnosticsSettingsView: View {
                 Image(systemName: healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(healthy ? SettingsPalette.green : SettingsPalette.orange)
-                Text(title)
+                Text(loc(title))
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             Text(value)
                 .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -1427,7 +1465,7 @@ private struct DiagnosticsSettingsView: View {
                 .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
-        .accessibilityValue(healthy ? "OK" : "Needs attention")
+        .accessibilityValue(healthy ? String(localized: "OK") : String(localized: "Needs attention"))
     }
 
     private func loadHealth(force: Bool = false) {
@@ -1456,7 +1494,7 @@ private struct DiagnosticsSettingsView: View {
 
     private func format(_ value: Any?) -> String {
         guard let value else { return "—" }
-        if let bool = value as? Bool { return bool ? "yes" : "no" }
+        if let bool = value as? Bool { return bool ? String(localized: "yes") : String(localized: "no") }
         if let number = value as? NSNumber { return number.stringValue }
         if let text = value as? String {
             if let date = SettingsFormat.iso.date(from: text) {
@@ -1470,7 +1508,7 @@ private struct DiagnosticsSettingsView: View {
     private func openLog() {
         let url = HotkeyLog.url
         guard FileManager.default.fileExists(atPath: url.path) else {
-            message = SettingsMessage(text: "No log yet. Use a shortcut once, then try again.", tone: .info)
+            message = SettingsMessage(text: String(localized: "No log yet. Use a shortcut once, then try again."), tone: .info)
             return
         }
         NSWorkspace.shared.open(url)
@@ -1498,7 +1536,7 @@ private struct AboutSettingsView: View {
 
     /// The public repository the corresponding source is offered from (GPL-3.0 §6). The owner
     /// sets it here and in NOTICE when the repository is published; until then the row says so.
-    static let sourceCodeURL: URL? = nil
+    static let sourceCodeURL: URL? = URL(string: "https://github.com/BarretoDiego/altspace")
 
     private let credits: [Credit] = [
         .init(name: "AltTab", license: "GPL-3.0", use: "Behavior reference for the switcher",
@@ -1520,7 +1558,7 @@ private struct AboutSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SettingsGroup("AltSpace \(version)") {
+            SettingsGroup("AltSpace \(version)") { // l10n-ignore: product name and version
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Copyright © 2026 AltSpace contributors.")
@@ -1553,7 +1591,7 @@ private struct AboutSettingsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Link(credit.name, destination: URL(string: credit.url)!)
                                         .font(Design.Typeface.emphasis)
-                                    Text(credit.use)
+                                    Text(loc(credit.use))
                                         .font(Design.Typeface.label)
                                         .foregroundStyle(SettingsPalette.secondaryText)
                                 }
@@ -1590,11 +1628,11 @@ private enum SettingsFormat {
     static let iso = ISO8601DateFormatter()
 
     static func windows(_ count: Int) -> String {
-        count == 1 ? "1 window" : "\(count) windows"
+        String(localized: "\(count) windows")
     }
 
     static func spaces(_ count: Int) -> String {
-        count == 1 ? "1 Space" : "\(count) Spaces"
+        String(localized: "\(count) Spaces")
     }
 }
 
@@ -1611,7 +1649,7 @@ struct SettingsNoticeView: View {
         HStack(alignment: .top, spacing: 8) {
             IconView(icon, size: 12, color: tint)
                 .padding(.top, 1)
-            Text(message.text)
+            Text(loc(message.text))
                 .font(Design.Typeface.label)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -1681,7 +1719,7 @@ struct SettingsGroupLabel: View {
     }
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(.system(size: 13, weight: .semibold))
             .padding(.leading, 2)
             .accessibilityAddTraits(.isHeader)
@@ -1723,10 +1761,10 @@ struct SettingsRow<Accessory: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(loc(title))
                     .font(Design.Typeface.body)
                 if let detail {
-                    Text(detail)
+                    Text(loc(detail))
                         .font(Design.Typeface.label)
                         .foregroundStyle(detailTint ?? SettingsPalette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1755,10 +1793,10 @@ struct SettingsToggleRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(loc(title))
                     .font(Design.Typeface.body)
                 if let detail {
-                    Text(detail)
+                    Text(loc(detail))
                         .font(Design.Typeface.label)
                         .foregroundStyle(SettingsPalette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1768,11 +1806,11 @@ struct SettingsToggleRow: View {
 
             Spacer(minLength: 8)
 
-            Toggle(title, isOn: $isOn)
+            Toggle(loc(title), isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .accessibilityHint(detail.map { Text($0) } ?? Text(""))
+                .accessibilityHint(detail.map { Text(loc($0)) } ?? Text(verbatim: ""))
         }
         .contentShape(Rectangle())
     }
@@ -1793,7 +1831,7 @@ struct SettingsFootnote: View {
     }
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(Design.Typeface.label)
             .foregroundStyle(SettingsPalette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
@@ -1814,8 +1852,8 @@ struct SettingsIconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .help(help)
-        .accessibilityLabel(Text(help))
+        .help(loc(help))
+        .accessibilityLabel(Text(loc(help)))
     }
 }
 
@@ -1827,9 +1865,9 @@ private struct SettingsEmptyState: View {
     var body: some View {
         VStack(spacing: 6) {
             IconView(icon, size: 18, weight: .regular, color: SettingsPalette.tertiary)
-            Text(title)
+            Text(loc(title))
                 .font(Design.Typeface.emphasis)
-            Text(detail)
+            Text(loc(detail))
                 .font(Design.Typeface.label)
                 .foregroundStyle(SettingsPalette.secondaryText)
                 .multilineTextAlignment(.center)

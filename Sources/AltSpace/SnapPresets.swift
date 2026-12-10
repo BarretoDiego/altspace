@@ -25,9 +25,21 @@ struct UnitRect: Codable, Equatable, Hashable {
     var summary: String {
         let w = Int((width * 100).rounded())
         let h = Int((height * 100).rounded())
-        let vertical = y < 0.1 ? "top" : (y + height > 0.9 ? "bottom" : "middle")
-        let horizontal = x < 0.1 ? "left" : (x + width > 0.9 ? "right" : "center")
-        return "\(w) × \(h) · \(vertical) \(horizontal)"
+        let vertical = y < 0.1 ? 0 : (y + height > 0.9 ? 2 : 1)
+        let horizontal = x < 0.1 ? 0 : (x + width > 0.9 ? 2 : 1)
+        let position: String
+        switch (vertical, horizontal) {
+        case (0, 0): position = String(localized: "top left")
+        case (0, 1): position = String(localized: "top center")
+        case (0, _): position = String(localized: "top right")
+        case (1, 0): position = String(localized: "middle left")
+        case (1, 1): position = String(localized: "middle center")
+        case (1, _): position = String(localized: "middle right")
+        case (_, 0): position = String(localized: "bottom left")
+        case (_, 1): position = String(localized: "bottom center")
+        default: position = String(localized: "bottom right")
+        }
+        return "\(w) × \(h) · \(position)"
     }
 }
 
@@ -54,6 +66,8 @@ struct SnapPreset: Identifiable, Codable, Equatable {
 /// for first, then the rest.
 enum SnapCatalog {
     /// Built-in cases that deserve a picture in the catalog, with the names people use.
+    /// `title` and `group` are English catalog keys (preset names are also matched by deep links):
+    /// shown with `loc(_:)`.
     static let featured: [(action: SnapAction, title: String, group: String, unit: UnitRect)] = [
         (.leftHalf, "Left Half", "Halves", UnitRect(x: 0, y: 0, width: 0.5, height: 1)),
         (.rightHalf, "Right Half", "Halves", UnitRect(x: 0.5, y: 0, width: 0.5, height: 1)),

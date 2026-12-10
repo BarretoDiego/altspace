@@ -115,7 +115,7 @@ final class MissionControlState: ObservableObject {
 
     func say(_ text: String, isError: Bool = false, for seconds: TimeInterval = 3.2) {
         dismiss?.cancel()
-        message = Message(text: text, isError: isError)
+        message = Message(text: loc(text), isError: isError)
         let work = DispatchWorkItem { [weak self] in self?.message = nil }
         dismiss = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
@@ -277,8 +277,8 @@ struct MissionControlContent {
                          windows: windows, miniature: Array(windows.prefix(6)))
         }
         let label: String = {
-            guard let display, let index else { return "Display" }
-            return "Display \(index + 1) · \(Design.cleanDisplayName(display.name))"
+            guard let display, let index else { return String(localized: "Display") }
+            return String(localized: "Display \(index + 1) · \(Design.cleanDisplayName(display.name))")
         }()
         let settings = SnapSettings.shared.data
         var detail: String?
@@ -402,7 +402,7 @@ final class MissionControlSurface {
             if panel.frame != screen.frame { panel.setFrame(screen.frame, display: true) }
         }
 
-        guard !panels.isEmpty else { state.say("No Spaces found.", isError: true); return }
+        guard !panels.isEmpty else { state.say(String(localized: "No Spaces found."), isError: true); return }
 
         keyUUID = (keyDisplay.flatMap { panels[$0] } != nil) ? keyDisplay : panels.keys.first
         state.keyDisplayUUID = keyUUID
@@ -540,11 +540,11 @@ final class MissionControlSurface {
     private func move(windowID: CGWindowID, to spaceID: CGSSpaceID) {
         let model = SpacesModel.shared
         guard let window = model.windows.first(where: { $0.id == windowID }) else {
-            state.say("That window is gone.", isError: true)
+            state.say(String(localized: "That window is gone."), isError: true)
             return
         }
         guard let space = model.spaces.first(where: { $0.id == spaceID }) else {
-            state.say("That Space is gone.", isError: true)
+            state.say(String(localized: "That Space is gone."), isError: true)
             return
         }
         move(window, to: space)
@@ -554,15 +554,15 @@ final class MissionControlSurface {
     /// carry (pointer + Space switches) takes the person to the destination with the window.
     func move(_ window: WindowInfo, to space: SpaceRef) {
         guard !space.isFullscreen else {
-            state.say("Full-screen Spaces can't take windows.", isError: true)
+            state.say(String(localized: "Full-screen Spaces can't take windows."), isError: true)
             return
         }
         guard !window.spaceIDs.contains(space.id) else {
-            state.say("\(window.app) is already on “\(Store.shared.name(for: space))”.")
+            state.say(String(localized: "\(window.app) is already on “\(Store.shared.name(for: space))”."))
             return
         }
         let name = Store.shared.name(for: space)
-        state.say("Moving \(window.app) to “\(name)”…", for: 30)
+        state.say(String(localized: "Moving \(window.app) to “\(name)”…"), for: 30)
         // The window leaves its desk for the destination tile at once: that is "where it goes".
         // A failed move puts it back.
         withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
@@ -594,7 +594,7 @@ final class MissionControlSurface {
                     self.refreshThumbnails()
                     switch result {
                     case .success:
-                        self.state.say("Moved \(window.app) to “\(name)”")
+                        self.state.say(String(localized: "Moved \(window.app) to “\(name)”"))
                         HotkeyLog.write("mission-control move wid=\(window.id) → space=\(space.number) ok")
                         // The person moved it: a good spot on its new desktop (now or when shown).
                         WindowLanding.shared.arrived(windowID: window.id, spaceID: space.id, displayUUID: space.displayUUID,
@@ -656,15 +656,15 @@ final class MissionControlSurface {
     private func createSpace(on displayUUID: String, moving windowID: CGWindowID?) {
         guard !SpaceLifecycleUI.shared.creatingOn.contains(displayUUID) else { return }
         guard WindowAX.isTrusted else {
-            state.say("Accessibility is off — enable it to add a Space.", isError: true)
+            state.say(String(localized: "Accessibility is off — enable it to add a Space."), isError: true)
             return
         }
         let count = SpacesModel.shared.spaces.filter { $0.displayUUID == displayUUID }.count
         guard count < SpaceLifecycle.maxSpacesPerDisplay else {
-            state.say("macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display.", isError: true)
+            state.say(String(localized: "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display."), isError: true)
             return
         }
-        state.say(windowID == nil ? "Adding a Space…" : "Adding a Space for the window…", for: 30)
+        state.say(windowID == nil ? String(localized: "Adding a Space…") : String(localized: "Adding a Space for the window…"), for: 30)
         OverviewSpaceControls.create(on: displayUUID) { [weak self] created in
             guard let self, self.isVisible else { return }
             self.state.clearPreview()
@@ -673,14 +673,14 @@ final class MissionControlSurface {
                 self.state.selectedWindowID = nil
                 self.state.focus = .bar
             }
-            self.state.say("“\(Store.shared.name(for: created))” added", for: 2.2)
+            self.state.say(String(localized: "“\(Store.shared.name(for: created))” added"), for: 2.2)
             if let windowID { self.move(windowID: windowID, to: created.id) }
         }
     }
 
     private func requestRemove(_ space: SpaceRef) {
         if let reason = SpaceLifecycle.shared.removability(of: space) {
-            state.say(reason.errorDescription ?? "That Space can’t be removed.", isError: true)
+            state.say(reason.errorDescription ?? String(localized: "That Space can’t be removed."), isError: true)
             return
         }
         OverviewSpaceControls.requestRemove(space, confirmed: SpaceLifecycleUI.shared.confirming == space.id)
@@ -712,18 +712,18 @@ final class MissionControlSurface {
     /// Internal so the out-of-repo harness can drive the exact apply path.
     func reposition(_ window: WindowInfo, to frame: CGRect, label: String?) {
         guard WindowAX.isTrusted else {
-            state.say("Accessibility is off — enable it to move windows.", isError: true)
+            state.say(String(localized: "Accessibility is off — enable it to move windows."), isError: true)
             HotkeyLog.write("mission-control reposition wid=\(window.id) blocked: no accessibility")
             return
         }
         let requested = frame.integral
         guard let actual = WindowAX.setFrame(requested, pid: window.pid, windowID: window.id) else {
-            state.say("\(window.app) didn’t accept the new frame.", isError: true)
+            state.say(String(localized: "\(window.app) didn’t accept the new frame."), isError: true)
             HotkeyLog.write("mission-control reposition wid=\(window.id) refused requested=\(requested)")
             return
         }
         SpacesModel.shared.refresh()
-        state.say(label.map { "Snapped to \($0)" } ?? "Moved \(window.app)", for: 2.2)
+        state.say(label.map { String(localized: "Snapped to \(loc($0))") } ?? String(localized: "Moved \(window.app)"), for: 2.2)
         HotkeyLog.write("mission-control reposition wid=\(window.id) requested=\(requested) actual=\(actual) label=\(label ?? "free")")
         // AX confirms the write before the WindowServer list republishes it; refresh once more and
         // recapture at the new aspect. The live loop keeps running (it is the whole surface's).

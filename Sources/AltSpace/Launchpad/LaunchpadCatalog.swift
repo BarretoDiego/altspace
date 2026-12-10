@@ -327,9 +327,9 @@ enum LaunchpadDensity: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .auto: return "Automatic"
-        case .compact: return "Compact"
-        case .comfortable: return "Comfortable"
+        case .auto: return String(localized: "Automatic")
+        case .compact: return String(localized: "Compact")
+        case .comfortable: return String(localized: "Comfortable")
         }
     }
 

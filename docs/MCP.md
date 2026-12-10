@@ -1,159 +1,197 @@
-# MCP do AltSpace
+# MCP server and URL scheme
 
-O `altspace-mcp` deixa qualquer cliente MCP controlar os Spaces deste Mac pelo app
-AltSpace. Roda local, por stdio, sem rede: lê
-`~/Library/Application Support/AltSpace/state.json` e envia cada comando como
-`open -g "altspace://..."`. O `-g` impede que o app roube o foco de quem chamou.
+AltSpace can be driven from scripts, launchers and AI assistants in two ways:
 
-- Código: [`mcp/`](../mcp)
-- Requisitos: macOS 14+, Node 18+, AltSpace aberto
-- Instalação: seção [Instalar](#instalar) abaixo
+- the **`altspace://` URL scheme**, handled by the app itself;
+- **`altspace-mcp`**, a local [Model Context Protocol](https://modelcontextprotocol.io) server
+  that lets an MCP client (Claude Code, Codex, Gemini CLI, Cursor, Claude Desktop, …) list,
+  switch, rename and colour Spaces, see their windows and move the front window.
 
-## Ferramentas
+Both are local. Nothing goes over the network.
 
-| Ferramenta | Comando `altspace://` enviado | Arquivo lido |
+## URL scheme
+
+Send a link with `open -g "altspace://…"`. The `-g` keeps the app that sent it in front. Values are
+percent-encoded with `%20` for spaces (not `+`) and `%23` for `#`. A Space argument is a global
+number (1 = leftmost on the first display, continuing across displays) or a name.
+
+| Link | Effect |
+|---|---|
+| `switch/<n or name>` | Go to a Space |
+| `next` · `previous` · `back` | Next or previous Space on the active display · the last Space |
+| `overview` · `quick` · `windows` | Toggle the Spaces overview · quick switch · window switcher |
+| `expose` · `expose/space` · `expose/all` | Exposé: front app · this Space · every window |
+| `mission-control` | Toggle the Mission Control surface |
+| `launchpad` | Toggle Launchpad |
+| `settings[/<page>]` · `setup` | Open Settings (optionally a page) · the Setup window |
+| `rename/<n>?to=<name>` | Rename a Space (`to=` empty restores the default name) |
+| `color/<n>?to=%23RRGGBB` | Set a Space's colour (`to=` empty returns it to the palette) |
+| `symbol/<n>?to=<SF Symbol>` | Set a Space's icon (`to=` empty removes it) |
+| `note/<n>?to=<text>` | Set a Space's note |
+| `move-window/<n or next or previous>` | Move the front window to a Space |
+| `move-window/<n>?pid=<pid>&title=<text>&follow=1` | Move a specific window; `follow=1` switches to the destination |
+| `focus-window?pid=<pid>&title=<text>` | Go to a window's Space and raise it |
+| `open-url?url=<url>` | Open an http(s) link in a new window on the current Space |
+| `space/new` | Add a desktop on the display under the pointer |
+| `space/remove/<n>` | Remove a desktop (asks for confirmation) |
+| `snap/<action>` | Snap the front window: `left-half`, `top-right`, `maximize`, `next-display`, … (needs the Snap module) |
+| `snap-preset/<id or name>` | Apply a Snap preset |
+| `environment/apply/<name or id>` · `environment/evaluate` | Apply an environment · re-match the connected displays |
+| `environment/save/<name>` · `environment/update/<name or id>` | Save the current windows as an environment · overwrite one |
+| `save-layout` · `restore-layout` | Save · restore the window layout for the current monitor arrangement |
+
+Unknown or malformed links are ignored. Any web page can fire a custom URL, so links that overwrite
+or destroy data (`save-layout`, `environment/save|update`, `space/remove/<n>?force=1`) show a
+confirmation unless they carry the per-install token:
+
+```sh
+TOKEN=$(defaults read app.altspace.AltSpace commands.token)
+open -g "altspace://save-layout?token=$TOKEN"
+```
+
+Without the token, `space/remove/<n>?force=1` falls back to the normal confirmed removal.
+
+## State file
+
+The app mirrors what it knows to `~/Library/Application Support/AltSpace/state.json`. It rewrites
+the file on every refresh (at most twice a second), atomically. This is the read side of the
+integration:
+
+```json
+{
+  "current": "Design",
+  "displays": [
+    {
+      "uuid": "…", "name": "Built-in Retina Display",
+      "spaces": [
+        {
+          "id": 5, "number": 1, "name": "Design", "symbol": "paintbrush", "color": "#5C9EFF",
+          "note": "", "isCurrent": true, "isFullscreen": false,
+          "apps": ["Figma", "Safari"],
+          "windows": [ { "pid": 123, "app": "Safari", "title": "…" } ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Window titles need Screen Recording permission. Without it, titles may be empty.
+
+## MCP server
+
+- Code: [`mcp/`](../mcp)
+- Requirements: macOS 14+, Node.js 18+, AltSpace running
+- Transport: stdio. It reads `state.json` and sends each command as `open -g "altspace://…"`.
+
+### Tools
+
+| Tool | Link sent | Reads |
 |---|---|---|
 | `list_spaces` | — | `state.json` |
 | `current_space` | — | `state.json` |
-| `switch_space` | `switch/<número ou nome>`, `next`, `previous` ou `back` conforme o argumento | `state.json` (resolve o nome e confirma) |
-| `next_space` | `next` | `state.json` (confirma) |
-| `previous_space` | `previous` | `state.json` (confirma) |
-| `last_space` | `back` | `state.json` (confirma) |
-| `rename_space` | `rename/<n>?to=<nome>` | `state.json` (nome e número) |
-| `set_space_color` | `color/<n>?to=<#RRGGBB>` (`to=` vazio volta à paleta) | `state.json` |
-| `set_space_symbol` | `symbol/<n>?to=<SF Symbol>` (`to=` vazio remove) | `state.json` |
-| `set_space_note` | `note/<n>?to=<texto>` (`to=` vazio remove) | `state.json` |
+| `switch_space` | `switch/<n or name>`, `next`, `previous` or `back` | `state.json` (resolves the name and confirms) |
+| `next_space` · `previous_space` · `last_space` | `next` · `previous` · `back` | `state.json` (confirms) |
+| `rename_space` | `rename/<n>?to=<name>` | `state.json` |
+| `set_space_color` | `color/<n>?to=<#RRGGBB>` | `state.json` |
+| `set_space_symbol` | `symbol/<n>?to=<SF Symbol>` | `state.json` |
+| `set_space_note` | `note/<n>?to=<text>` | `state.json` |
 | `show_overview` | `overview` | — |
 | `list_windows` | — | `state.json` |
-| `focus_window` | `switch/<n>` quando o Space não é o atual, depois `open -a <app>` | `state.json` |
-| `move_window` | `move-window/<n>` ou `move-window/next` / `move-window/previous` | `state.json` (confirma quando consegue) |
-| `open_url` | `open-url?url=<url>` | `state.json` (só para dizer o Space atual) |
+| `focus_window` | `switch/<n>` when needed, then `open -a <app>` | `state.json` |
+| `move_window` | `move-window/<n>`, `move-window/next` or `move-window/previous` | `state.json` (confirms when it can) |
+| `open_url` | `open-url?url=<url>` | `state.json` |
 | `space_summary` | — | `state.json` |
 
-Valores vão percent-encoded com `%20` (nunca `+`), inclusive `%23` para o `#` da cor.
+`list_spaces`, `current_space`, `list_windows` and `space_summary` are annotated read-only.
 
-O `spaces.json` (nome, ícone, cor e nota que o usuário definiu) é escrito pelo app e não é
-lido pelo servidor; o estado consolidado vem todo de `state.json`.
+> [!NOTE]
+> The server's tool descriptions and messages are currently written in Portuguese. MCP clients
+> handle them fine, and an English version is on the [roadmap](../ROADMAP.md).
 
-Os comandos `altspace://windows` (switcher de janelas) e `altspace://quick` (quick switch)
-existem no app mas ficam fora deste servidor: abrir o switcher não muda nada por si só e o
-quick switch é interativo. `show_overview` cobre o caso de uso de mostrar a grade.
+### Behaviour
 
-## Comportamento
+- **Commands are fire-and-forget.** The server learns the outcome only from `state.json`. Space
+  changes are confirmed by polling for up to 2.5 s. When the change can't be confirmed, the answer
+  says so instead of claiming success.
+- **Name or number.** `space` takes a global number or a case-insensitive name. A prefix is
+  accepted when it is unambiguous.
+- **Several displays.** `current_space` lists one current Space per display. Tools that act on "the
+  current Space" use the first display's, as the app does.
+- **`focus_window` activates the app, not the exact window.** It switches to the window's Space and
+  activates the app. If that app has several windows there, macOS brings its most recent one
+  forward, and the answer says so. (The app's own `focus-window` link can raise an exact window. The
+  server doesn't use it yet.)
+- **`move_window`** depends on the window-move strategies described in
+  [MOVE-WINDOWS.md](MOVE-WINDOWS.md). The server reports when the move doesn't show up in
+  `state.json`.
+- **Errors are messages, not exceptions:** the app isn't running, the state hasn't been written yet,
+  the JSON was half-written (retried three times), or the Space doesn't exist.
 
-- **Tudo é comando cego.** O MCP só sabe o efeito pelo `state.json`, que o app reescreve
-  ao trocar de Space ou quando um painel está aberto. Troca de Space é confirmada por
-  polling de até 2,5 s; quando não confirma, a resposta diz isso em vez de inventar sucesso.
-- **Nome ou número.** `space` aceita número global (1 = mais à esquerda na primeira tela,
-  seguindo as telas) ou nome sem diferenciar maiúsculas. Prefixo só é aceito quando não há
-  ambiguidade.
-- **Várias telas.** `current_space` lista um Space atual por tela. As ferramentas que agem
-  "no Space atual" usam o da primeira tela, como o app.
-- **`focus_window` ativa o app, não a janela exata.** O contrato do app não tem comando de
-  levantar janela; o MCP troca para o Space da janela e ativa o app. Se houver várias janelas
-  do mesmo app ali, o macOS traz a mais recente e a resposta avisa.
-- **Erros nunca viram exceção crua.** App fechado: "AltSpace não está rodando…". Estado ainda
-  não escrito: pede para tentar de novo. JSON pela metade (leitura concorrente): três
-  tentativas e uma mensagem clara. Space inexistente: lista o que fazer.
+### Install
 
-## Instalar
-
-Troque `/caminho/para/spacepal-clone` pelo caminho real do repositório. Depois de publicado
-no npm, troque `node /caminho/para/spacepal-clone/mcp/index.js` por `npx -y altspace-mcp`.
-
-### Claude Code
+Replace `/path/to/altspace` with your clone. Once the package is published to npm,
+`npx -y altspace-mcp` will replace `node /path/to/altspace/mcp/index.js`.
 
 ```sh
-claude mcp add altspace -- node /caminho/para/spacepal-clone/mcp/index.js
+cd /path/to/altspace/mcp && npm ci
 ```
 
-Confira com `claude mcp list` e, dentro de uma sessão, `/mcp`.
-
-### Codex
+**Claude Code**
 
 ```sh
-codex mcp add altspace -- node /caminho/para/spacepal-clone/mcp/index.js
+claude mcp add altspace -- node /path/to/altspace/mcp/index.js
 ```
 
-Confira com `codex mcp list`. O comando grava em `~/.codex/config.toml`.
+Check with `claude mcp list`, or `/mcp` inside a session.
 
-### Gemini CLI
+**Codex**
 
 ```sh
-gemini mcp add altspace node /caminho/para/spacepal-clone/mcp/index.js
+codex mcp add altspace -- node /path/to/altspace/mcp/index.js
 ```
 
-Confira com `gemini mcp list`. Para valer em todos os projetos, acrescente `--scope user`.
+Check with `codex mcp list`. The entry is written to `~/.codex/config.toml`.
 
-### Cursor
+**Gemini CLI**
 
-Edite `~/.cursor/mcp.json` (ou `.cursor/mcp.json` no projeto):
+```sh
+gemini mcp add altspace node /path/to/altspace/mcp/index.js
+```
+
+Check with `gemini mcp list`. Add `--scope user` to make it available in every project.
+
+**Cursor** (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in a project) and **Claude Desktop**
+(`~/Library/Application Support/Claude/claude_desktop_config.json`):
 
 ```json
 {
   "mcpServers": {
     "altspace": {
       "command": "node",
-      "args": ["/caminho/para/spacepal-clone/mcp/index.js"]
+      "args": ["/path/to/altspace/mcp/index.js"]
     }
   }
 }
 ```
 
-Reinicie o Cursor e confira em Settings → MCP.
+Restart the client afterwards.
 
-### Claude Desktop
-
-Edite `~/Library/Application Support/Claude/claude_desktop_config.json` e reinicie o Claude:
-
-```json
-{
-  "mcpServers": {
-    "altspace": {
-      "command": "node",
-      "args": ["/caminho/para/spacepal-clone/mcp/index.js"]
-    }
-  }
-}
-```
-
-## Testar sem cliente MCP
+### Testing without a client
 
 ```sh
 cd mcp
-npm install
+npm ci
 npm test
 ```
 
-`test/driver.mjs` chama as 16 ferramentas direto contra um `state.json` de fixture e imprime
-cada resultado, conferindo também a URL exata de cada comando. `test/smoke.mjs` sobe o
-servidor por stdio com o SDK e verifica lista de ferramentas, annotations, instruções e o
-erro amigável sem o app. Em modo de teste (`ALTSPACE_DRY_RUN=1`) nenhum `open` é executado;
-`ALTSPACE_SUPPORT_DIR` aponta para o diretório de fixture.
+`test/driver.mjs` calls all 16 tools directly against a fixture `state.json`, checks the exact link
+each command would send, and covers the error paths. `test/smoke.mjs` starts the server over stdio
+with the MCP SDK and checks the tool list, annotations, instructions and the friendly error when the
+app isn't running. Neither needs the app: with `ALTSPACE_DRY_RUN=1` no `open` is executed, and
+`ALTSPACE_SUPPORT_DIR` points the server at a fixture directory.
 
-## O que o app precisa garantir
+### Privacy
 
-1. **`state.json` no caminho e formato do contrato** — `current`, `displays[].{uuid,name}` e
-   `spaces[].{id,number,name,symbol,color,note,isCurrent,isFullscreen,apps,windows[]}`, com
-   `windows[]` = `{pid, app, title}`. Escrita atômica (o servidor tolera JSON truncado, mas
-   escritas atômicas evitam a janela).
-2. **Reescrever `state.json` depois de renomear, colorir, trocar ícone ou nota.** Hoje
-   `CommandRouter.route()` chama `model.refresh()` antes de agir, então o estado fica um
-   comando atrasado: `list_spaces` só vê o novo nome na próxima ação. Escreva o estado também
-   depois de `Store.rename/setColor/setSymbol/setNote` (ou chame `writeStateFile()`), senão
-   `list_spaces` e `space_summary` mentem logo após essas ações.
-3. **`?to=` em `rename`, `color`, `symbol` e `note`**, com o valor percent-decoded (o servidor
-   manda `%20`, `%23` e UTF-8). Não usar `+` como espaço.
-4. **`switch/<número>` com o número global** que `state.json` publica; nome com espaço
-   (`switch/Design%20Lab`) também precisa resolver.
-5. **`open -g` não deve ativar o app nem abrir janela de licença/erro** por cima do cliente.
-6. **Opcional:** um `altspace://focus-window?pid=<pid>&title=<trecho>` elevaria a janela
-   exata; sem ele, `focus_window` troca de Space e ativa o app.
-7. **`move-window`**: o retorno 0xB0000000 documentado no README do app significa que a API
-   recusa em algumas versões. O MCP confirma pelo `state.json` quando o movimento aparece e
-   avisa quando não aparece — não é um bug do servidor.
-
-## Privacidade
-
-Nenhuma chamada de rede. Nomes de Space, títulos de janela e notas só vão para o cliente MCP
-que iniciou o servidor; não são enviados a lugar nenhum pelo servidor. Sem telemetria.
+The server makes no network calls and has no telemetry. Space names, window titles and notes go
+only to the MCP client that started it.

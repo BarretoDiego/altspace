@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 
 /// The five starting points. Each is a complete `Appearance`; the settings apply one as a whole
@@ -15,21 +16,21 @@ enum AppearancePresets {
 
     static func title(_ id: AppearancePresetID) -> String {
         switch id {
-        case .glass: return "Glass"
-        case .darkSolid: return "Dark Solid"
-        case .light: return "Light"
-        case .minimal: return "Minimal"
-        case .highContrast: return "High Contrast"
+        case .glass: return String(localized: "Glass")
+        case .darkSolid: return String(localized: "Dark Solid")
+        case .light: return String(localized: "Light")
+        case .minimal: return String(localized: "Minimal")
+        case .highContrast: return String(localized: "High Contrast")
         }
     }
 
     static func summary(_ id: AppearancePresetID) -> String {
         switch id {
-        case .glass: return "Thin frost, the desktop shows through."
-        case .darkSolid: return "The classic dark overlay."
-        case .light: return "Bright frost with dark text."
-        case .minimal: return "No wash, no shadows, square-ish."
-        case .highContrast: return "Opaque, bold borders, larger text."
+        case .glass: return String(localized: "Thin frost, the desktop shows through.")
+        case .darkSolid: return String(localized: "The classic dark overlay.")
+        case .light: return String(localized: "Bright frost with dark text.")
+        case .minimal: return String(localized: "No wash, no shadows, square-ish.")
+        case .highContrast: return String(localized: "Opaque, bold borders, larger text.")
         }
     }
 

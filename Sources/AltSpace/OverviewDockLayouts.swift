@@ -26,35 +26,35 @@ enum OverviewDockLayouts {
         switch count {
         case 1:
             return [
-                OverviewDockLayout(id: "fill", title: "Fill", slots: [CGRect(x: 0, y: 0, width: 1, height: 1)]),
+                OverviewDockLayout(id: "fill", title: String(localized: "Fill"), slots: [CGRect(x: 0, y: 0, width: 1, height: 1)]),
                 // The catalog's own "Centered" rectangle, so it matches the Snap preset of that name.
-                OverviewDockLayout(id: "center", title: "Center", slots: [CGRect(x: 0.15, y: 0.1, width: 0.7, height: 0.8)],
+                OverviewDockLayout(id: "center", title: String(localized: "Center"), slots: [CGRect(x: 0.15, y: 0.1, width: 0.7, height: 0.8)],
                                    floats: true),
             ]
         case 2:
             return [
-                OverviewDockLayout(id: "halves", title: "Side by Side", slots: columns(2)),
-                OverviewDockLayout(id: "stacked", title: "Stacked", slots: rows(2, in: CGRect(x: 0, y: 0, width: 1, height: 1))),
-                OverviewDockLayout(id: "main-side", title: "Main + Side",
+                OverviewDockLayout(id: "halves", title: String(localized: "Side by Side"), slots: columns(2)),
+                OverviewDockLayout(id: "stacked", title: String(localized: "Stacked"), slots: rows(2, in: CGRect(x: 0, y: 0, width: 1, height: 1))),
+                OverviewDockLayout(id: "main-side", title: String(localized: "Main + Side"),
                                    slots: [CGRect(x: 0, y: 0, width: 2 * third, height: 1),
                                            CGRect(x: 2 * third, y: 0, width: third, height: 1)]),
             ]
         case 3:
             return [
                 mainAndStack(count: 3),
-                OverviewDockLayout(id: "columns", title: "Thirds", slots: columns(3)),
+                OverviewDockLayout(id: "columns", title: String(localized: "Thirds"), slots: columns(3)),
                 // Main window in the middle third-and-a-half: the ultrawide favourite.
-                OverviewDockLayout(id: "center-stage", title: "Center Stage",
+                OverviewDockLayout(id: "center-stage", title: String(localized: "Center Stage"),
                                    slots: [CGRect(x: 0.25, y: 0, width: 0.5, height: 1),
                                            CGRect(x: 0, y: 0, width: 0.25, height: 1),
                                            CGRect(x: 0.75, y: 0, width: 0.25, height: 1)]),
             ]
         case 4:
             return [grid(count: 4), mainAndStack(count: 4),
-                    OverviewDockLayout(id: "columns", title: "Columns", slots: columns(4))]
+                    OverviewDockLayout(id: "columns", title: String(localized: "Columns"), slots: columns(4))]
         case 5...maxWindows:
             var result = [grid(count: count), mainAndStack(count: count)]
-            if count <= 6 { result.append(OverviewDockLayout(id: "columns", title: "Columns", slots: columns(count))) }
+            if count <= 6 { result.append(OverviewDockLayout(id: "columns", title: String(localized: "Columns"), slots: columns(count))) }
             return result
         default:
             return []
@@ -65,7 +65,7 @@ enum OverviewDockLayouts {
     private static func mainAndStack(count: Int) -> OverviewDockLayout {
         let main = CGRect(x: 0, y: 0, width: 0.5, height: 1)
         let stack = rows(count - 1, in: CGRect(x: 0.5, y: 0, width: 0.5, height: 1))
-        return OverviewDockLayout(id: "main-stack", title: "Main + Stack", slots: [main] + stack)
+        return OverviewDockLayout(id: "main-stack", title: String(localized: "Main + Stack"), slots: [main] + stack)
     }
 
     /// Near-square grid; a short last row stretches across, so the whole screen is used.
@@ -80,7 +80,7 @@ enum OverviewDockLayouts {
                                     width: 1 / Double(inRow), height: 1 / Double(rowCount)))
             }
         }
-        return OverviewDockLayout(id: "grid", title: "Grid", slots: slots)
+        return OverviewDockLayout(id: "grid", title: String(localized: "Grid"), slots: slots)
     }
 
     private static func columns(_ count: Int) -> [CGRect] {
@@ -330,37 +330,37 @@ enum OverviewDockArranger {
 
         var title: String {
             switch self {
-            case .snapOff: return "Snap is off"
-            case .snapPaused: return "Snap is paused"
-            case .noAccessibility: return "Accessibility is off"
-            case .fullscreen: return "Full-screen Space"
-            case .empty: return "No windows"
-            case .tooMany: return "Too many windows"
+            case .snapOff: return String(localized: "Snap is off")
+            case .snapPaused: return String(localized: "Snap is paused")
+            case .noAccessibility: return String(localized: "Accessibility is off")
+            case .fullscreen: return String(localized: "Full-screen Space")
+            case .empty: return String(localized: "No windows")
+            case .tooMany: return String(localized: "Too many windows")
             }
         }
 
         /// One line for the sheet's empty state.
         var detail: String {
             switch self {
-            case .snapOff: return "Desktop layouts use Snap’s tiles and gaps. Turn Snap on to arrange this desktop."
-            case .snapPaused: return "Snap waits while Rectangle runs. Quit Rectangle to arrange desktops here."
-            case .noAccessibility: return "AltSpace needs Accessibility access to move and resize other apps’ windows."
-            case .fullscreen: return "A full-screen Space holds one app and arranges itself."
-            case .empty: return "This desktop has no windows to arrange."
+            case .snapOff: return String(localized: "Desktop layouts use Snap’s tiles and gaps. Turn Snap on to arrange this desktop.")
+            case .snapPaused: return String(localized: "Snap waits while Rectangle runs. Quit Rectangle to arrange desktops here.")
+            case .noAccessibility: return String(localized: "AltSpace needs Accessibility access to move and resize other apps’ windows.")
+            case .fullscreen: return String(localized: "A full-screen Space holds one app and arranges itself.")
+            case .empty: return String(localized: "This desktop has no windows to arrange.")
             case .tooMany(let count):
-                return "Layouts arrange up to \(OverviewDockLayouts.maxWindows) windows; this desktop has \(count)."
+                return String(localized: "Layouts arrange up to \(OverviewDockLayouts.maxWindows) windows; this desktop has \(count).")
             }
         }
 
         /// Short form for tooltips and the feedback chip.
         var reason: String {
             switch self {
-            case .snapOff: return "Turn on Snap in Settings › Windows to arrange desktops."
-            case .snapPaused: return "Snap is paused while Rectangle runs."
-            case .noAccessibility: return "Accessibility is off — enable it to arrange windows."
-            case .fullscreen: return "A full-screen Space arranges itself."
-            case .empty: return "No windows to arrange."
-            case .tooMany: return "Snap layouts arrange up to \(OverviewDockLayouts.maxWindows) windows."
+            case .snapOff: return String(localized: "Turn on Snap in Settings › Windows to arrange desktops.")
+            case .snapPaused: return String(localized: "Snap is paused while Rectangle runs.")
+            case .noAccessibility: return String(localized: "Accessibility is off — enable it to arrange windows.")
+            case .fullscreen: return String(localized: "A full-screen Space arranges itself.")
+            case .empty: return String(localized: "No windows to arrange.")
+            case .tooMany: return String(localized: "Snap layouts arrange up to \(OverviewDockLayouts.maxWindows) windows.")
             }
         }
 
@@ -406,18 +406,18 @@ enum OverviewDockArranger {
         dispatchPrecondition(condition: .onQueue(.main))
         let feedback = OverviewFeedback.shared
         let name = Store.shared.name(for: space)
-        guard SnapModule.isEnabled else { feedback.show("Snap is off."); return }
+        guard SnapModule.isEnabled else { feedback.show(String(localized: "Snap is off.")); return }
         guard WindowAX.isTrusted else {
-            feedback.show("Accessibility is off — enable it to arrange windows.")
+            feedback.show(String(localized: "Accessibility is off — enable it to arrange windows."))
             return
         }
         // Re-checked here: the desktop on screen can change while the sheet is open.
         guard CGS.shared.currentSpaceID(on: space.displayUUID) == space.id else {
-            feedback.show("Go to \(name) to arrange its windows.")
+            feedback.show(String(localized: "Go to \(name) to arrange its windows."))
             return
         }
         guard let bounds = SpacesModel.shared.displayBounds(uuid: space.displayUUID) else {
-            feedback.show("That display is gone.")
+            feedback.show(String(localized: "That display is gone."))
             return
         }
         let visible = WindowAX.screen(for: bounds, in: SnapSettings.shared.screens())?.visible ?? bounds
@@ -429,7 +429,7 @@ enum OverviewDockArranger {
         }
 
         // A slow app can take a second per window: say something is happening meanwhile.
-        feedback.show("Arranging \(name)…", isError: false, sticky: true)
+        feedback.show(String(localized: "Arranging \(name)…"), isError: false, sticky: true)
         queue.async {
             var placed: [(handle: WindowAX.Window, before: CGRect?)] = []
             var refused: [String] = []
@@ -458,10 +458,10 @@ enum OverviewDockArranger {
                 // Restore memory is main-thread state.
                 for item in placed { if let before = item.before { WindowAX.rememberRestoreFrame(before, for: item.handle) } }
                 if refused.isEmpty {
-                    feedback.show("Arranged \(name) · \(layout.title)", isError: false)
+                    feedback.show(String(localized: "Arranged \(name) · \(layout.title)"), isError: false)
                 } else {
                     let apps = Array(Set(refused)).sorted().joined(separator: ", ")
-                    feedback.show("Arranged \(placed.count) of \(windows.count) — \(apps) didn’t accept a new frame.")
+                    feedback.show(String(localized: "Arranged \(placed.count) of \(windows.count) — \(apps) didn’t accept a new frame."))
                 }
                 // AX confirms each write before the WindowServer list republishes it: refresh now
                 // and once more a beat later, then recapture at the new sizes.

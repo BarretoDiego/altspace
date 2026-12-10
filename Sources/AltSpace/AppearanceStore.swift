@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import Observation
@@ -113,7 +114,7 @@ final class AppearanceStore {
             appearance = decoded
             lastError = nil
         } catch {
-            lastError = "That file is not an AltSpace theme (\(error.localizedDescription))."
+            lastError = String(localized: "That file is not an AltSpace theme (\(error.localizedDescription)).")
             throw error
         }
     }
@@ -148,7 +149,7 @@ final class AppearanceStore {
             appearance = decoded
         } catch {
             // Keep the default; never overwrite a file we could not read until the person edits.
-            lastError = "appearance.json could not be read; using the default theme."
+            lastError = String(localized: "appearance.json could not be read; using the default theme.")
             HotkeyLog.write("appearance: load failed \(error)")
         }
     }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Validates a JSON file with Foundation and reports its shape.
 // Used by scripts/qa.sh: plutil does not accept JSON on every macOS version,
 // and QA must not depend on Homebrew/mise tools.

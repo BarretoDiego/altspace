@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import SwiftUI
 
@@ -19,11 +20,11 @@ enum AppearanceSurface: String, Codable, CaseIterable, Identifiable, CodingKeyRe
 
     var title: String {
         switch self {
-        case .overview: return "Overview"
-        case .quickSwitch: return "Quick Switch"
-        case .switcher: return "Switcher"
-        case .expose: return "Exposé"
-        case .hud: return "HUD"
+        case .overview: return String(localized: "Overview")
+        case .quickSwitch: return String(localized: "Quick Switch")
+        case .switcher: return String(localized: "Switcher")
+        case .expose: return "Exposé" // l10n-ignore (product name)
+        case .hud: return "HUD" // l10n-ignore (product name)
         }
     }
 }
@@ -33,9 +34,9 @@ enum AppearanceColorScheme: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .system: return "System"
-        case .dark: return "Dark"
-        case .light: return "Light"
+        case .system: return String(localized: "System")
+        case .dark: return String(localized: "Dark")
+        case .light: return String(localized: "Light")
         }
     }
 }
@@ -46,11 +47,11 @@ enum AppearanceMaterial: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .ultraThin: return "Ultra thin"
-        case .thin: return "Thin"
-        case .regular: return "Regular"
-        case .thick: return "Thick"
-        case .none: return "None"
+        case .ultraThin: return String(localized: "Ultra thin")
+        case .thin: return String(localized: "Thin")
+        case .regular: return String(localized: "Regular")
+        case .thick: return String(localized: "Thick")
+        case .none: return String(localized: "None")
         }
     }
 }
@@ -68,10 +69,10 @@ enum TintSource: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .none: return "None"
-        case .accent: return "Accent"
-        case .space: return "Space colour"
-        case .custom: return "Custom"
+        case .none: return String(localized: "None")
+        case .accent: return String(localized: "Accent")
+        case .space: return String(localized: "Space colour")
+        case .custom: return String(localized: "Custom")
         }
     }
 }
@@ -81,10 +82,11 @@ enum CardSize: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .small: return "S"
-        case .medium: return "M"
-        case .large: return "L"
-        case .extraLarge: return "XL"
+        // Size letters read differently per language (pt-BR: P, M, G, GG).
+        case .small: return String(localized: "S")
+        case .medium: return String(localized: "M")
+        case .large: return String(localized: "L")
+        case .extraLarge: return String(localized: "XL")
         }
     }
     /// Multiplier on the base card width (`Design.minCardWidth`/`maxCardWidth`).
@@ -104,9 +106,9 @@ enum SpaceTransitionStyle: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .slide: return "Slide"
-        case .fade: return "Fade"
-        case .none: return "None"
+        case .slide: return String(localized: "Slide")
+        case .fade: return String(localized: "Fade")
+        case .none: return String(localized: "None")
         }
     }
 }

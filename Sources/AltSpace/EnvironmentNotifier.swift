@@ -30,9 +30,9 @@ final class EnvironmentNotifier: NSObject, UNUserNotificationCenterDelegate {
         configured = true
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let apply = UNNotificationAction(identifier: "apply", title: "Apply", options: [])
-        let update = UNNotificationAction(identifier: "update", title: "Update Environment", options: [])
-        let keep = UNNotificationAction(identifier: "keep", title: "Keep As Is", options: [])
+        let apply = UNNotificationAction(identifier: "apply", title: String(localized: "Apply"), options: [])
+        let update = UNNotificationAction(identifier: "update", title: String(localized: "Update Environment"), options: [])
+        let keep = UNNotificationAction(identifier: "keep", title: String(localized: "Keep As Is"), options: [])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.applyCategory, actions: [apply], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: Self.updateCategory, actions: [update, keep], intentIdentifiers: [], options: []),
@@ -40,17 +40,21 @@ final class EnvironmentNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func askToApply(_ environment: EnvironmentSetup, quality: MatchQuality) {
+        let windows = String(localized: "\(environment.windowCount) windows")
+        let spaces = String(localized: "\(environment.spaceCount) Spaces")
         post(identifier: "apply-\(environment.id)",
-             title: "Apply “\(environment.name)”?",
-             body: "\(quality.label). \(environment.windowCount) windows on \(environment.spaceCount) Spaces.",
+             title: String(localized: "Apply “\(environment.name)”?"),
+             body: String(localized: "\(quality.label). \(windows) on \(spaces)."),
              category: Self.applyCategory,
              userInfo: ["environment": environment.id])
     }
 
     func offerUpdate(_ environment: EnvironmentSetup, placement: WindowPlacement, windowID: CGWindowID) {
         post(identifier: "update-\(environment.id)-\(placement.id)",
-             title: "Update “\(environment.name)”?",
-             body: "You moved \(placement.appName)\(placement.title.isEmpty ? "" : " — \(placement.title)"). Keep this position in the environment?",
+             title: String(localized: "Update “\(environment.name)”?"),
+             body: placement.title.isEmpty
+                ? String(localized: "You moved \(placement.appName). Keep this position in the environment?")
+                : String(localized: "You moved \(placement.appName) — \(placement.title). Keep this position in the environment?"),
              category: Self.updateCategory,
              userInfo: ["environment": environment.id, "placement": placement.id, "window": Int(windowID)])
     }

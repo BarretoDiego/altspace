@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
   "name": "app.altspace/altspace",
   "title": "AltSpace",
-  "description": "Liste, troque e renomeie os Spaces do macOS e mova janelas entre eles. Precisa do app AltSpace aberto.",
+  "description": "List, switch and rename macOS Spaces and move windows between them. Requires the AltSpace app to be running.",
   "version": "0.1.0",
   "packages": [
     {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Reads the app's two JSON mirrors for the QA suite without plutil (whose key-path syntax
 // rejects keys containing "#", the exact shape Store uses: <displayUUID>#<number>).
 //

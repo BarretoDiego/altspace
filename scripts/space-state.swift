@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Reads (and optionally switches) macOS Spaces through SkyLight, the same private API
 // Sources/AltSpace/CGS.swift uses. It exists so the QA suite can observe the Space state
 // without touching the SwiftPM executable, and without a second copy of the app's logic.

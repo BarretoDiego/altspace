@@ -257,7 +257,7 @@ private struct ExposeTitleBlock: View {
                             .font(.system(size: style.type.size(10), weight: .bold))
                         Text(query)
                             .font(style.type.emphasis)
-                        Text("· \(windowCount) match\(windowCount == 1 ? "" : "es")")
+                        Text(verbatim: "· " + String(localized: "\(windowCount) matches"))
                             .font(style.type.label)
                             .foregroundStyle(style.secondaryText)
                     }
@@ -297,17 +297,17 @@ private struct ExposeTitleBlock: View {
     private var title: String {
         switch mode {
         case .application: return appName
-        case .currentSpace: return browsedTitle ?? display.chips.first(where: \.isCurrent)?.title ?? "This Desktop"
-        case .allWindows: return "All Windows"
+        case .currentSpace: return browsedTitle ?? display.chips.first(where: \.isCurrent)?.title ?? String(localized: "This Desktop")
+        case .allWindows: return String(localized: "All Windows")
         }
     }
 
     private var subtitle: String {
-        let windows = "\(windowCount) window\(windowCount == 1 ? "" : "s")"
+        let windows = String(localized: "\(windowCount) windows")
         guard let browsedTitle else { return "\(windows) · \(display.name)" }
         switch mode {
-        case .currentSpace: return "\(windows) · Click empty space to go there"
-        case .application, .allWindows: return "\(windows) · Looking at \(browsedTitle)"
+        case .currentSpace: return String(localized: "\(windows) · Click empty space to go there")
+        case .application, .allWindows: return String(localized: "\(windows) · Looking at \(browsedTitle)")
         }
     }
 }
@@ -373,7 +373,7 @@ private struct ExposeHintBar: View {
     private func hint(_ key: String, _ label: String) -> some View {
         HStack(spacing: 5) {
             KeyCap(text: key)
-            Text(label)
+            Text(loc(label))
                 .font(style.type.caption)
                 .foregroundStyle(style.tertiaryText)
         }
@@ -429,7 +429,7 @@ private struct ExposeModeSegment: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .animation(style.motion.spring(response: 0.2), value: isSelected)
-        .help("\(option.switcherTitle) (\(option.switcherShortcut))")
+        .help(Text(verbatim: "\(option.switcherTitle) (\(option.switcherShortcut))"))
         .accessibilityLabel(option.switcherTitle)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -531,7 +531,7 @@ private struct ExposeChipView: View {
                     .allowsHitTesting(false)
             } else if removeShown {
                 ExposeRemoveButton(diameter: max(15, (chip.rect.height * 0.42).rounded()),
-                                   help: "Remove \(chip.title)", action: remove)
+                                   help: String(localized: "Remove \(chip.title)"), action: remove)
                     .padding(.trailing, chip.compact ? 5 : 8)
                     .transition(.opacity.combined(with: .scale(scale: 0.6)))
             }
@@ -544,17 +544,24 @@ private struct ExposeChipView: View {
         .onHover { hovered = $0 }
         .animation(style.motion.ease(0.12), value: removeShown)
         .animation(style.motion.ease(0.18), value: chip.isRemoving)
-        .accessibilityLabel("\(chip.title), \(chip.count) windows\(chip.isCurrent ? ", current" : "")\(chip.isBrowsed ? ", showing" : "")")
+        .accessibilityLabel(accessibilityText)
         .accessibilityAction(named: "Go to \(chip.title)", enter)
         .accessibilityAction(named: "Remove \(chip.title)") { if chip.removal == nil { remove() } }
     }
 
+    private var accessibilityText: String {
+        var parts = [chip.title, String(localized: "\(chip.count) windows")]
+        if chip.isCurrent { parts.append(String(localized: "current")) }
+        if chip.isBrowsed { parts.append(String(localized: "showing")) }
+        return parts.joined(separator: ", ")
+    }
+
     private var help: String {
         let base = chip.isCurrent
-            ? "\(chip.title) (current) — drop a window here to move it"
-            : "Show \(chip.title) here · double-click to go there · drop a window to move it"
+            ? String(localized: "\(chip.title) (current) — drop a window here to move it")
+            : String(localized: "Show \(chip.title) here · double-click to go there · drop a window to move it")
         guard let removal = chip.removal else { return base }
-        return base + "\nCan’t remove: " + removal
+        return base + "\n" + String(localized: "Can’t remove: \(removal)")
     }
 
     /// Current = where the display is (solid number badge, neutral fill); browsed = what it shows
@@ -650,13 +657,14 @@ private struct ExposeAddChipView: View {
         .animation(style.motion.ease(0.15), value: hovered)
         .animation(style.motion.ease(0.18), value: add.isBusy)
         .help(help)
-        .accessibilityLabel(add.isFull ? "Desktop limit reached" : (add.isBusy ? "Adding a Desktop" : "New Desktop"))
+        .accessibilityLabel(add.isFull ? String(localized: "Desktop limit reached")
+                                : (add.isBusy ? String(localized: "Adding a Desktop") : String(localized: "New Desktop")))
     }
 
     private var help: String {
-        if add.isFull { return "New Desktop — macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display" }
-        if add.isBusy { return "Adding a Desktop…" }
-        return "New Desktop (⌘N) · drop a window here to move it to a new Desktop"
+        if add.isFull { return String(localized: "New Desktop — macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display") }
+        if add.isBusy { return String(localized: "Adding a Desktop…") }
+        return String(localized: "New Desktop (⌘N) · drop a window here to move it to a new Desktop")
     }
 }
 
@@ -684,7 +692,8 @@ private struct ExposeNewLaneView: View {
                     Image(systemName: "plus")
                         .font(.system(size: style.type.size(12), weight: .semibold))
                 }
-                Text(isBusy ? "Adding a Desktop…" : (isDragging ? "Drop here for a new Desktop" : "New Desktop"))
+                Text(isBusy ? String(localized: "Adding a Desktop…")
+                         : (isDragging ? String(localized: "Drop here for a new Desktop") : String(localized: "New Desktop")))
                     .font(style.type.label)
                     .lineLimit(1)
             }
@@ -727,13 +736,13 @@ private struct ExposeHeaderControls: View {
                     ProgressView().controlSize(.small)
                         .allowsHitTesting(false)
                 } else if showsRemove {
-                    ExposeRemoveButton(diameter: 20, help: "Remove \(header.title)", action: remove)
+                    ExposeRemoveButton(diameter: 20, help: String(localized: "Remove \(header.title)"), action: remove)
                         .transition(.opacity.combined(with: .scale(scale: 0.6)))
                 }
             }
             .onHover { hovered = $0 }
             .animation(style.motion.ease(0.12), value: showsRemove)
-            .help(header.removal.map { "Can’t remove \(header.title): \($0)" } ?? "")
+            .help(header.removal.map { String(localized: "Can’t remove \(header.title): \($0)") } ?? "")
     }
 }
 
@@ -800,7 +809,7 @@ private struct ExposeConfirmButton: View {
         let shape = RoundedRectangle(cornerRadius: style.radius(8), style: .continuous)
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(title)
+                Text(loc(title))
                     .font(style.type.emphasis)
                 Text(key)
                     .font(style.type.caption)
@@ -818,7 +827,7 @@ private struct ExposeConfirmButton: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .animation(style.motion.ease(0.12), value: hovered)
-        .accessibilityLabel(title)
+        .accessibilityLabel(loc(title))
     }
 }
 
@@ -841,7 +850,7 @@ private struct ExposeSectionHeader: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(style.accent.opacity(0.16)))
             }
-            Text("\(header.count) window\(header.count == 1 ? "" : "s")")
+            Text(String(localized: "\(header.count) windows"))
                 .font(style.type.caption)
                 .foregroundStyle(style.tertiaryText)
             Rectangle()
@@ -888,9 +897,9 @@ private struct ExposeShelfBackground: View {
 
     private var label: String {
         switch (minimized, hidden) {
-        case (true, true): return "Minimized\n& hidden"
-        case (false, true): return "Hidden"
-        default: return "Minimized"
+        case (true, true): return String(localized: "Minimized\n& hidden")  // l10n-ignore
+        case (false, true): return String(localized: "Hidden")
+        default: return String(localized: "Minimized")
         }
     }
 }
@@ -1084,8 +1093,8 @@ private struct ExposeTileButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help(help)
-        .accessibilityLabel(help)
+        .help(loc(help))
+        .accessibilityLabel(loc(help))
     }
 }
 
@@ -1238,7 +1247,7 @@ private struct ExposePreviewView: View {
                     }
                     Text(window.displayTitle).font(style.type.title).foregroundStyle(style.primaryText).lineLimit(1)
                     if let label = window.spaceLabel {
-                        Text("· \(label)").font(style.type.body).foregroundStyle(style.secondaryText)
+                        Text(verbatim: "· \(label)").font(style.type.body).foregroundStyle(style.secondaryText)
                     }
                     KeyCap(text: "↩")
                     Text("Open").font(style.type.caption).foregroundStyle(style.tertiaryText)

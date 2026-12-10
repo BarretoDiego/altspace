@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import SwiftUI
 
@@ -220,6 +221,7 @@ struct SnapFootprintStyle: Equatable {
 
 /// Names for the modifier preview when the caller does not send its own titles. Positions come
 /// from the rectangles, so a portrait display ("Top Third") reads right too.
+/// English names (catalog keys); `SnapZoneShape` shows them with `loc(_:)`.
 enum SnapZoneTitles {
     static func derive(for zones: [CGRect]) -> [String] {
         guard zones.count >= 2, zones.count <= 6 else { return [] }
@@ -359,7 +361,7 @@ private struct SnapZoneShape: View {
             shape.strokeBorder(Color.black.opacity(0.30), lineWidth: active ? 3 : 2)
             shape.strokeBorder(active ? accent : Color.white.opacity(0.55), lineWidth: active ? 2 : 1)
             if let title, !title.isEmpty {
-                Text(title)
+                Text(loc(title))
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.white.opacity(active ? 1 : 0.85))
                     .padding(.horizontal, 8)

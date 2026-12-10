@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import ServiceManagement
 
@@ -6,6 +7,7 @@ enum LoginItem {
     enum Status: String {
         case enabled, disabled, requiresApproval, notFound, unsupported
 
+        /// English; shown in Settings as a capability's proof, through `loc(_:)`.
         var description: String {
             switch self {
             case .enabled: return "enabled"

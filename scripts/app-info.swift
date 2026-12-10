@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Small AppKit probe used by the QA suite for things CGWindowList cannot answer:
 // which app is frontmost, its activation policy, and re-activating the app that was
 // frontmost before the suite changed Spaces.

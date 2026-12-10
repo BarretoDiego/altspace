@@ -1,0 +1,20 @@
+{
+  "System Default": "Padrão do sistema",
+  "Language": "Idioma",
+  "App language": "Idioma do app",
+  "Relaunch AltSpace to switch the language.": "Reabra o AltSpace para trocar o idioma.",
+  "The language of AltSpace's menus, panels and settings.": "O idioma dos menus, painéis e ajustes do AltSpace.",
+  "Relaunch Now": "Reabrir agora",
+  "%lld windows": {
+    "en": {
+      "zero": "%lld windows",
+      "one": "%lld window",
+      "other": "%lld windows"
+    },
+    "pt-BR": {
+      "zero": "%lld janelas",
+      "one": "%lld janela",
+      "other": "%lld janelas"
+    }
+  }
+}

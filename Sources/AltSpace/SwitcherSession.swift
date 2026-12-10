@@ -221,9 +221,9 @@ final class SwitcherSession {
     var modeTitle: String {
         if let expandedPID, let entry = entries.first(where: { $0.pid == expandedPID }) { return entry.appName }
         switch trigger {
-        case .windows: return appFilter == nil ? "Windows" : (entries.first?.appName ?? "Windows")
-        case .apps: return "Apps"
-        case .sameApp: return entries.first?.appName ?? "This app"
+        case .windows: return appFilter == nil ? String(localized: "Windows") : (entries.first?.appName ?? String(localized: "Windows"))
+        case .apps: return String(localized: "Apps")
+        case .sameApp: return entries.first?.appName ?? String(localized: "This app")
         }
     }
 
@@ -533,7 +533,7 @@ extension SwitcherSelfTest {
         var checks: [(String, Bool)] = []
         let pad = SwitcherLayout.tilePadding
         func window(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> SwitcherWindow {
-            SwitcherWindow(id: id, pid: 100 + pid_t(id), appName: "App \(id)", bundleID: nil, title: "Window \(id)",
+            SwitcherWindow(id: id, pid: 100 + pid_t(id), appName: "App \(id)", bundleID: nil, title: "Window \(id)",  // l10n-ignore
                            frame: CGRect(x: 0, y: 0, width: width, height: height), spaceIDs: [1],
                            isMinimized: false, isHidden: false, isFullscreen: false, isOnscreen: true,
                            displayUUID: nil, zIndex: Int(id))

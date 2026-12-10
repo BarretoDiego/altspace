@@ -62,7 +62,7 @@ enum SnapModule {
     /// "Window" item with a submenu listing every action with its shortcut and layout glyph.
     /// Build it fresh each time the status menu opens (shortcuts may have changed).
     static func makeMenuItem(title: String = "Window") -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: loc(title), action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
         item.submenu = makeMenu()
         item.isEnabled = isEnabled
@@ -70,7 +70,7 @@ enum SnapModule {
     }
 
     static func makeMenu() -> NSMenu {
-        let menu = NSMenu(title: "Window")
+        let menu = NSMenu(title: String(localized: "Window"))
         menu.autoenablesItems = false
         let groupsInline: [SnapAction.Group] = [.halves, .corners, .thirds]
         let groupsSubmenu: [SnapAction.Group] = [.fourths, .sixths, .eighths]
@@ -85,10 +85,10 @@ enum SnapModule {
         }
         menu.addItem(.separator())
         for group in groupsSubmenu {
-            let sub = NSMenu(title: group.rawValue)
+            let sub = NSMenu(title: loc(group.rawValue))
             sub.autoenablesItems = false
             SnapAction.allCases.filter { $0.group == group }.forEach { add($0, to: sub) }
-            let parent = NSMenuItem(title: group.rawValue, action: nil, keyEquivalent: "")
+            let parent = NSMenuItem(title: loc(group.rawValue), action: nil, keyEquivalent: "")
             parent.image = SnapGlyphImage.image(for: group == .fourths ? .firstFourth
                                                 : group == .sixths ? .topLeftSixth : .topLeftEighth)
             parent.submenu = sub
@@ -101,7 +101,7 @@ enum SnapModule {
         let customs = SnapCustomPresets.shared.items.filter(\.enabled)
         if !customs.isEmpty {
             menu.addItem(.separator())
-            let header = NSMenuItem(title: "Your Presets", action: nil, keyEquivalent: "")
+            let header = NSMenuItem(title: String(localized: "Your Presets"), action: nil, keyEquivalent: "")
             header.isEnabled = false
             menu.addItem(header)
             for preset in customs {
@@ -122,7 +122,7 @@ enum SnapModule {
     }
 
     private static func menuItem(for action: SnapAction) -> NSMenuItem {
-        let item = NSMenuItem(title: action.title, action: #selector(SnapMenuTarget.perform(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: loc(action.title), action: #selector(SnapMenuTarget.perform(_:)), keyEquivalent: "")
         item.target = SnapMenuTarget.shared
         item.representedObject = action.rawValue
         item.image = SnapGlyphImage.image(for: action)
@@ -185,7 +185,7 @@ enum SnapGlyphImage {
         if let cached = cache[action] { return cached }
         let image: NSImage?
         if let name = symbol(for: action) {
-            image = NSImage(systemSymbolName: name, accessibilityDescription: action.title)?
+            image = NSImage(systemSymbolName: name, accessibilityDescription: loc(action.title))?
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
         } else if let tile = tile(for: action) {
             image = NSImage(size: NSSize(width: 18, height: 13), flipped: true) { bounds in
@@ -202,7 +202,7 @@ enum SnapGlyphImage {
                 NSBezierPath(roundedRect: fill, xRadius: 1, yRadius: 1).fill()
                 return true
             }
-            image?.accessibilityDescription = action.title
+            image?.accessibilityDescription = loc(action.title)
         } else {
             image = nil
         }

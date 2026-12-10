@@ -280,7 +280,7 @@ enum OverviewSpaceActions {
         let model = SpacesModel.shared
         guard let source = model.spaces.first(where: { $0.number == number }), source.id != target.id else { return }
         guard !source.isFullscreen, !target.isFullscreen else {
-            OverviewFeedback.shared.show("Full-screen Spaces can't be swapped.")
+            OverviewFeedback.shared.show(String(localized: "Full-screen Spaces can't be swapped."))
             return
         }
         let ui = SpaceLifecycleUI.shared
@@ -304,7 +304,7 @@ enum OverviewSpaceActions {
         let model = SpacesModel.shared
         guard let source = model.spaces.first(where: { $0.id == request.source }),
               let target = model.spaces.first(where: { $0.id == request.target }) else {
-            OverviewFeedback.shared.show("That Space is gone.")
+            OverviewFeedback.shared.show(String(localized: "That Space is gone."))
             return
         }
         let sourceName = Store.shared.name(for: source)
@@ -312,7 +312,7 @@ enum OverviewSpaceActions {
         // Windows shown on every Space stay where they are.
         let sourceWindows = model.windows.filter { $0.spaceIDs == [source.id] }
         let targetWindows = model.windows.filter { $0.spaceIDs == [target.id] }
-        OverviewFeedback.shared.show("Swapping “\(sourceName)” and “\(targetName)”…", isError: false, sticky: true)
+        OverviewFeedback.shared.show(String(localized: "Swapping “\(sourceName)” and “\(targetName)”…"), isError: false, sticky: true)
 
         DispatchQueue.global(qos: .userInitiated).async {
             let moves = sourceWindows.map { ($0, target) } + targetWindows.map { ($0, source) }
@@ -331,9 +331,9 @@ enum OverviewSpaceActions {
                 model.refresh()
                 model.prefetchThumbnails()
                 if failed == 0 {
-                    OverviewFeedback.shared.show("“\(sourceName)” ↔ “\(targetName)” swapped", isError: false)
+                    OverviewFeedback.shared.show(String(localized: "“\(sourceName)” ↔ “\(targetName)” swapped"), isError: false)
                 } else {
-                    OverviewFeedback.shared.show("Swapped, but \(failed) window\(failed == 1 ? "" : "s") didn’t move.")
+                    OverviewFeedback.shared.show(String(localized: "Swapped, but \(failed) windows didn’t move."))
                 }
                 HotkeyLog.write("overview swap \(source.number)↔\(target.number) windows=\(sourceWindows.count)/\(targetWindows.count) failed=\(failed) clearScreen=\(clearScreen)")
             }
@@ -348,7 +348,8 @@ struct OverviewWindowMenu: View {
         let model = SpacesModel.shared
         Menu("Move to") {
             ForEach(model.spaces) { space in
-                Button("\(space.number) · \(Store.shared.name(for: space))") {
+                let title = "\(space.number) · \(Store.shared.name(for: space))"
+                Button(title) {
                     OverviewWindowActions.move(window, to: space)
                 }
                 .disabled(window.spaceIDs.contains(space.id) || space.isFullscreen)
@@ -382,7 +383,7 @@ struct OverviewSpaceDrop: ViewModifier {
                     DispatchQueue.main.async {
                         if let id = OverviewDragPayload.windowID(from: string) {
                             guard let window = SpacesModel.shared.windows.first(where: { $0.id == id }) else {
-                                OverviewFeedback.shared.show("That window is gone.")
+                                OverviewFeedback.shared.show(String(localized: "That window is gone."))
                                 return
                             }
                             HotkeyLog.write("overview drop wid=\(id) on space=\(space.number) hint=\(unit.map { "\($0)" } ?? "nil")")

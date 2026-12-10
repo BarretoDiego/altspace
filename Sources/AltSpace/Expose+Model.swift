@@ -41,9 +41,9 @@ enum ExposeMode: Equatable {
     /// current Space of EVERY display, not just this one.
     var switcherTitle: String {
         switch self {
-        case .application: return "This App"
-        case .currentSpace: return "Active Desktops"
-        case .allWindows: return "All Windows"
+        case .application: return String(localized: "This App")
+        case .currentSpace: return String(localized: "Active Desktops")
+        case .allWindows: return String(localized: "All Windows")
         }
     }
 

@@ -1,11 +1,12 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # AltSpace QA suite — turns "seems to work" into repeatable evidence.
 #
 #   ./scripts/qa.sh                       # tests the installed app (/Applications/AltSpace.app)
 #   ALTSPACE_APP=build/AltSpace.app ./scripts/qa.sh   # tests a specific bundle
 #   ./scripts/qa.sh --build               # builds release first, then tests build/AltSpace.app
 #
-# Rules this script follows (docs/AGENT-CONTRACT.md):
+# Rules this script follows (see docs/TESTING.md):
 #   * it never uses pkill; every app process it starts is killed by its own PID;
 #   * it records the user's current Space on every display and restores it on exit;
 #   * it backs up ~/Library/Application Support/AltSpace/spaces.json and only restores it
@@ -550,7 +551,7 @@ if [ "$DOCTOR_RC" -ne 0 ]; then
 elif [ -n "$MISSING" ]; then
     fail "doctor_core" "faltam campos:$MISSING"
 elif ! grep -Eq '^accessibility: true$' "$RUN_DOCTOR_OUT"; then
-    fail "doctor_core" "accessibility=false; a suíte precisa de Acessibilidade (veja docs/QA.md)"
+    fail "doctor_core" "accessibility=false; a suíte precisa de Acessibilidade (veja docs/TESTING.md)"
 elif [ "$DOCTOR_RESTORED" -ne 1 ]; then
     fail "doctor_core" "--doctor mudou o Space e não foi possível restaurar"
 else

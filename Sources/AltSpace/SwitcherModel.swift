@@ -33,9 +33,9 @@ enum SwitcherStyle: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .thumbnails: return "Thumbnails"
-        case .icons: return "App icons"
-        case .titles: return "Title list"
+        case .thumbnails: return String(localized: "Thumbnails")
+        case .icons: return String(localized: "App icons")
+        case .titles: return String(localized: "Title list")
         }
     }
 
@@ -56,7 +56,9 @@ enum SwitcherScreenChoice: String, CaseIterable, Identifiable {
     case active
 
     var id: String { rawValue }
-    var title: String { self == .mouse ? "Display with the pointer" : "Display with the active window" }
+    var title: String {
+        self == .mouse ? String(localized: "Display with the pointer") : String(localized: "Display with the active window")
+    }
 }
 
 /// Every switcher preference in one place, so Settings binds to the same keys the switcher reads.
@@ -142,8 +144,8 @@ struct SwitcherEntry: Identifiable, Equatable {
         switch kind {
         case .window: return appName
         case .app:
-            if windows.isEmpty { return "No open windows" }
-            return windows.count == 1 ? (window?.title ?? "") : "\(windows.count) windows"
+            if windows.isEmpty { return String(localized: "No open windows") }
+            return windows.count == 1 ? (window?.title ?? "") : String(localized: "\(windows.count) windows")
         }
     }
 
@@ -176,13 +178,13 @@ enum SwitcherBadge: Equatable, Hashable {
 
     var help: String {
         switch self {
-        case .minimized: return "Minimized"
-        case .hidden: return "App is hidden"
-        case .fullscreen: return "Full screen"
-        case .allSpaces: return "On every Space"
+        case .minimized: return String(localized: "Minimized")
+        case .hidden: return String(localized: "App is hidden")
+        case .fullscreen: return String(localized: "Full screen")
+        case .allSpaces: return String(localized: "On every Space")
         case .otherSpace(let name): return name
         case .otherDisplay(let name): return name
-        case .windowCount(let count): return "\(count) windows"
+        case .windowCount(let count): return String(localized: "\(count) windows")
         }
     }
 }

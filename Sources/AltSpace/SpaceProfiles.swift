@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 
@@ -43,9 +44,10 @@ struct ApplyReport: Equatable {
 
     var summary: String {
         let total = applied.count + unmatchedEntries.count
-        var parts = ["Applied \(applied.count) of \(total) Spaces"]
-        if !unmatchedEntries.isEmpty { parts.append("\(unmatchedEntries.count) had no matching Space") }
-        if !leftoverSpaces.isEmpty { parts.append("\(leftoverSpaces.count) Spaces were left unchanged") }
+        let spaces = String(localized: "\(total) Spaces")
+        var parts = [String(localized: "Applied \(applied.count) of \(spaces)")]
+        if !unmatchedEntries.isEmpty { parts.append(String(localized: "\(unmatchedEntries.count) had no matching Space")) }
+        if !leftoverSpaces.isEmpty { parts.append(String(localized: "\(leftoverSpaces.count) Spaces were left unchanged")) }
         return parts.joined(separator: "; ") + "."
     }
 }
@@ -83,7 +85,7 @@ final class SpaceProfiles {
     @discardableResult
     func capture(name: String) -> SpaceProfile {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = trimmed.isEmpty ? "Profile \(profiles.count + 1)" : trimmed
+        let resolved = trimmed.isEmpty ? String(localized: "Profile \(profiles.count + 1)") : trimmed
         let entries = Self.snapshot(spaces: CGS.shared.spaces()) { Store.shared.meta(for: $0) }
         let profile = SpaceProfile(id: "custom." + Self.slug(resolved),
                                    name: resolved,
@@ -97,7 +99,7 @@ final class SpaceProfiles {
     static func snapshot(spaces: [SpaceRef], meta: (SpaceRef) -> SpaceMeta) -> [SpaceProfileEntry] {
         spaces.sorted { $0.number < $1.number }.map { space in
             let stored = meta(space)
-            let name = (stored.name?.isEmpty == false) ? stored.name! : "Desktop \(space.number)"
+            let name = (stored.name?.isEmpty == false) ? stored.name! : String(localized: "Desktop \(space.number)")
             let symbol = (stored.symbol?.isEmpty == false) ? stored.symbol! : "rectangle.on.rectangle"
             return SpaceProfileEntry(number: space.number, name: name, symbol: symbol,
                                      color: stored.color ?? "")
@@ -197,14 +199,14 @@ final class SpaceProfiles {
     // MARK: - Built-ins
 
     static let builtInTemplates: [SpaceProfile] = [
-        SpaceProfile(id: "template.developer", name: "Developer", createdAt: Date(timeIntervalSince1970: 0),
+        SpaceProfile(id: "template.developer", name: String(localized: "Developer"), createdAt: Date(timeIntervalSince1970: 0),
                      entries: [
-                         .init(number: 1, name: "Code", symbol: "chevron.left.forwardslash.chevron.right", color: "#5C9EFF"),
-                         .init(number: 2, name: "Terminal", symbol: "terminal", color: "#6BD18F"),
-                         .init(number: 3, name: "Browser", symbol: "globe", color: "#3DC7D6"),
-                         .init(number: 4, name: "Chat", symbol: "bubble.left.and.bubble.right", color: "#9E85FA"),
-                         .init(number: 5, name: "Docs", symbol: "book", color: "#FA9940"),
-                         .init(number: 6, name: "Music", symbol: "music.note", color: "#DE73B8"),
+                         .init(number: 1, name: String(localized: "Code"), symbol: "chevron.left.forwardslash.chevron.right", color: "#5C9EFF"),
+                         .init(number: 2, name: String(localized: "Terminal"), symbol: "terminal", color: "#6BD18F"),
+                         .init(number: 3, name: String(localized: "Browser"), symbol: "globe", color: "#3DC7D6"),
+                         .init(number: 4, name: String(localized: "Chat"), symbol: "bubble.left.and.bubble.right", color: "#9E85FA"),
+                         .init(number: 5, name: String(localized: "Docs"), symbol: "book", color: "#FA9940"),
+                         .init(number: 6, name: String(localized: "Music"), symbol: "music.note", color: "#DE73B8"),
                      ], isTemplate: true),
         SpaceProfile(id: "template.designer", name: "Designer", createdAt: Date(timeIntervalSince1970: 0),
                      entries: [

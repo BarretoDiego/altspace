@@ -27,7 +27,7 @@ enum OverviewWindowActions {
     /// Error text comes from `WindowMover` itself (it is a `LocalizedError`), so new cases need
     /// no change here.
     private static func describe(_ error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription ?? "The move didn’t land (\(error))."
+        (error as? LocalizedError)?.errorDescription ?? String(localized: "The move didn’t land (\(String(describing: error))).")
     }
 
     /// A silent move (process assignment, a hop to a display that stays put) works under our
@@ -43,15 +43,15 @@ enum OverviewWindowActions {
     /// "Send the front window here": the window that was in front when the overview opened.
     static func moveFrontWindow(to space: SpaceRef) {
         guard let recorded = Panels.shared.previousFrontWindow else {
-            OverviewFeedback.shared.show("No window was in front when the overview opened.", isError: true)
+            OverviewFeedback.shared.show(String(localized: "No window was in front when the overview opened."), isError: true)
             return
         }
         guard let window = SpacesModel.shared.windows.first(where: { $0.id == recorded.id }) else {
-            OverviewFeedback.shared.show("That window is gone.", isError: true)
+            OverviewFeedback.shared.show(String(localized: "That window is gone."), isError: true)
             return
         }
         guard !window.spaceIDs.contains(space.id) else {
-            OverviewFeedback.shared.show("\(window.app) is already on \(Store.shared.name(for: space)).", isError: false)
+            OverviewFeedback.shared.show(String(localized: "\(window.app) is already on \(Store.shared.name(for: space))."), isError: false)
             return
         }
         move(window, to: space)
@@ -64,12 +64,12 @@ enum OverviewWindowActions {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !window.spaceIDs.contains(space.id) else { return }
         guard !space.isFullscreen else {
-            OverviewFeedback.shared.show("Fullscreen Spaces only hold their own app.", isError: true)
+            OverviewFeedback.shared.show(String(localized: "Fullscreen Spaces only hold their own app."), isError: true)
             return
         }
         let name = Store.shared.name(for: space)
         let started = CACurrentMediaTime()
-        OverviewFeedback.shared.show("Moving \(window.app) to \(name)…", isError: false, sticky: true)
+        OverviewFeedback.shared.show(String(localized: "Moving \(window.app) to \(name)…"), isError: false, sticky: true)
         // The card shows the window on its destination at once: that is "where it goes". Sprung
         // only with "Animate window drag" on (and Reduce Motion off); otherwise it just appears.
         withAnimation(WindowDragMotion.moveAnimation) {
@@ -89,10 +89,10 @@ enum OverviewWindowActions {
                     }
                     model.prefetchThumbnails()
                     if ok {
-                        OverviewFeedback.shared.show("Moved \(window.app) to \(name)", isError: false)
+                        OverviewFeedback.shared.show(String(localized: "Moved \(window.app) to \(name)"), isError: false)
                         arrived(window, on: space, hint: hint)
                     } else {
-                        OverviewFeedback.shared.show(reason ?? "The move failed.", isError: true)
+                        OverviewFeedback.shared.show(reason ?? String(localized: "The move failed."), isError: true)
                     }
                 }
                 guard carry else {
@@ -138,7 +138,7 @@ enum OverviewWindowActions {
             DispatchQueue.main.async {
                 HotkeyLog.write("overview close wid=\(window.id) app=\(window.app) ok=\(closed)")
                 if !closed {
-                    OverviewFeedback.shared.show("\(window.app) didn’t expose a close button for that window.", isError: true)
+                    OverviewFeedback.shared.show(String(localized: "\(window.app) didn’t expose a close button for that window."), isError: true)
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     SpacesModel.shared.refresh()
@@ -185,9 +185,11 @@ final class OverviewFeedback: ObservableObject {
     @Published private(set) var message: Message?
     private var dismiss: DispatchWorkItem?
 
+    /// `text` is shown translated: callers pass `String(localized:)`, and a plain English literal
+    /// from elsewhere is looked up here (`loc` leaves an unknown or translated text as it is).
     func show(_ text: String, isError: Bool = true, sticky: Bool = false) {
         dismiss?.cancel()
-        message = Message(text: text, isError: isError)
+        message = Message(text: loc(text), isError: isError)
         guard !sticky else { return }
         let work = DispatchWorkItem { [weak self] in self?.message = nil }
         dismiss = work

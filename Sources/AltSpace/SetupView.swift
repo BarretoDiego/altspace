@@ -30,7 +30,7 @@ struct SetupRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
-                    Text(title)
+                    Text(loc(title))
                         .font(Design.Typeface.emphasis)
                         .foregroundStyle(.primary)
                     if done {
@@ -41,7 +41,7 @@ struct SetupRow: View {
                             .foregroundStyle(tint)
                     }
                 }
-                Text(detail)
+                Text(loc(detail))
                     .font(Design.Typeface.label)
                     .foregroundStyle(.primary.opacity(0.60))
                     .fixedSize(horizontal: false, vertical: true)
@@ -122,7 +122,7 @@ struct SetupView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("AltSpace")
+                Text(verbatim: "AltSpace") // l10n-ignore: product name
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.primary)
                 Text("Spaces, names and windows in one place.")
@@ -147,7 +147,7 @@ struct SetupView: View {
 
     private var conflictRow: some View {
         let tint = Color(red: 0.95, green: 0.67, blue: 0.30)
-        let names = permissions.conflicts.map { $0.localizedName ?? "Another app" }.joined(separator: ", ")
+        let names = permissions.conflicts.map { $0.localizedName ?? String(localized: "Another app") }.joined(separator: ", ")
 
         return HStack(alignment: .top, spacing: 12) {
             ZStack {
@@ -162,7 +162,7 @@ struct SetupView: View {
                 Text("Shortcuts are already taken")
                     .font(Design.Typeface.emphasis)
                     .foregroundStyle(.primary)
-                Text("\(names) claims ⌥Tab and the number combinations first. Quit it to hand them back.")
+                Text(String(localized: "\(names) claims ⌥Tab and the number combinations first. Quit it to hand them back."))
                     .font(Design.Typeface.label)
                     .foregroundStyle(.primary.opacity(0.60))
                     .fixedSize(horizontal: false, vertical: true)

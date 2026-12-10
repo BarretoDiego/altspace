@@ -348,7 +348,7 @@ final class WindowLanding: ObservableObject {
     /// "Apply when I open it": `layout` runs on `space` the next time it is on screen.
     func applyOnOpen(_ layout: OverviewDockLayout, windows: [WindowInfo], on space: SpaceRef) {
         queue(layout, windows: windows, on: space, goingThere: false)
-        OverviewFeedback.shared.show("\(layout.title) will be applied when you open \(Store.shared.name(for: space))", isError: false)
+        OverviewFeedback.shared.show(String(localized: "\(layout.title) will be applied when you open \(Store.shared.name(for: space))"), isError: false)
     }
 
     /// "Go there and arrange": switches to `space` (closing the overview) and applies `layout` once
@@ -526,7 +526,7 @@ final class WindowLanding: ObservableObject {
         // count ("Grid" stays a grid), or nothing.
         guard let layout = OverviewDockLayouts.options(for: windows.count).first(where: { $0.id == pending.layoutID }) else {
             HotkeyLog.write("placement layout \(pending.layoutID) on open space=\(space.number): no such layout for \(windows.count) windows")
-            OverviewFeedback.shared.show("\(pending.title) doesn’t fit \(windows.count) windows on \(Store.shared.name(for: space)).")
+            OverviewFeedback.shared.show(String(localized: "\(pending.title) doesn’t fit \(windows.count) windows on \(Store.shared.name(for: space))."))
             return
         }
         HotkeyLog.write("placement layout \(layout.id) on open space=\(space.number) windows=\(windows.count)")

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Lists the on-screen windows a process owns, largest first, so the QA scripts can
 // capture one panel exactly (screencapture -l) instead of guessing which display it is on.
 //

@@ -1,49 +1,80 @@
-# Permissões no macOS
+# Permissions
 
-O AltSpace precisa de três coisas do sistema, e de mais nada. Nenhuma delas pode ser concedida por
-código — o macOS exige um clique humano, de propósito. O que o app faz é **pedir, explicar, detectar
-e provar** cada uma.
+AltSpace needs two macOS privacy permissions. Neither can be granted by code: macOS requires a
+person to click, on purpose. What the app does is **ask, explain, detect and prove** each one.
 
-| Permissão | Para quê | Como o app pede | Como o app prova |
+| Permission | Used for | How the app asks | How the app proves it |
 |---|---|---|---|
-| Acessibilidade | `⌥Tab`, `⌘Tab`, `⌥⇧Tab` (combinações que o sistema reserva) | `AXIsProcessTrustedWithOptions` + deep link | lê as janelas do Finder via AX e confirma resposta |
-| Gravação de tela | previews ao vivo de cada Space | `CGRequestScreenCaptureAccess` + deep link | captura uma janela real com `CGSHWCaptureWindowList` e confere o tamanho |
-| Automação | rodar Shortcuts/scripts ao entrar num Space | pedido na primeira automação | executa um `NSAppleScript` inofensivo |
+| **Accessibility** | The event tap that claims system-owned shortcuts (⌥Tab, ⌘Tab, ⌥⇧Tab, ⌃↑, ⌃↓, ⌃Space, the Mission Control and Launchpad keys). Reading and moving windows: switcher actions, Snap, Drag, cross-Space moves. Adding and removing desktops through Mission Control's Spaces bar. | `AXIsProcessTrustedWithOptions` plus a link to the right System Settings pane | reads Finder's windows through AX and checks for an answer |
+| **Screen Recording** | Live window previews in the overview, the switcher, Exposé and the Space change animation | `CGRequestScreenCaptureAccess` plus a link | captures a real window with `CGSHWCaptureWindowList` and checks its size |
 
-`--doctor` mostra o estado real de cada uma, com a prova, não só o switch:
+Optional:
 
+- **Notifications.** Environments can show a banner ("Apply Home?"). macOS asks the first time one
+  is shown.
+- **Open at login.** Registered with `SMAppService`. It can be turned on in the Setup window or in
+  Settings › General.
+- `--doctor` also probes **Automation** (System Events), which no current feature needs.
+
+Without Accessibility, the menu bar, the panels and every Carbon shortcut (⌃⌥1…0, ⌃⌥O, ⌃⌥W,
+⌃⌥L, …) still work. Without Screen Recording, cards show app icons instead of previews and nothing
+else changes.
+
+## Checking the real state
+
+A switch in System Settings can read "on" while the WindowServer still refuses. Settings ›
+Permissions shows each permission with its functional proof, and so does:
+
+```sh
+/Applications/AltSpace.app/Contents/MacOS/AltSpace --doctor
 ```
-./build/AltSpace.app/Contents/MacOS/AltSpace --doctor
+
+`--doctor` run from a terminal inherits **the terminal's** permissions. What the installed app itself
+sees is written every 10 s to `~/Library/Application Support/AltSpace/health.json`
+(`accessibility`, `eventTap`, `carbonHotKeys`, `screenRecording`, `captureWorks`, `signing`).
+
+## Why permissions "disappear" after a rebuild
+
+macOS (TCC) ties a grant to the app's **code-signing requirement**. An **ad-hoc** signature, which
+`./build.sh` uses, pins that requirement to the binary's *cdhash*. The cdhash changes on every
+build, so after each rebuild macOS sees a different app and asks again.
+
+Two ways out:
+
+1. **Regular use:** install with `./tools/install.sh` and don't rebuild over it. Grants last as long
+   as the binary doesn't change.
+2. **Development:** create a stable signing identity once with `./tools/setup-signing.sh`. It asks
+   for your password to trust the certificate in the login keychain. From then on the requirement is
+   `identifier "app.altspace.AltSpace" and certificate leaf = H"…"`, which **doesn't change**
+   between builds, so Accessibility and Screen Recording survive every rebuild. `install.sh` picks
+   the identity up automatically. Settings › Permissions and `--doctor` say which kind of signature
+   is in use.
+
+If a grant gets stuck (the switch is on but the proof fails), reset it and grant it again:
+
+```sh
+tccutil reset Accessibility app.altspace.AltSpace
+tccutil reset ScreenCapture app.altspace.AltSpace
 ```
 
-## Por que a permissão "sumia"
+## First-run sequence
 
-O app era assinado **ad-hoc**. Nesse modo o requisito de assinatura do binário é o *cdhash*, que muda
-a cada build — e o TCC do macOS amarra a concessão exatamente a esse requisito. Resultado: a cada
-`./build.sh` o sistema considerava outro app e pedia tudo de novo.
+1. `./tools/install.sh` (or `open /Applications/AltSpace.app`).
+2. The **Setup** window opens. It lists Accessibility, Screen Recording, apps that compete for the
+   same shortcuts, and Open at login, each with a button and a live status (polled every 1.5 s).
+3. In System Settings › Privacy & Security › **Accessibility**, turn on **AltSpace**.
+4. In **Screen Recording**, turn on **AltSpace**. macOS may ask you to reopen the app.
+5. If AltTab, Spacepal or another switcher is running, it takes ⌥Tab before AltSpace can. The Setup
+   window offers a **Quit** button for it. Window managers (Rectangle, Swift Shift) only count while
+   the AltSpace module that replaces them is on.
+6. The Setup window reappears on every launch while something is missing. A rebuild can reset the
+   grants, and silence would look like a broken app.
 
-Duas saídas:
+If Accessibility is revoked while AltSpace runs, it removes its event taps and gives the native
+⌃↑/⌃↓ back to macOS. When the grant returns, everything is taken again without a relaunch.
 
-1. **Uso normal (recomendado):** instale com `tools/install.sh` e não reconstrua por cima. As
-   concessões duram enquanto o binário não mudar.
-2. **Desenvolvimento:** crie uma identidade de assinatura estável uma única vez
-   (`tools/setup-signing.sh`, pede sua senha no Keychain). Depois disso o requisito passa a ser
-   `identifier "app.altspace.AltSpace" and certificate leaf = H"…"`, que **não muda** entre builds, e
-   Acessibilidade/Gravação de tela sobrevivem a cada recompilação.
+## What AltSpace never asks for
 
-## Sequência de primeira execução
-
-1. `tools/install.sh` (ou `open /Applications/AltSpace.app`).
-2. O app abre a janela **Setup**: ela lista Acessibilidade, Gravação de tela, conflito com
-   Spacepal/AltTab e "Open at login", com um botão por item e status ao vivo (poll de 1,5s).
-3. Em Ajustes do Sistema → Privacidade e Segurança → **Acessibilidade**, ligue **AltSpace**.
-4. Em **Gravação de tela**, ligue **AltSpace** (o macOS pede para reabrir o app).
-5. Se o Spacepal ou o AltTab estiverem abertos, eles seguram `⌥Tab` antes de nós — a janela de Setup
-   mostra um botão **Quit** para devolver as teclas.
-6. Confirme: menu bar → "Permissions: all granted", ou rode `--doctor`.
-
-## O que o app NUNCA pede
-
-- Nada de root, nada de desligar SIP, nada de kext, nada de perfil MDM.
-- Nenhum acesso à rede para funcionar (o MCP fala com o app localmente).
-- Nenhuma permissão de disco inteiro, câmera, microfone ou contatos.
+- Root, disabling SIP, kernel extensions or configuration profiles.
+- Network access. The MCP server talks to the app locally.
+- Full Disk Access, camera, microphone, contacts or location.

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Servidor MCP do AltSpace (stdio).
 // Lê o estado que o app espelha em ~/Library/Application Support/AltSpace e manda
 // comandos pelo esquema altspace://. Nada sai deste Mac.

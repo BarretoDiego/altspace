@@ -273,7 +273,7 @@ final class SpacesModel: ObservableObject {
         guard now.timeIntervalSince(lastWrittenAt) > 0.5 else { return }
         lastWrittenAt = now
         let payload: [String: Any] = [
-            "current": currentSpace.map { Store.shared.name(for: $0) } ?? "",
+            "current": currentSpace.map { Store.shared.apiName(for: $0) } ?? "",
             "displays": displays.map { display in
                 [
                     "uuid": display.uuid,
@@ -282,7 +282,7 @@ final class SpacesModel: ObservableObject {
                         [
                             "id": space.id,
                             "number": space.number,
-                            "name": Store.shared.name(for: space),
+                            "name": Store.shared.apiName(for: space),
                             "symbol": Store.shared.symbol(for: space),
                             "color": Store.shared.meta(for: space).color ?? "",
                             "note": Store.shared.meta(for: space).note ?? "",

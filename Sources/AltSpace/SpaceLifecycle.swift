@@ -17,15 +17,15 @@ enum LifecycleError: Error, LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .noAccessibility: return "AltSpace needs Accessibility to add or remove Desktops."
-        case .missionControlUnavailable: return "Mission Control didn’t open, so the Desktop list wasn’t reachable."
-        case .notRemovable(.fullscreen): return "A fullscreen app’s Space closes when the app leaves fullscreen."
-        case .notRemovable(.lastSpace): return "Every display keeps at least one Desktop."
-        case .notRemovable(.unknownSpace): return "That Space is gone already."
-        case .limitReached: return "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display."
-        case .busy: return "Still finishing the last change."
-        case .timeout: return "macOS didn’t confirm the change in time."
-        case .axFailure(let detail): return "Mission Control refused the change (\(detail))."
+        case .noAccessibility: return String(localized: "AltSpace needs Accessibility to add or remove Desktops.")
+        case .missionControlUnavailable: return String(localized: "Mission Control didn’t open, so the Desktop list wasn’t reachable.")
+        case .notRemovable(.fullscreen): return String(localized: "A fullscreen app’s Space closes when the app leaves fullscreen.")
+        case .notRemovable(.lastSpace): return String(localized: "Every display keeps at least one Desktop.")
+        case .notRemovable(.unknownSpace): return String(localized: "That Space is gone already.")
+        case .limitReached: return String(localized: "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display.")
+        case .busy: return String(localized: "Still finishing the last change.")
+        case .timeout: return String(localized: "macOS didn’t confirm the change in time.")
+        case .axFailure(let detail): return String(localized: "Mission Control refused the change (\(detail)).")
         }
     }
 }
@@ -432,11 +432,11 @@ private struct SpaceLifecycleCoverView: View {
 
     private var title: String {
         switch (activity, state.phase) {
-        case (.creating, .done): return "Desktop added"
-        case (.removing, .done): return "Desktop removed"
-        case (_, .failed): return "Couldn’t change Desktops"
-        case (.creating, _): return "Adding a Desktop…"
-        case (.removing(let number), _): return "Removing Desktop \(number)…"
+        case (.creating, .done): return String(localized: "Desktop added")
+        case (.removing, .done): return String(localized: "Desktop removed")
+        case (_, .failed): return String(localized: "Couldn’t change Desktops")
+        case (.creating, _): return String(localized: "Adding a Desktop…")
+        case (.removing(let number), _): return String(localized: "Removing Desktop \(number)…")
         }
     }
 }

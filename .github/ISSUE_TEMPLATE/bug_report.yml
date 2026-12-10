@@ -1,0 +1,85 @@
+name: Bug report
+description: Something in AltSpace doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please check the [FAQ](https://github.com/BarretoDiego/altspace#faq-and-troubleshooting) and the [open issues](https://github.com/BarretoDiego/altspace/issues) first.
+
+        **Privacy:** screenshots of AltSpace panels show the contents of your windows. Crop or blur anything personal before attaching them.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the overview with ⌃⌥Tab
+        2. Drag a window onto another Space
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and build
+      description: Apple menu › About This Mac, or `sw_vers` in Terminal.
+      placeholder: "macOS 15.2 (24C101)"
+    validations:
+      required: true
+
+  - type: input
+    id: mac
+    attributes:
+      label: Mac model
+      placeholder: "MacBook Pro 14\" M3, 2023"
+    validations:
+      required: true
+
+  - type: textarea
+    id: displays
+    attributes:
+      label: Displays and Spaces
+      description: Number of displays, their resolutions and arrangement, whether "Displays have separate Spaces" is on, and roughly how many Spaces you have.
+      placeholder: "Built-in 3024×1964 + external 2560×1440 to the left, separate Spaces on, 6 Spaces"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: AltSpace version or commit
+      description: Settings › About, or `git rev-parse --short HEAD` if you built from source.
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of --doctor
+      description: |
+        Run `/Applications/AltSpace.app/Contents/MacOS/AltSpace --doctor` in Terminal and paste the output. It briefly switches a Space and back.
+      render: text
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log excerpt
+      description: |
+        Relevant lines from `~/Library/Logs/AltSpace/hotkeys.log` around the time of the problem. Check it for window titles you don't want to share.
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Other window managers or switchers running (AltTab, Rectangle, Spacepal, …), non-default modules or shortcuts, screenshots.

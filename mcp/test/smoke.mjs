@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Sobe o servidor pelo transporte stdio e confere o protocolo: ferramentas,
 // annotations, instruções e o erro amigável quando não há state.json.
 // Não precisa do AltSpace nem toca na tela do usuário.

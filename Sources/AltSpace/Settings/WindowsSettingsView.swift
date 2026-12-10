@@ -16,6 +16,7 @@ struct WindowsSettingsView: View {
         case drag = "Drag"
         case apps = "Apps & Backup"
         var id: String { rawValue }
+        var title: String { loc(rawValue) }
 
         var pages: [Page] {
             switch self {
@@ -35,6 +36,7 @@ struct WindowsSettingsView: View {
         case dragPreferences = "Options"
         case ignoredApps = "Ignored Apps"
         var id: String { rawValue }
+        var title: String { loc(rawValue) }
 
         var section: Section { Section.allCases.first { $0.pages.contains(self) } ?? .snap }
     }
@@ -47,20 +49,20 @@ struct WindowsSettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Windows settings", selection: Binding(get: { page.section },
                                                               set: { page = $0.pages[0] })) {
-                    ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(Section.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .accessibilityLabel("Windows settings section")
 
                 if page.section.pages.count > 1 {
-                    Picker("\(page.section.rawValue) page", selection: $page) {
-                        ForEach(page.section.pages) { Text($0.rawValue).tag($0) }
+                    Picker(String(localized: "\(page.section.title) page"), selection: $page) {
+                        ForEach(page.section.pages) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .accessibilityLabel("\(page.section.rawValue) page")
+                    .accessibilityLabel(String(localized: "\(page.section.title) page"))
                 }
             }
 
@@ -106,7 +108,9 @@ private struct ModuleStatus: View {
     @ObservedObject private var modules = WindowModules.shared
 
     private var name: String { module == .snap ? "Snap" : "Drag" }
-    private var gestures: String { module == .snap ? "shortcuts and drags" : "modifier drags" }
+    private var gestures: String {
+        module == .snap ? String(localized: "shortcuts and drags") : String(localized: "modifier drags")
+    }
 
     var body: some View {
         let state = modules.runState(module)
@@ -117,21 +121,21 @@ private struct ModuleStatus: View {
                 if state == .off {
                     SettingsNoticeView(message: SettingsMessage(
                         text: competitor == nil
-                            ? "\(name) is off. Turn it on in Settings › Modules; these settings apply once it is on."
-                            : "\(name) is off. It can be turned on in Settings › Modules once \(appName(competitor)) quits."))
+                            ? String(localized: "\(name) is off. Turn it on in Settings › Modules; these settings apply once it is on.")
+                            : String(localized: "\(name) is off. It can be turned on in Settings › Modules once \(appName(competitor)) quits.")))
                 }
                 if !WindowAX.isTrusted {
                     SettingsNoticeView(message: SettingsMessage(
-                        text: "\(name) needs Accessibility permission (Settings › Permissions).", tone: .warning))
+                        text: String(localized: "\(name) needs Accessibility permission (Settings › Permissions)."), tone: .warning))
                 }
                 if let competitor {
                     HStack(spacing: 8) {
                         SettingsNoticeView(message: SettingsMessage(
                             text: state == .paused
-                                ? "\(name) is paused while \(appName(competitor)) is running, because both answer the same \(gestures). It resumes when \(appName(competitor)) quits."
-                                : "\(appName(competitor)) is running and answers the same \(gestures).",
+                                ? String(localized: "\(name) is paused while \(appName(competitor)) is running, because both answer the same \(gestures). It resumes when \(appName(competitor)) quits.")
+                                : String(localized: "\(appName(competitor)) is running and answers the same \(gestures)."),
                             tone: .warning))
-                        Button("Quit \(appName(competitor))") { competitor.terminate() }
+                        Button(String(localized: "Quit \(appName(competitor))")) { competitor.terminate() }
                     }
                 }
                 if let tilingNotice {
@@ -164,9 +168,9 @@ private struct ImportCollisionsView: View {
                         ForEach(collisions) { collision in
                             GridRow {
                                 WSKeyCap(text: collision.keys)
-                                Text(collision.action.title)
+                                Text(loc(collision.action.title))
                                     .font(Design.Typeface.body)
-                                Text("also AltSpace’s “\(collision.altSpaceTitle)”")
+                                Text(String(localized: "also AltSpace’s “\(loc(collision.altSpaceTitle))”"))
                                     .font(Design.Typeface.label)
                                     .foregroundStyle(SettingsPalette.secondaryText)
                             }
@@ -202,14 +206,15 @@ private struct SnapShortcutsPage: View {
                                      keepAltSpace: {
                                          let count = modules.lastImportCollisions.count
                                          modules.giveCollidingKeysToAltSpace()
-                                         notice = "\(count) Snap shortcut\(count == 1 ? " was" : "s were") left unassigned; AltSpace keeps those keys."
+                                         notice = String(localized: "\(count) Snap shortcuts were left unassigned; AltSpace keeps those keys.")
                                      })
             }
             let overridden = store.overriddenAltSpaceIDs
             if !overridden.isEmpty {
-                let titles = ShortcutStore.shared.items.filter { overridden.contains($0.id) }.map { "“\($0.title)” (\($0.display))" }
+                let titles = ShortcutStore.shared.items.filter { overridden.contains($0.id) }
+                    .map { "“\(loc($0.title))” (\($0.display))" }.joined(separator: ", ")
                 SettingsNoticeView(message: SettingsMessage(
-                    text: "While Snap is on, it takes over \(titles.joined(separator: ", ")). Give those AltSpace shortcuts a new combination in Settings › Shortcuts to keep both.",
+                    text: String(localized: "While Snap is on, it takes over \(titles). Give those AltSpace shortcuts a new combination in Settings › Shortcuts to keep both."),
                     tone: .warning))
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -232,7 +237,7 @@ private struct SnapShortcutsPage: View {
         let query = search.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return true }
         let keys = store.item(action)?.display ?? ""
-        return action.title.localizedCaseInsensitiveContains(query) || keys.localizedCaseInsensitiveContains(query)
+        return loc(action.title).localizedCaseInsensitiveContains(query) || keys.localizedCaseInsensitiveContains(query)
     }
 
     /// Groups with no shortcut at all start folded; searching opens every group that matches.
@@ -240,8 +245,9 @@ private struct SnapShortcutsPage: View {
         let assigned = actions.filter { store.item($0)?.keyCode != nil }.count
         let expandedByDefault = assigned > 0
         let expanded = !search.isEmpty || (expandedByDefault != toggledGroups.contains(group))
-        return WSFoldCard(title: group.rawValue,
-                          summary: assigned == 0 ? "\(actions.count) actions, no shortcuts" : "\(assigned) of \(actions.count) with shortcuts",
+        return WSFoldCard(title: loc(group.rawValue),
+                          summary: assigned == 0 ? String(localized: "\(actions.count) actions, no shortcuts")
+                                                 : String(localized: "\(assigned) of \(actions.count) with shortcuts"),
                           isExpanded: expanded,
                           toggle: {
                               if toggledGroups.contains(group) { toggledGroups.remove(group) } else { toggledGroups.insert(group) }
@@ -256,10 +262,13 @@ private struct SnapShortcutsPage: View {
     private func row(_ action: SnapAction) -> some View {
         let item = store.item(action) ?? SnapShortcut(action: action, keyCode: nil, carbonFlags: 0, enabled: true)
         let conflict = store.conflict(for: item)
+        let title = loc(action.title)
+        let isRecording = recording == action
+        let keys = item.keyCode == nil ? String(localized: "none") : item.display
         return HStack(spacing: 10) {
             SnapGlyph(action: action)
             VStack(alignment: .leading, spacing: 1) {
-                Text(action.title)
+                Text(title)
                     .font(Design.Typeface.body)
                     .foregroundStyle(item.enabled ? SettingsPalette.primaryText : SettingsPalette.secondaryText)
                 if let conflict {
@@ -273,14 +282,17 @@ private struct SnapShortcutsPage: View {
             Button {
                 recording == action ? stopRecording() : beginRecording(action)
             } label: {
-                WSKeyCap(text: recording == action ? "Type shortcut…" : (item.keyCode == nil ? "Record" : item.display),
-                         active: recording == action, placeholder: item.keyCode == nil && recording != action)
+                WSKeyCap(text: isRecording ? String(localized: "Type shortcut…")
+                                           : (item.keyCode == nil ? String(localized: "Record") : item.display),
+                         active: isRecording, placeholder: item.keyCode == nil && !isRecording)
             }
             .buttonStyle(.plain)
             .opacity(item.enabled ? 1 : 0.5)
-            .help(recording == action ? "Press the new combination; Esc cancels, ⌫ clears" : "Click, then press the new combination")
-            .accessibilityLabel(recording == action ? "Recording shortcut for \(action.title). Press the new combination, Escape cancels"
-                                                    : "Shortcut for \(action.title): \(item.keyCode == nil ? "none" : item.display). Record a new one")
+            .help(isRecording ? String(localized: "Press the new combination; Esc cancels, ⌫ clears")
+                              : String(localized: "Click, then press the new combination"))
+            .accessibilityLabel(isRecording
+                ? String(localized: "Recording shortcut for \(title). Press the new combination, Escape cancels")
+                : String(localized: "Shortcut for \(title): \(keys). Record a new one"))
             Menu {
                 Button("Clear Shortcut") { store.set(action, keyCode: nil, carbonFlags: 0) }
                     .disabled(item.keyCode == nil)
@@ -292,8 +304,8 @@ private struct SnapShortcutsPage: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("More options for \(action.title)")
-            Toggle("Enable \(action.title)", isOn: Binding(get: { store.item(action)?.enabled ?? true },
+            .accessibilityLabel(String(localized: "More options for \(title)"))
+            Toggle(String(localized: "Enable \(title)"), isOn: Binding(get: { store.item(action)?.enabled ?? true },
                                                           set: { store.setEnabled(action, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -306,7 +318,7 @@ private struct SnapShortcutsPage: View {
         stopRecording()
         recording = action
         SnapModule.suspendHotKeys(true) // so the combination reaches this window instead of firing
-        notice = "Press the new shortcut for “\(action.title)” (with ⌃, ⌥, ⇧ or ⌘). Esc cancels, ⌫ clears."
+        notice = String(localized: "Press the new shortcut for “\(loc(action.title))” (with ⌃, ⌥, ⇧ or ⌘). Esc cancels, ⌫ clears.")
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             handle(event, action)
         }
@@ -322,23 +334,24 @@ private struct SnapShortcutsPage: View {
     private func handle(_ event: NSEvent, _ action: SnapAction) -> NSEvent? {
         let code = UInt32(event.keyCode)
         let flags = SnapKeys.carbon(from: event.modifierFlags)
+        let title = loc(action.title)
         if code == 53 && flags == 0 { stopRecording(); notice = nil; return nil }
         if code == 51 && flags == 0 {
             store.set(action, keyCode: nil, carbonFlags: 0)
-            notice = "“\(action.title)” has no shortcut now."
+            notice = String(localized: "“\(title)” has no shortcut now.")
             stopRecording()
             return nil
         }
         guard flags != 0 else {
-            notice = "Add ⌃, ⌥, ⇧ or ⌘ — a shortcut without a modifier would fire while you type."
+            notice = String(localized: "Add ⌃, ⌥, ⇧ or ⌘ — a shortcut without a modifier would fire while you type.")
             return nil
         }
         store.set(action, keyCode: code, carbonFlags: flags)
         let display = SnapKeys.display(keyCode: code, carbonFlags: flags)
         if let conflict = store.conflict(for: action, keyCode: code, carbonFlags: flags) {
-            notice = "“\(action.title)” is now \(display). \(conflict.message)"
+            notice = String(localized: "“\(title)” is now \(display). \(conflict.message)")
         } else {
-            notice = "“\(action.title)” is now \(display)."
+            notice = String(localized: "“\(title)” is now \(display).")
         }
         stopRecording()
         return nil
@@ -371,7 +384,7 @@ private struct SnapAreasPage: View {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                     ForEach(SnapZoneLayer.allCases, id: \.self) { layer in
                         GridRow {
-                            WSKeyCap(text: layer == .edges ? "none" : layer.modifierSymbol)
+                            WSKeyCap(text: layer == .edges ? String(localized: "none") : layer.modifierSymbol)
                             Text(Self.title(for: layer)).font(Design.Typeface.body)
                             HStack(spacing: 3) {
                                 ForEach(Self.glyphs(for: layer), id: \.self) { SnapGlyph(action: $0) }
@@ -414,19 +427,19 @@ private struct SnapAreasPage: View {
                 .accessibilityLabel("Display orientation")
                 HStack(alignment: .top, spacing: 16) {
                     SnapEdgeMap(selected: $selectedEdge, portrait: portrait) { edge in
-                        settings.data.choice(for: edge, portrait: portrait).title
+                        loc(settings.data.choice(for: edge, portrait: portrait).title)
                     }
                     .frame(width: portrait ? 120 : 220, height: portrait ? 180 : 138)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(selectedEdge.title).font(Design.Typeface.emphasis)
-                        Picker(selectedEdge.title, selection: choiceBinding(selectedEdge)) {
+                        Text(loc(selectedEdge.title)).font(Design.Typeface.emphasis)
+                        Picker(loc(selectedEdge.title), selection: choiceBinding(selectedEdge)) {
                             Text("Nothing").tag(SnapAreaChoice.none)
                             Section("Behaviours") {
-                                ForEach(SnapCompound.allCases) { Text($0.title).tag(SnapAreaChoice.compound($0)) }
+                                ForEach(SnapCompound.allCases) { Text(loc($0.title)).tag(SnapAreaChoice.compound($0)) }
                             }
                             Section("Actions") {
                                 ForEach(SnapAction.allCases.filter { $0.landscapeTile != nil || $0 == .almostMaximize }) {
-                                    Text($0.title).tag(SnapAreaChoice.act($0))
+                                    Text(loc($0.title)).tag(SnapAreaChoice.act($0))
                                 }
                             }
                         }
@@ -445,10 +458,10 @@ private struct SnapAreasPage: View {
 
     private static func title(for layer: SnapZoneLayer) -> String {
         switch layer {
-        case .edges: return "Edge areas: halves at the edges, quarters at the corners"
-        case .thirds: return "Thirds, anywhere on the screen"
-        case .sixths: return "Sixths"
-        case .eighths: return "Eighths"
+        case .edges: return String(localized: "Edge areas: halves at the edges, quarters at the corners")
+        case .thirds: return String(localized: "Thirds, anywhere on the screen")
+        case .sixths: return String(localized: "Sixths")
+        case .eighths: return String(localized: "Eighths")
         }
     }
 
@@ -508,8 +521,8 @@ private struct SnapEdgeMap: View {
                     }
                     .buttonStyle(.plain)
                     .offset(x: rect.minX, y: rect.minY)
-                    .help("\(edge.title): \(choiceTitle(edge))")
-                    .accessibilityLabel("\(edge.title): \(choiceTitle(edge))")
+                    .help("\(loc(edge.title)): \(choiceTitle(edge))")
+                    .accessibilityLabel("\(loc(edge.title)): \(choiceTitle(edge))")
                     .accessibilityAddTraits(edge == selected ? .isSelected : [])
                 }
                 Text(choiceTitle(selected))
@@ -550,7 +563,7 @@ private struct SnapBehaviorPage: View {
                 SettingsRow("Repeating a half or corner shortcut",
                             detail: "Thirds cycle first → center → last when sizes cycle.") {
                     Picker("Repeating a half or corner shortcut", selection: $settings.data.repeatMode) {
-                        ForEach(SnapRepeatMode.allCases) { Text($0.title).tag($0) }
+                        ForEach(SnapRepeatMode.allCases) { Text(loc($0.title)).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -583,7 +596,7 @@ private struct SnapBehaviorPage: View {
                                 : WindowAX.stageStripShown ? "Stage Manager is on; automatic leaves room only on displays showing the strip."
                                 : "Stage Manager is on with the strip hidden; automatic leaves no room.") {
                     Picker("Leave room for the Stage Manager strip", selection: $settings.data.stageMode) {
-                        ForEach(SnapStageMode.allCases) { Text($0.title).tag($0) }
+                        ForEach(SnapStageMode.allCases) { Text(loc($0.title)).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -624,7 +637,7 @@ private struct DragShortcutsPage: View {
                     ? DragShiftSettings.overlappingShortcuts(modifiers: trigger.modifiers) : []
                 if !overlaps.isEmpty {
                     SettingsNoticeView(message: SettingsMessage(
-                        text: "\(kind == .move ? "Move" : "Resize") (\(trigger.display)) shares its modifiers with \(overlaps.prefix(4).joined(separator: ", "))\(overlaps.count > 4 ? " and \(overlaps.count - 4) more" : ""). Moving the mouse while reaching for one of those moves the window; pick other keys or add a mouse button.",
+                        text: String(localized: "\(Self.gestureName(kind)) (\(trigger.display)) shares its modifiers with \(Self.overlapList(overlaps)). Moving the mouse while reaching for one of those moves the window; pick other keys or add a mouse button."),
                         tone: .warning))
                 }
             }
@@ -632,20 +645,33 @@ private struct DragShortcutsPage: View {
         .onDisappear { stop() }
     }
 
+    private static func gestureName(_ kind: DragShiftModule.Kind) -> String {
+        kind == .move ? String(localized: "Move") : String(localized: "Resize")
+    }
+
+    /// Up to four names, then "and N more".
+    private static func overlapList(_ names: [String]) -> String {
+        let shown = names.prefix(4).joined(separator: ", ")
+        guard names.count > 4 else { return shown }
+        return String(localized: "\(shown) and \(names.count - 4) more")
+    }
+
     private func row(_ kind: DragShiftModule.Kind, title: String, symbol: String, trigger: Binding<DragShiftTrigger>) -> some View {
-        HStack(spacing: 10) {
+        let label = loc(title)
+        let isRecording = recording == kind
+        return HStack(spacing: 10) {
             Image(systemName: symbol).frame(width: 22).foregroundStyle(SettingsPalette.secondaryText).accessibilityHidden(true)
-            Text(title).font(Design.Typeface.body)
+            Text(label).font(Design.Typeface.body)
             Spacer(minLength: 6)
-            WSKeyCap(text: recording == kind ? "Hold modifiers…" : trigger.wrappedValue.display, active: recording == kind)
-            Button(recording == kind ? "Cancel" : "Record") { recording == kind ? stop() : begin(kind) }
-                .accessibilityLabel(recording == kind ? "Cancel recording" : "Record modifiers for \(title)")
-            Picker("Mouse button for \(title)", selection: trigger.mouseButton) {
-                ForEach(DragShiftMouseButton.allCases) { Text($0.title).tag($0) }
+            WSKeyCap(text: isRecording ? String(localized: "Hold modifiers…") : trigger.wrappedValue.display, active: isRecording)
+            Button(isRecording ? String(localized: "Cancel") : String(localized: "Record")) { isRecording ? stop() : begin(kind) }
+                .accessibilityLabel(isRecording ? String(localized: "Cancel recording") : String(localized: "Record modifiers for \(label)"))
+            Picker(String(localized: "Mouse button for \(label)"), selection: trigger.mouseButton) {
+                ForEach(DragShiftMouseButton.allCases) { Text(loc($0.title)).tag($0) }
             }
             .labelsHidden()
             .fixedSize()
-            Toggle("Enable \(title)", isOn: trigger.enabled)
+            Toggle(String(localized: "Enable \(label)"), isOn: trigger.enabled)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -657,7 +683,7 @@ private struct DragShortcutsPage: View {
         stop()
         recording = kind
         gathered = []
-        notice = "Press and release the modifier keys for this gesture (two or more recommended). Esc cancels."
+        notice = String(localized: "Press and release the modifier keys for this gesture (two or more recommended). Esc cancels.")
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
             if event.type == .keyDown {
                 if event.keyCode == 53 { stop(); notice = nil }
@@ -680,11 +706,11 @@ private struct DragShortcutsPage: View {
         let display = (kind == .move ? settings.data.move : settings.data.resize).display
         if settings.data.move.modifiers == settings.data.resize.modifiers,
            settings.data.move.mouseButton == settings.data.resize.mouseButton {
-            notice = "Move and Resize now use the same keys (\(display)); Resize wins. Pick different modifiers or mouse buttons."
+            notice = String(localized: "Move and Resize now use the same keys (\(display)); Resize wins. Pick different modifiers or mouse buttons.")
         } else if [NSEvent.ModifierFlags.control, .option, .shift, .command].filter({ gathered.contains($0) }).count == 1 {
-            notice = "\(display) alone triggers whenever you hold it and move the mouse — consider two modifiers."
+            notice = String(localized: "\(display) alone triggers whenever you hold it and move the mouse — consider two modifiers.")
         } else {
-            notice = "\(kind == .move ? "Move" : "Resize") is now \(display)."
+            notice = String(localized: "\(Self.gestureName(kind)) is now \(display).")
         }
         stop()
     }
@@ -775,7 +801,7 @@ private struct IgnoredAppsCard: View {
                         Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Stop ignoring \(Self.name(for: bundleID))")
+                    .accessibilityLabel(String(localized: "Stop ignoring \(Self.name(for: bundleID))"))
                 }
             }
             HStack {
@@ -809,7 +835,7 @@ private struct IgnoredAppsCard: View {
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowsMultipleSelection = true
-        panel.prompt = "Ignore"
+        panel.prompt = String(localized: "Ignore")
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             if let id = Bundle(url: url)?.bundleIdentifier { add(id) }
@@ -882,7 +908,7 @@ private struct ToolsCard: View {
                 SnapSettings.shared.resetToDefaults()
                 SnapShortcutStore.shared.resetAll()
                 DragShiftSettings.shared.resetToDefaults()
-                notice = "Snap and Drag are back to their defaults."
+                notice = String(localized: "Snap and Drag are back to their defaults.")
             }
         }
     }
@@ -894,9 +920,9 @@ private struct ToolsCard: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try WindowModulesConfigFile.export(to: url)
-            notice = "Saved to \(url.lastPathComponent)."
+            notice = String(localized: "Saved to \(url.lastPathComponent).")
         } catch {
-            notice = "Could not save: \(error.localizedDescription)"
+            notice = String(localized: "Could not save: \(error.localizedDescription)")
         }
     }
 
@@ -906,9 +932,9 @@ private struct ToolsCard: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try WindowModulesConfigFile.load(from: url).apply()
-            notice = "Loaded \(url.lastPathComponent)."
+            notice = String(localized: "Loaded \(url.lastPathComponent).")
         } catch {
-            notice = "That file is not an AltSpace windows configuration."
+            notice = String(localized: "That file is not an AltSpace windows configuration.")
         }
     }
 }
@@ -938,7 +964,7 @@ private struct WSKeyCap: View {
     var placeholder = false
 
     var body: some View {
-        Text(text)
+        Text(loc(text))
             .font(.system(size: 12, weight: placeholder ? .regular : .medium, design: .rounded))
             .foregroundStyle(active ? SettingsPalette.blue : placeholder ? SettingsPalette.secondaryText : SettingsPalette.primaryText)
             .padding(.horizontal, 7)
@@ -947,7 +973,7 @@ private struct WSKeyCap: View {
                 .fill(active ? Color.accentColor.opacity(0.14) : SettingsPalette.cardFill))
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(active ? Color.accentColor.opacity(0.5) : SettingsPalette.cardStroke))
-            .accessibilityLabel(text == "—" ? "No shortcut" : text)
+            .accessibilityLabel(text == "—" ? String(localized: "No shortcut") : loc(text))
     }
 }
 
@@ -961,12 +987,12 @@ private struct WSSliderGridRow: View {
 
     var body: some View {
         GridRow {
-            Text(title).font(Design.Typeface.body)
+            Text(loc(title)).font(Design.Typeface.body)
             Slider(value: $value, in: range)
                 .controlSize(.small)
-                .accessibilityLabel(title)
+                .accessibilityLabel(loc(title))
                 .accessibilityValue("\(Int((value * scale).rounded())) \(unit)")
-            Text("\(Int((value * scale).rounded()))\(unit == "%" ? "%" : " \(unit)")")
+            Text(verbatim: unit == "%" ? "\(Int((value * scale).rounded()))%" : "\(Int((value * scale).rounded())) \(unit)")
                 .font(Design.Typeface.body)
                 .monospacedDigit()
                 .foregroundStyle(SettingsPalette.secondaryText)
@@ -993,9 +1019,9 @@ private struct WSFoldCard<Content: View>: View {
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 12)
                         .accessibilityHidden(true)
-                    Text(title)
+                    Text(loc(title))
                         .font(.system(size: 13, weight: .semibold))
-                    Text(summary)
+                    Text(loc(summary))
                         .font(Design.Typeface.label)
                         .foregroundStyle(SettingsPalette.secondaryText)
                     Spacer(minLength: 0)
@@ -1003,8 +1029,8 @@ private struct WSFoldCard<Content: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(summary)")
-            .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+            .accessibilityLabel(Text(verbatim: "\(loc(title)), \(loc(summary))"))
+            .accessibilityValue(isExpanded ? String(localized: "expanded") : String(localized: "collapsed"))
             .accessibilityAddTraits(.isHeader)
             if isExpanded {
                 SettingsCard {

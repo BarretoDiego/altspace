@@ -83,13 +83,14 @@ enum OverviewSpaceControls {
                     model.selection = index
                     let created = model.visibleSpaces[index]
                     let name = Store.shared.name(for: created)
-                    let hint = Panels.shared.mode == .overview ? " — ↵ to go there" : ""
-                    OverviewFeedback.shared.show("\(name) added\(hint)", isError: false)
+                    let added = Panels.shared.mode == .overview
+                        ? String(localized: "\(name) added — ↵ to go there") : String(localized: "\(name) added")
+                    OverviewFeedback.shared.show(added, isError: false)
                     then?(created)
                 }
                 model.prefetchThumbnails()
             case .failure(let error):
-                OverviewFeedback.shared.show(error.errorDescription ?? "Couldn’t add a Desktop.", isError: true)
+                OverviewFeedback.shared.show(error.errorDescription ?? String(localized: "Couldn’t add a Desktop."), isError: true)
             }
         }
     }
@@ -102,11 +103,14 @@ enum OverviewSpaceControls {
     }
 
     /// "Its 3 windows move to Desktop 2." — nil when the Space is empty.
-    static func consequence(of space: SpaceRef) -> String? {
+    /// `done`: the same, once it happened ("Its 3 windows moved to Desktop 2.").
+    static func consequence(of space: SpaceRef, done: Bool = false) -> String? {
         let count = windowCount(of: space)
         guard count > 0 else { return nil }
-        let destination = SpaceLifecycle.shared.neighbor(of: space).map { Store.shared.name(for: $0) } ?? "another Desktop"
-        return count == 1 ? "Its window moves to \(destination)." : "Its \(count) windows move to \(destination)."
+        let destination = SpaceLifecycle.shared.neighbor(of: space).map { Store.shared.name(for: $0) }
+            ?? String(localized: "another Desktop")
+        return done ? String(localized: "Its \(count) windows moved to \(destination).")
+                    : String(localized: "Its \(count) windows move to \(destination).")
     }
 
     /// First step of a removal: a Space with windows asks first, an empty one goes right away.
@@ -114,7 +118,7 @@ enum OverviewSpaceControls {
     static func requestRemove(_ space: SpaceRef, confirmed: Bool = false) {
         let ui = SpaceLifecycleUI.shared
         if let reason = SpaceLifecycle.shared.removability(of: space) {
-            OverviewFeedback.shared.show(reason.errorDescription ?? "That Space can’t be removed.", isError: true)
+            OverviewFeedback.shared.show(reason.errorDescription ?? String(localized: "That Space can’t be removed."), isError: true)
             return
         }
         if !confirmed, windowCount(of: space) > 0, ui.confirming != space.id {
@@ -138,7 +142,7 @@ enum OverviewSpaceControls {
     private static func performRemove(_ space: SpaceRef) {
         let ui = SpaceLifecycleUI.shared
         let name = Store.shared.name(for: space)
-        let consequence = consequence(of: space)
+        let consequence = consequence(of: space, done: true)
         ui.setRemoving(true, space: space.id)
         SpaceLifecycle.shared.remove(space) { result in
             let model = SpacesModel.shared
@@ -148,11 +152,11 @@ enum OverviewSpaceControls {
             }
             switch result {
             case .success:
-                let moved = consequence.map { " · " + $0.replacingOccurrences(of: " move to ", with: " moved to ") } ?? ""
-                OverviewFeedback.shared.show("\(name) removed\(moved)", isError: false)
+                let moved = consequence.map { " · " + $0 } ?? ""
+                OverviewFeedback.shared.show(String(localized: "\(name) removed") + moved, isError: false)
                 model.prefetchThumbnails()
             case .failure(let error):
-                OverviewFeedback.shared.show(error.errorDescription ?? "Couldn’t remove \(name).", isError: true)
+                OverviewFeedback.shared.show(error.errorDescription ?? String(localized: "Couldn’t remove \(name)."), isError: true)
             }
         }
     }
@@ -349,7 +353,8 @@ struct ArrangeSpaceButton: View {
         .animation(style.motion.ease(0.12), value: hovering)
         .help("Arrange windows")
         .accessibilityLabel("Arrange \(name)")
-        .accessibilityHint(pending.map { "\($0.title) applies when \(name) opens" } ?? "Opens the Arrange sheet for this desktop")
+        .accessibilityHint(pending.map { String(localized: "\($0.title) applies when \(name) opens") }
+                           ?? String(localized: "Opens the Arrange sheet for this desktop"))
     }
 }
 
@@ -404,8 +409,8 @@ private struct RemoveConfirmation: View {
             RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous)
                 .fill(style.scrimColor.opacity(0.78))
             ViewThatFits(in: .vertical) {
-                content(title: "Remove \(name)?", detail: detail)
-                content(title: "Remove \(name)?", detail: nil)
+                content(title: String(localized: "Remove \(name)?"), detail: detail)
+                content(title: String(localized: "Remove \(name)?"), detail: nil)
                 buttons
             }
             .padding(10)
@@ -454,9 +459,9 @@ private struct SwapConfirmation: View {
     @SurfaceTokens(.overview) private var style
 
     var body: some View {
-        let sourceName = SpacesModel.shared.spaces.first { $0.id == source }.map { Store.shared.name(for: $0) } ?? "that Space"
-        let title = "Swap with \(sourceName)?"
-        let detail = "Windows, name, icon and colour change places with \(Store.shared.name(for: target))."
+        let sourceName = SpacesModel.shared.spaces.first { $0.id == source }.map { Store.shared.name(for: $0) } ?? String(localized: "that Space")
+        let title = String(localized: "Swap with \(sourceName)?")
+        let detail = String(localized: "Windows, name, icon and colour change places with \(Store.shared.name(for: target)).")
         ZStack {
             RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous)
                 .fill(style.scrimColor.opacity(0.78))
@@ -544,7 +549,8 @@ struct AddSpaceTile: View {
                     }
                 }
                 .frame(height: preview)
-                Text(full ? "Limit of \(SpaceLifecycle.maxSpacesPerDisplay)" : (busy ? "Adding…" : "New Desktop"))
+                Text(full ? String(localized: "Limit of \(SpaceLifecycle.maxSpacesPerDisplay)")
+                          : (busy ? String(localized: "Adding…") : String(localized: "New Desktop")))
                     .font(style.type.label)
                     .foregroundStyle(full ? style.quaternaryText : style.secondaryText)
                     .legible(style)
@@ -583,8 +589,9 @@ struct AddSpaceTile: View {
         .animation(style.motion.ease(0.18), value: busy)
         .frame(width: size.width, height: size.height)
         .matchedGeometryEffect(id: "add-\(displayUUID)", in: namespace)
-        .help(full ? "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display" : "New Desktop (⌘N)")
-        .accessibilityLabel(full ? "Desktop limit reached" : "New Desktop")
+        .help(full ? String(localized: "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display")
+                   : String(localized: "New Desktop (⌘N)"))
+        .accessibilityLabel(full ? String(localized: "Desktop limit reached") : String(localized: "New Desktop"))
     }
 }
 

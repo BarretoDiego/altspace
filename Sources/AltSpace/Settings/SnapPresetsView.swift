@@ -79,9 +79,9 @@ struct SnapPresetsView: View {
                                     PresetGlyph(unit: preset.unit)
                                         .frame(width: 46, height: 29)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(preset.name.isEmpty ? "Untitled" : preset.name)
+                                        Text(preset.name.isEmpty ? String(localized: "Untitled") : preset.name)
                                             .font(Design.Typeface.emphasis)
-                                        Text(preset.unit?.summary ?? "")
+                                        Text(loc(preset.unit?.summary ?? ""))
                                             .font(Design.Typeface.label)
                                             .foregroundStyle(SettingsPalette.secondaryText)
                                     }
@@ -89,14 +89,14 @@ struct SnapPresetsView: View {
                                     ShortcutChip(text: preset.display, recording: recording == preset.id) {
                                         record(preset)
                                     }
-                                    Toggle("Enable \(preset.name)", isOn: Binding(
+                                    Toggle(String(localized: "Enable \(preset.name)"), isOn: Binding(
                                         get: { preset.enabled },
                                         set: { setEnabled(preset, $0) }))
                                         .labelsHidden()
                                         .toggleStyle(.switch)
                                         .controlSize(.small)
-                                    SettingsIconButton(icon: .rename, help: "Edit “\(preset.name)”") { editing = preset }
-                                    SettingsIconButton(icon: .close, help: "Delete “\(preset.name)”") { customs.remove(preset.id) }
+                                    SettingsIconButton(icon: .rename, help: String(localized: "Edit “\(preset.name)”")) { editing = preset }
+                                    SettingsIconButton(icon: .close, help: String(localized: "Delete “\(preset.name)”")) { customs.remove(preset.id) }
                                 }
                             }
                         }
@@ -111,7 +111,7 @@ struct SnapPresetsView: View {
         .sheet(item: $editing) { preset in
             SnapPresetEditor(preset: preset) { saved in
                 if customs.item(saved.id) == nil { customs.add(saved) } else { customs.update(saved) }
-                note = "Preset “\(saved.name)” saved. Assign a shortcut to use it from the keyboard."
+                note = String(localized: "Preset “\(saved.name)” saved. Assign a shortcut to use it from the keyboard.")
                 editing = nil
             } onCancel: {
                 editing = nil
@@ -124,8 +124,8 @@ struct SnapPresetsView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             let unassigned = (builtins + customs.items).filter { $0.enabled && $0.keyCode == nil }.count
-            SettingsFootnote("Click a preset to try it on the window in front. Click its key chip and type a combination to give it a shortcut (Esc cancels)."
-                             + (unassigned > 0 ? " \(unassigned) preset\(unassigned == 1 ? " has" : "s have") no shortcut yet — look for “Add key”." : ""))
+            SettingsFootnote(String(localized: "Click a preset to try it on the window in front. Click its key chip and type a combination to give it a shortcut (Esc cancels).")
+                             + (unassigned > 0 ? " " + String(localized: "\(unassigned) presets have no shortcut yet — look for “Add key”.") : ""))
         }
     }
 
@@ -196,7 +196,8 @@ private struct PresetTile: View {
     let onDelete: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let name = loc(preset.name)
+        return VStack(alignment: .leading, spacing: 7) {
             Button(action: onApply) {
                 PresetGlyph(unit: unit)
                     .frame(height: 64)
@@ -210,19 +211,19 @@ private struct PresetTile: View {
                     .opacity(preset.enabled ? 1 : 0.4)
             }
             .buttonStyle(.plain)
-            .help("Apply “\(preset.name)” to the window in front")
+            .help(String(localized: "Apply “\(name)” to the window in front"))
 
-            Text(preset.name)
+            Text(name)
                 .font(Design.Typeface.label)
                 .foregroundStyle(preset.enabled ? SettingsPalette.primaryText : SettingsPalette.secondaryText)
                 .lineLimit(1)
 
             HStack(spacing: 6) {
                 ShortcutChip(text: preset.display, recording: isRecording, action: onShortcut)
-                    .accessibilityLabel(preset.keyCode == nil ? "Add a shortcut for \(preset.name)"
-                                                              : "Shortcut for \(preset.name): \(preset.display). Click to change")
+                    .accessibilityLabel(preset.keyCode == nil ? String(localized: "Add a shortcut for \(name)")
+                                                              : String(localized: "Shortcut for \(name): \(preset.display). Click to change"))
                 Spacer(minLength: 0)
-                Toggle("Enable \(preset.name)", isOn: Binding(get: { preset.enabled }, set: onToggle))
+                Toggle(String(localized: "Enable \(name)"), isOn: Binding(get: { preset.enabled }, set: onToggle))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -277,7 +278,7 @@ private struct ShortcutChip: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 IconView(.jump, size: 10, color: SettingsPalette.secondaryText)
-                Text(recording ? "press…" : (text == "—" ? "Add key" : text))
+                Text(recording ? String(localized: "press…") : (text == "—" ? String(localized: "Add key") : text))
                     .font(.system(size: 11, weight: text == "—" ? .regular : .semibold, design: .rounded))
                     .foregroundStyle(recording ? SettingsPalette.blue : text == "—" ? SettingsPalette.secondaryText : SettingsPalette.primaryText)
             }
@@ -336,7 +337,7 @@ private struct SnapPresetEditor: View {
                             .strokeBorder(Color.accentColor, lineWidth: 1.5))
                         .frame(width: max(8, r.width), height: max(8, r.height))
                         .offset(x: r.minX, y: r.minY)
-                    Text(unit.summary)
+                    Text(loc(unit.summary))
                         .font(Design.Typeface.caption)
                         .padding(.horizontal, 7).padding(.vertical, 4)
                         .background(.regularMaterial, in: Capsule())
@@ -358,7 +359,7 @@ private struct SnapPresetEditor: View {
             HStack(spacing: 12) {
                 TextField("Name (e.g. Editor left)", text: $name)
                     .textFieldStyle(.roundedBorder)
-                Text(unit.summary)
+                Text(loc(unit.summary))
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
                     .frame(width: 150, alignment: .leading)
@@ -369,7 +370,7 @@ private struct SnapPresetEditor: View {
                 SoftButton(title: "Cancel", action: onCancel)
                 SoftButton(title: "Save preset", prominent: true) {
                     var copy = preset
-                    copy.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? "Custom" : name
+                    copy.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? String(localized: "Custom") : name
                     copy.unit = unit.sanitized()
                     onSave(copy)
                 }

@@ -1,53 +1,57 @@
-# scripts/ — QA do AltSpace
+# scripts/: AltSpace QA
 
-Tudo que prova que o app funciona sem depender de "olhar e achar que está bom".
+End-to-end checks that prove the app works, instead of "looked at it and it seemed fine".
 
-Nada aqui instala dependências: os helpers são arquivos Swift deste diretório, compilados com o
-`swiftc` do sistema para `/tmp/altspace-qa/` na primeira execução.
+Nothing here installs dependencies. The helpers are Swift files in this directory, compiled with
+the system `swiftc` into `/tmp/altspace-qa/` on first run.
 
-## Um comando
+> These scripts send real keystrokes and switch your Spaces (restoring them afterwards). Run them on
+> an unlocked session, one at a time, when you're not using the machine. See
+> [`docs/TESTING.md`](../docs/TESTING.md) for prerequisites, coverage and known drift.
+
+## One command
 
 ```bash
 ./scripts/qa.sh
 ```
 
-Testa o app **instalado** (`/Applications/AltSpace.app`), que é o que tem assinatura estável e
-Acessibilidade/Gravação de Tela concedidas. Para outro bundle:
+It tests the **installed** app (`/Applications/AltSpace.app`), which has a stable signature and the
+Accessibility and Screen Recording grants. For another bundle:
 
 ```bash
 ALTSPACE_APP=build/AltSpace.app ./scripts/qa.sh
 ALTSPACE_APP=build/AltSpace.app ./scripts/qa.sh --build
 ```
 
-São **59 asserções** no ambiente padrão (2 displays, 6 Spaces): diagnóstico, salto por atalho e
-por API, `spaces.json`, janela de Setup, foco de janela entre Spaces, matriz de atalhos, previews,
-rename, crash, estabilidade (5 ciclos por painel) e idempotência. Detalhes em
-[`docs/QA.md`](../docs/QA.md#cobertura-automatizada).
+Groups: diagnostics, Space jump by shortcut and by API, `spaces.json`, setup window, window focus
+across Spaces, shortcut matrix, previews, rename, crash, stability (5 cycles per panel) and
+idempotency. Details are in [`docs/TESTING.md`](../docs/TESTING.md#scriptsqash).
 
-Saídas em `/tmp/altspace-qa/`:
+Output in `/tmp/altspace-qa/`:
 
-| Caminho | O quê |
+| Path | Contents |
 |---|---|
-| `qa.log` | log completo, com cada `PASS`/`FAIL`/`SKIP` |
-| `result.json` | resumo legível por máquina (`total`, `pass`, `fail`, `skip`, `failed`) |
-| `evidence/` | doctor, candidatos de foco, matriz, rename, setup, selftest, preview |
-| `screenshots/` | `setup.png`, `preview-overview.png` |
-| `app.log` | stdout/stderr das instâncias que a suíte lançou |
-| `spaces.json.bak` | backup do estado do usuário |
+| `qa.log` | full log, with every `PASS` / `FAIL` / `SKIP` |
+| `result.json` | machine-readable summary (`total`, `pass`, `fail`, `skip`, `failed`) |
+| `evidence/` | doctor, focus candidates, shortcut matrix, rename, setup, self-test, preview |
+| `screenshots/` | `setup.png`, `preview-overview.png` (window-only captures) |
+| `app.log` | stdout/stderr of the instances the suite started |
+| `spaces.json.bak` | backup of your state |
 
-Exit codes: `0` tudo verificado · `1` falhou · `2` pré-condição · `3` incompleto (tela bloqueada).
+Exit codes: `0` everything verified · `1` failure · `2` precondition broken · `3` incomplete
+(locked screen).
 
-### Quando a tela está bloqueada
+### When the screen is locked
 
-O macOS descarta teclas sintéticas com a sessão bloqueada ou com Secure Input ativo. A suíte
-detecta no início **e antes de cada grupo interativo**, imprime o motivo e marca os testes de
-teclado/visuais como `SKIP`, terminando com exit `3` — não é falha do app.
+macOS drops synthetic keystrokes while the session is locked or Secure Input is on. The suite
+checks at start **and before each interactive group**, prints why, marks keyboard and visual tests
+as `SKIP`, and exits `3`. That's not an app failure.
 
-### Reinício externo do app
+### The app restarts during a run
 
-Se o app for reinstalado durante o QA, a suíte descobre o PID novo e repete **uma vez** a matriz de
-atalhos e a estabilidade. Se o reinício persistir, os testes de RSS/processo viram `SKIP` com os
-PIDs antigo e novo, em vez de acusar crash. Ela nunca mata um PID que não iniciou.
+If the app is reinstalled mid-run, the suite finds the new PID and repeats the shortcut matrix and
+the stability group once. If restarts continue, the RSS and process tests become `SKIP` with the
+old and new PIDs instead of reporting a crash. It never kills a PID it didn't start.
 
 ## `screenshots.sh`
 
@@ -55,58 +59,60 @@ PIDs antigo e novo, em vez de acusar crash. Ela nunca mata um PID que não inici
 ./scripts/screenshots.sh
 ```
 
-Abre cada painel a partir do shell e captura **somente a janela do painel** com
-`screencapture -x -o -l <windowID>`. Recusa rodar com a tela bloqueada e falha se o PNG tiver menos
-de 20 KB (captura vazia por falta de permissão).
+Opens each panel from the shell and captures **only the panel window** with
+`screencapture -x -o -l <windowID>`. It refuses to run with the screen locked and fails if a PNG
+is under 20 KB (an empty capture, usually missing permission). Panel thumbnails show your window
+contents: don't commit the output.
 
-## Helpers (compilados, não instalados)
+## Helpers (compiled, never installed)
 
-| Arquivo | Para quê |
+| File | Purpose |
 |---|---|
-| `compile-helpers.sh` | compila todos os helpers + `tools/sendkey.swift` em `/tmp/altspace-qa/` |
-| `space-state.swift` | `dump` (displays, Space atual, ids) e `switch <uuid> <id>` via SkyLight |
-| `panel-window.swift` | janelas on-screen de um PID, maiores primeiro (`wid`, layer, tamanho) |
-| `json-valid.swift` | valida JSON com Foundation (`plutil` não aceita JSON em toda versão) |
-| `state-query.swift` | lê `state.json`/`spaces.json` por chave (inclusive `<uuid>#<n>`), encoda URL e compara JSON semanticamente |
-| `image-stats.swift` | mede `stdev`, cores únicas e arestas de um PNG (prova que o painel não está em branco) |
-| `app-info.swift` | frontmost, activation policy e reativação de um PID |
-| `space-candidates.swift` | escolhe 1 janela por Space não-atual, só de app `.regular` |
-| `focus-window.swift` | dispara `altspace://focus-window` com `open -g` e prova Space + frontmost |
-| `shortcut-matrix.swift` | matriz de 18 atalhos, medindo os painéis pelo PID; restaura Spaces e frontmost |
+| `compile-helpers.sh` | compiles every helper plus `tools/sendkey.swift` into `/tmp/altspace-qa/` |
+| `space-state.swift` | `dump` (displays, current Space, IDs) and `switch <uuid> <id>` through SkyLight |
+| `panel-window.swift` | on-screen windows of a PID, largest first (`wid`, layer, size) |
+| `json-valid.swift` | validates JSON with Foundation (`plutil` doesn't accept JSON on every version) |
+| `state-query.swift` | reads `state.json` / `spaces.json` by key (including `<uuid>#<n>`), URL-encodes, compares JSON semantically |
+| `image-stats.swift` | measures `stdev`, unique colours and edges of a PNG (proves a panel isn't blank) |
+| `app-info.swift` | frontmost app, activation policy, reactivating a PID |
+| `space-candidates.swift` | picks one window per non-current Space, from regular apps only |
+| `focus-window.swift` | sends `altspace://focus-window` with `open -g` and proves Space + frontmost |
+| `shortcut-matrix.swift` | shortcut matrix, measuring panels by PID; restores Spaces and frontmost app |
 
-Eles existem para a suíte **não** importar o executável do app nem duplicar a lógica de `CGS`:
-`space-state` fala direto com o WindowServer e é o observador independente do estado.
+They exist so the suite **doesn't** import the app's executable or duplicate its `CGS` logic:
+`space-state` talks to the WindowServer directly and is an independent observer of the state.
 
-## Regras de segurança da suíte
+## Safety rules
 
-- Nunca `pkill -f AltSpace`. Cada instância iniciada é guardada por PID e morta por `kill <pid>`;
-  antes de matar, o script confere que o comando daquele PID é exatamente o binário em teste.
-- O Space atual de cada display é lido no início e restaurado no `trap EXIT/INT/TERM`; o app que
-  estava frontmost é reativado (best-effort).
-- `spaces.json` é copiado para `spaces.json.bak`. Se o conteúdo continuar semanticamente igual, o
-  arquivo original é devolvido byte-a-byte; se o usuário mudou algo, o backup **não** sobrescreve.
-- `--doctor` troca de Space por conta própria: a suíte fotografa antes de cada chamada e restaura.
+- Never `pkill -f AltSpace`. Each instance the suite starts is tracked by PID and killed with
+  `kill <pid>`, after checking that PID's command is exactly the binary under test.
+- The current Space of every display is recorded at start and restored on `EXIT`/`INT`/`TERM`.
+  The app that was frontmost is reactivated (best effort).
+- `spaces.json` is copied to `spaces.json.bak`. If the content is semantically unchanged, the
+  original file is restored byte for byte. If you changed something, the backup does **not**
+  overwrite it.
+- `--doctor` switches Spaces on its own, so the suite snapshots before each call and restores.
 
-## Rodar pedaços isolados
+## Running pieces on their own
 
 ```bash
-/tmp/altspace-qa/space-state dump                       # topologia atual
-/tmp/altspace-qa/space-state switch <uuid> <id>         # troca e imprime switch=0 now=…
-/tmp/altspace-qa/panel-window <pid>                     # janelas do app
+/tmp/altspace-qa/space-state dump                       # current topology
+/tmp/altspace-qa/space-state switch <uuid> <id>         # switches and prints switch=0 now=…
+/tmp/altspace-qa/panel-window <pid>                     # the app's windows
 /tmp/altspace-qa/sendkey 18 ctrl,alt                    # ⌃⌥1
-/tmp/altspace-qa/space-candidates                       # candidatos de foco (TSV)
+/tmp/altspace-qa/space-candidates                       # focus candidates (TSV)
 /tmp/altspace-qa/focus-window <uuid> <spaceID> <pid> "<title>" <resetID>
-/tmp/altspace-qa/shortcut-matrix <pid>                  # matriz completa
+/tmp/altspace-qa/shortcut-matrix <pid>                  # full matrix
 /tmp/altspace-qa/image-stats <file.png>
 ```
 
-## Problemas comuns
+## Common problems
 
-| Sintoma | Causa provável |
+| Symptom | Likely cause |
 |---|---|
-| `accessibility: false` no `--doctor` | conceda Acessibilidade ao AltSpace em Ajustes → Privacidade e Segurança |
-| `captureAPI: denied` com `screenRecording: true` | build sem permissão de gravação de tela; a suíte falha de propósito |
-| exit `3` e muitos `SKIP` | tela bloqueada ou Secure Input; desbloqueie e rode de novo |
-| `carbonHotKeys` < 22 | Spacepal/AltTab ou outra instância segurando os atalhos |
-| `leak_process_alive` SKIP com dois PIDs | o app foi reinstalado no meio do teste; rode de novo com o app estável |
-| screenshots com < 20 KB | terminal sem Gravação de Tela, ou sessão bloqueada |
+| `accessibility: false` in `--doctor` | grant Accessibility to AltSpace in System Settings › Privacy & Security |
+| `captureAPI: denied` with `screenRecording: true` | the build lost its Screen Recording grant (ad-hoc signature changed); the suite fails on purpose |
+| exit `3` and many `SKIP`s | locked screen or Secure Input; unlock and run again |
+| low `carbonHotKeys` | another switcher (AltTab, Spacepal, …) or another instance holds the shortcuts, or modules are off |
+| `leak_process_alive` SKIP with two PIDs | the app was reinstalled mid-run; run again with a stable app |
+| screenshots under 20 KB | the terminal has no Screen Recording, or the session is locked |

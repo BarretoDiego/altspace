@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Chamadas diretas às ferramentas, sem cliente MCP. Roda em qualquer Mac:
 // usa um diretório de fixture e o modo de teste, que registra as URLs em vez de
 // abrir o AltSpace. Assim dá para conferir nome, schema, texto e comando de cada ferramenta.

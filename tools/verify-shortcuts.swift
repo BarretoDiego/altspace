@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // End-to-end shortcut matrix. Sends real keystrokes to a running AltSpace and asserts the
 // WindowServer state and the panels that appear. Run from a shell so the app inherits
 // Accessibility/Screen Recording:  swift tools/verify-shortcuts.swift

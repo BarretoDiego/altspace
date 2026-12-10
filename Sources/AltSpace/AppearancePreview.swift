@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -21,13 +22,13 @@ enum PreviewData {
     static let windows: [PreviewWindow] = [
         PreviewWindow(id: 1, frame: CGRect(x: 0.06, y: 0.10, width: 0.52, height: 0.62),
                       color: Color(red: 0.36, green: 0.62, blue: 1.0), symbol: "safari", app: "Safari",
-                      title: "Release notes"),
+                      title: String(localized: "Release notes")),
         PreviewWindow(id: 2, frame: CGRect(x: 0.44, y: 0.30, width: 0.48, height: 0.56),
                       color: Color(red: 0.98, green: 0.60, blue: 0.24), symbol: "terminal", app: "Terminal",
                       title: "~/Developer"),
         PreviewWindow(id: 3, frame: CGRect(x: 0.14, y: 0.62, width: 0.30, height: 0.30),
                       color: Color(red: 0.42, green: 0.82, blue: 0.56), symbol: "music.note", app: "Music",
-                      title: "Now playing"),
+                      title: String(localized: "Now playing")),
     ]
 
     static let spaceColors: [Color] = [
@@ -35,7 +36,9 @@ enum PreviewData {
         Color(red: 0.42, green: 0.82, blue: 0.56), Color(red: 0.80, green: 0.45, blue: 0.95),
         Color(red: 0.95, green: 0.38, blue: 0.48), Color(red: 0.35, green: 0.80, blue: 0.86),
     ]
-    static let spaceNames = ["Work", "Code", "Music", "Design", "Mail", "Research"]
+    /// Sample Space names the person reads in the preview (not theirs), so they are translated.
+    static let spaceNames = [String(localized: "Work"), String(localized: "Code"), String(localized: "Music"),
+                             String(localized: "Design"), String(localized: "Mail"), String(localized: "Research")]
     static let spaceSymbols = ["briefcase", "chevron.left.forwardslash.chevron.right", "music.note",
                                "paintbrush", "envelope", "books.vertical"]
 }
@@ -161,7 +164,7 @@ struct PreviewSpaceCard: View {
                     .font(isCurrent ? style.type.emphasis : style.type.body)
                     .foregroundStyle(isCurrent ? style.primaryText : style.secondaryText)
                     .lineLimit(1)
-                Text(windows.count == 1 ? "1 window" : "\(windows.count) windows")
+                Text("\(windows.count) windows")
                     .font(style.type.caption)
                     .foregroundStyle(style.tertiaryText)
                     .lineLimit(1)

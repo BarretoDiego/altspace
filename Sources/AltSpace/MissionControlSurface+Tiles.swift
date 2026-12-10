@@ -103,7 +103,8 @@ struct MissionControlSpaceTile: View {
             }
             return true
         }
-        .help(isCurrent ? "“\(space.name)” — current Space" : "Go to “\(space.name)” · drop a window here to move it")
+        .help(isCurrent ? String(localized: "“\(space.name)” — current Space")
+                        : String(localized: "Go to “\(space.name)” · drop a window here to move it"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(space.name)
         .accessibilityValue(accessibilityValue)
@@ -127,10 +128,10 @@ struct MissionControlSpaceTile: View {
 
     private var accessibilityValue: String {
         var parts: [String] = []
-        if isCurrent { parts.append("current Space") }
+        if isCurrent { parts.append(String(localized: "current Space")) }
         let count = space.windows.count
-        parts.append(count == 0 ? "no windows" : (count == 1 ? "1 window" : "\(count) windows"))
-        if isConfirming { parts.append("asking to remove") }
+        parts.append(count == 0 ? String(localized: "no windows") : String(localized: "\(count) windows"))
+        if isConfirming { parts.append(String(localized: "asking to remove")) }
         return parts.joined(separator: ", ")
     }
 
@@ -203,9 +204,9 @@ struct MissionControlAddTile: View {
     @SurfaceTokens(.overview) private var style
 
     private var label: String {
-        if !canAdd { return "Limit of \(SpaceLifecycle.maxSpacesPerDisplay)" }
-        if busy { return "Adding…" }
-        return isTarget ? "Drop to add" : "New Space"
+        if !canAdd { return String(localized: "Limit of \(SpaceLifecycle.maxSpacesPerDisplay)") }
+        if busy { return String(localized: "Adding…") }
+        return isTarget ? String(localized: "Drop to add") : String(localized: "New Space")
     }
 
     var body: some View {
@@ -254,10 +255,10 @@ struct MissionControlAddTile: View {
         .animation(style.motion.ease(0.14), value: hovering)
         .animation(style.motion.ease(0.16), value: isTarget)
         .animation(style.motion.ease(0.18), value: busy)
-        .help(canAdd ? "New Space (⌘N) · drop a window here to give it its own Space"
-                     : "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display")
+        .help(canAdd ? String(localized: "New Space (⌘N) · drop a window here to give it its own Space")
+                     : String(localized: "macOS allows \(SpaceLifecycle.maxSpacesPerDisplay) Spaces per display"))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(canAdd ? "New Space" : "Space limit reached")
+        .accessibilityLabel(canAdd ? String(localized: "New Space") : String(localized: "Space limit reached"))
     }
 }
 

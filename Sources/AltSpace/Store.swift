@@ -82,9 +82,24 @@ final class Store: ObservableObject {
 
     func meta(for space: SpaceRef) -> SpaceMeta { meta[space.key] ?? SpaceMeta() }
 
+    /// What the person sees: the name they gave the Space, else the default "Desktop 3" in the
+    /// app's language ("Mesa 3"). The default is generated here, at display time, and never
+    /// stored, so changing the language renames every unnamed Space and no stored name is touched.
     func name(for space: SpaceRef) -> String {
         if let name = meta(for: space).name, !name.isEmpty { return name }
-        return "Desktop \(space.number)"
+        return Self.defaultName(space.number)
+    }
+
+    /// The localized default name of the Space at `number` ("Desktop 3" / "Mesa 3").
+    static func defaultName(_ number: Int) -> String {
+        String(localized: "Desktop \(number)")
+    }
+
+    /// The name scripts, the MCP state file and `altspace://` links see: the person's name, else
+    /// the English default. Not translated, so the command API reads the same in every language.
+    func apiName(for space: SpaceRef) -> String {
+        if let name = meta(for: space).name, !name.isEmpty { return name }
+        return "Desktop \(space.number)" // l10n-ignore
     }
 
     func color(for space: SpaceRef) -> Color {
@@ -106,7 +121,10 @@ final class Store: ObservableObject {
     func rename(_ space: SpaceRef, to name: String) {
         var m = meta(for: space)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        m.name = trimmed.isEmpty ? nil : trimmed
+        // Rename fields start from the shown name; keeping the default unchanged ("Mesa 3") must
+        // not freeze a translated default into storage, so it stays unnamed.
+        let isDefault = (meta[space.key]?.name ?? "").isEmpty && trimmed == Self.defaultName(space.number)
+        m.name = trimmed.isEmpty || isDefault ? nil : trimmed
         update(space, m)
     }
 

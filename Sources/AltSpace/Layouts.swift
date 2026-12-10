@@ -70,13 +70,13 @@ enum LayoutError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .accessibilityNotGranted:
-            return "AltSpace needs Accessibility to move and resize windows. Grant it in System Settings › Privacy & Security › Accessibility, then try again."
+            return String(localized: "AltSpace needs Accessibility to move and resize windows. Grant it in System Settings › Privacy & Security › Accessibility, then try again.")
         case .layoutNotFound(let name):
-            return "There is no saved layout named “\(name)”."
+            return String(localized: "There is no saved layout named “\(name)”.")
         case .invalidLayout(let name):
-            return "The layout “\(name)” is unreadable. Save it again to replace it."
+            return String(localized: "The layout “\(name)” is unreadable. Save it again to replace it.")
         case .cannotWrite(let reason):
-            return "Could not write the layout: \(reason)"
+            return String(localized: "Could not write the layout: \(reason)")
         }
     }
 }
@@ -103,15 +103,15 @@ struct RestoreReport: Equatable {
     var failures: [RestoreIssue] { issues.filter { !$0.expected } }
 
     var summary: String {
-        var parts = ["Restored \(applied) window(s)"]
-        if movedToSpace > 0 { parts.append("\(movedToSpace) moved to their Space") }
-        if repositionedOnly > 0 { parts.append("\(repositionedOnly) stayed in the current Space") }
-        if skipped > 0 { parts.append("\(skipped) skipped (app not running / Space gone)") }
-        if !failures.isEmpty { parts.append("\(failures.count) issue(s)") }
+        var parts = [String(localized: "Restored \(applied) windows")]
+        if movedToSpace > 0 { parts.append(String(localized: "\(movedToSpace) moved to their Space")) }
+        if repositionedOnly > 0 { parts.append(String(localized: "\(repositionedOnly) stayed in the current Space")) }
+        if skipped > 0 { parts.append(String(localized: "\(skipped) skipped (app not running / Space gone)")) }
+        if !failures.isEmpty { parts.append(String(localized: "\(failures.count) issues")) }
         return parts.joined(separator: ", ") + "."
     }
 
-    /// One line per issue, for the log.
+    /// One line per issue, for the log (English, like every log line).
     var details: [String] {
         issues.map { "\($0.expected ? "skip" : "issue") \($0.bundleID) “\($0.title)” @\($0.spaceKey.suffix(6)): \($0.reason)" }
     }
@@ -545,7 +545,7 @@ final class Layouts {
         if Layouts.bestMatch(for: untitled, among: candidates) != 2 {
             problems.append("untitled windows are not matched by proximity")
         }
-        let missing = WindowLayoutEntry(spaceKey: "D#1", bundleID: "x", title: "No such window",
+        let missing = WindowLayoutEntry(spaceKey: "D#1", bundleID: "x", title: "No such window",  // l10n-ignore
                                         frame: .zero, isOnPrimaryDisplay: true)
         if Layouts.bestMatch(for: missing, among: candidates) != nil {
             problems.append("a window that is not open was matched anyway")

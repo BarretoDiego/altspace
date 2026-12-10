@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Captures one PNG per AltSpace panel into /tmp/altspace-qa/screenshots/.
 #
 # The app is launched from this shell (never via `open`) so it inherits the terminal's

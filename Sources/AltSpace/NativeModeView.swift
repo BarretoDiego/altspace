@@ -318,7 +318,7 @@ struct NativeModeView: View {
                 .fill(Color.white.opacity(0.35))
                 .frame(width: 3, height: 3)
 
-            Text(list.isEmpty ? "Empty" : (list.count == 1 ? "1 window" : "\(list.count) windows"))
+            Text(list.isEmpty ? String(localized: "Empty") : String(localized: "\(list.count) windows"))
                 .font(style.type.label)
                 .foregroundStyle(.white.opacity(0.72))
                 .lineLimit(1)
@@ -369,7 +369,7 @@ struct NativeModeView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "line.3.horizontal.decrease")
                             .font(.system(size: 9, weight: .semibold))
-                        Text("“\(SpacesModel.shared.filter)”")
+                        Text(verbatim: "“\(SpacesModel.shared.filter)”")
                             .font(style.type.label)
                     }
                     .foregroundStyle(style.primaryText.opacity(0.8))
@@ -399,26 +399,26 @@ struct NativeModeView: View {
     private func hint(keys: String, text: String) -> some View {
         HStack(spacing: 6) {
             KeyCap(text: keys)
-            Text(text)
+            Text(loc(text))
                 .font(style.type.caption)
                 .foregroundStyle(style.secondaryText)
         }
     }
 
     private var summary: String {
-        let spaceText = spaces.count == 1 ? "1 Space" : "\(spaces.count) Spaces"
+        let spaceText = String(localized: "\(spaces.count) Spaces")
         let windowCount = spaces.reduce(0) { $0 + windows($1).count }
-        let windowText = windowCount == 1 ? "1 window" : "\(windowCount) windows"
+        let windowText = String(localized: "\(windowCount) windows")
         let displayCount = Set(spaces.map(\.displayUUID)).count
-        let displayText = displayCount == 1 ? "1 display" : "\(displayCount) displays"
+        let displayText = String(localized: "\(displayCount) displays")
         return "\(spaceText) · \(windowText) · \(displayText)"
     }
 
     private func accessibilityText(for space: SpaceRef, windows list: [WindowInfo]) -> String {
-        var parts = [name(space), "Desktop \(space.number)"]
-        parts.append(list.isEmpty ? "empty Space" : "\(list.count) windows")
-        if space.id == currentID { parts.append("current Space") }
-        if space.isFullscreen { parts.append("fullscreen") }
+        var parts = [name(space), String(localized: "Desktop \(space.number)")]
+        parts.append(list.isEmpty ? String(localized: "empty Space") : String(localized: "\(list.count) windows"))
+        if space.id == currentID { parts.append(String(localized: "current Space")) }
+        if space.isFullscreen { parts.append(String(localized: "fullscreen")) }
         parts.append(Design.cleanDisplayName(space.displayName))
         return parts.joined(separator: ", ")
     }
@@ -596,11 +596,11 @@ private struct SpaceThumbnail: View, Equatable {
     }
 
     private var accessibilityText: String {
-        var parts = [name, "Desktop \(space.number)"]
-        parts.append(windows.isEmpty ? "empty Space" : "\(windows.count) windows")
-        if isCurrent { parts.append("current Space") }
-        if isSelected { parts.append("selected") }
-        if space.isFullscreen { parts.append("fullscreen") }
+        var parts = [name, String(localized: "Desktop \(space.number)")]
+        parts.append(windows.isEmpty ? String(localized: "empty Space") : String(localized: "\(windows.count) windows"))
+        if isCurrent { parts.append(String(localized: "current Space")) }
+        if isSelected { parts.append(String(localized: "selected")) }
+        if space.isFullscreen { parts.append(String(localized: "fullscreen")) }
         return parts.joined(separator: ", ")
     }
 }

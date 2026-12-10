@@ -54,16 +54,16 @@ final class Permissions: ObservableObject {
             names.contains { name.localizedCaseInsensitiveContains($0) }
                 || bundles.contains { bundle.caseInsensitiveCompare($0) == .orderedSame }
         }
-        if matches(["Spacepal"], []) { return "Spaces shortcuts and overview" }
-        if matches(["AltTab"], ["com.lwouis.alt-tab-macos"]) { return "⌥Tab / ⌘Tab switcher" }
-        if matches(["BetterTouchTool"], ["com.hegenberg.BetterTouchTool"]) { return "global shortcuts and gestures" }
+        if matches(["Spacepal"], []) { return String(localized: "Spaces shortcuts and overview") }
+        if matches(["AltTab"], ["com.lwouis.alt-tab-macos"]) { return String(localized: "⌥Tab / ⌘Tab switcher") }
+        if matches(["BetterTouchTool"], ["com.hegenberg.BetterTouchTool"]) { return String(localized: "global shortcuts and gestures") }
         if WindowModules.shared.snapEnabled,
            matches(["Rectangle"], ["com.knollsoft.Rectangle", "com.knollsoft.Hookshot"]) {
-            return "Snap shortcuts (⌃⌥ arrows, halves, thirds)"
+            return String(localized: "Snap shortcuts (⌃⌥ arrows, halves, thirds)")
         }
         if WindowModules.shared.dragEnabled,
            matches(["Swift Shift"], ["com.pablopunk.Swift-Shift"]) {
-            return "drag to move and resize"
+            return String(localized: "drag to move and resize")
         }
         return nil
     }

@@ -435,9 +435,9 @@ struct LaunchpadView: View {
             .contextMenu { cellMenu(cell, context: context) }
             .help(cell.title)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(cell.isFolder ? "\(cell.title), folder, \(cell.children.count) apps" : cell.title)
+            .accessibilityLabel(cell.isFolder ? String(localized: "\(cell.title), folder, \(cell.children.count) apps") : cell.title)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-            .accessibilityHint(cell.isFolder ? "Opens the folder" : "Opens the app")
+            .accessibilityHint(cell.isFolder ? String(localized: "Opens the folder") : String(localized: "Opens the app"))
             .accessibilityAction { activate(cell) }
             .accessibilityActions {
                 if let app = cell.app {
@@ -500,23 +500,23 @@ struct LaunchpadView: View {
                 let hiddenMatches = model.hiddenMatches
                 if !hiddenMatches.isEmpty {
                     pillButton(hiddenMatches.count == 1
-                               ? "Show the hidden app “\(hiddenMatches[0].name)”"
-                               : "Show \(hiddenMatches.count) hidden apps that match") {
+                               ? String(localized: "Show the hidden app “\(hiddenMatches[0].name)”")
+                               : String(localized: "Show \(hiddenMatches.count) hidden apps that match")) {
                         model.unhide(hiddenMatches.map(\.bundleID))
                     }
                 }
                 if model.backgroundMatchCount > 0 {
-                    pillButton("Include \(model.backgroundMatchCount) background app\(model.backgroundMatchCount == 1 ? "" : "s")") {
+                    pillButton(String(localized: "Include \(model.backgroundMatchCount) background apps")) {
                         model.setShowsAgents(true)
                     }
                 }
             } else {
                 IconView(.modules, size: 24, weight: .regular, color: style.tertiaryText)
-                Text(model.hidden.isEmpty ? "No apps found" : "Every app is hidden")
+                Text(model.hidden.isEmpty ? String(localized: "No apps found") : String(localized: "Every app is hidden"))
                     .font(style.type.title)
                     .foregroundStyle(style.secondaryText)
                 if !model.hidden.isEmpty {
-                    pillButton("Show All Hidden Apps") { model.unhideAll() }
+                    pillButton(String(localized: "Show All Hidden Apps")) { model.unhideAll() }
                 }
             }
         }
@@ -572,9 +572,9 @@ struct LaunchpadView: View {
     private var status: String? {
         if model.isSearching {
             let count = model.searchCells.count
-            return count == 1 ? "1 result" : "\(count) results"
+            return String(localized: "\(count) results")
         }
-        if model.pageCount > 1 { return "\(model.page + 1) of \(model.pageCount)" }
+        if model.pageCount > 1 { return String(localized: "\(model.page + 1) of \(model.pageCount)") }
         return nil
     }
 
@@ -603,20 +603,20 @@ struct LaunchpadView: View {
     /// Every key named here is handled by `LaunchpadSurface.handleKey`.
     private var hint: String {
         if model.isDragging {
-            if folderOpen { return "Drop between apps to reorder  ·  Hold outside the folder to take the app out" }
-            return "Hold over an app to make a folder  ·  ⌥ reorders only  ·  Hold at a side edge to turn the page"
+            if folderOpen { return String(localized: "Drop between apps to reorder  ·  Hold outside the folder to take the app out") }
+            return String(localized: "Hold over an app to make a folder  ·  ⌥ reorders only  ·  Hold at a side edge to turn the page")
         }
         if folderOpen {
-            if model.isRenaming { return "↩ saves the name  ·  Esc cancels" }
-            return "Esc closes the folder  ·  Click the name to rename  ·  Drag an app out to remove it"
+            if model.isRenaming { return String(localized: "↩ saves the name  ·  Esc cancels") }
+            return String(localized: "Esc closes the folder  ·  Click the name to rename  ·  Drag an app out to remove it")
         }
         if model.isSearching {
-            return "↑↓←→ select  ·  ↩ opens  ·  ⌘↩ keeps Launchpad open  ·  Esc clears"
+            return String(localized: "↑↓←→ select  ·  ↩ opens  ·  ⌘↩ keeps Launchpad open  ·  Esc clears")
         }
         if model.pageCount > 1 {
-            return "Type to search  ·  Arrows select  ·  ⌘← ⌘→ or scroll to turn pages  ·  ↩ opens"
+            return String(localized: "Type to search  ·  Arrows select  ·  ⌘← ⌘→ or scroll to turn pages  ·  ↩ opens")
         }
-        return "Type to search  ·  Arrows select  ·  ↩ opens  ·  Drag an app onto another to make a folder"
+        return String(localized: "Type to search  ·  Arrows select  ·  ↩ opens  ·  Drag an app onto another to make a folder")
     }
 }
 
@@ -748,8 +748,8 @@ private struct LaunchpadPageArrow: View {
         .buttonStyle(.plain)
         .opacity(hovering || highlighted ? 1 : 0.6)
         .onHover { hovering = $0 }
-        .help(direction < 0 ? "Previous page" : "Next page")
-        .accessibilityLabel(direction < 0 ? "Previous page" : "Next page")
+        .help(direction < 0 ? String(localized: "Previous page") : String(localized: "Next page"))
+        .accessibilityLabel(direction < 0 ? String(localized: "Previous page") : String(localized: "Next page"))
     }
 }
 

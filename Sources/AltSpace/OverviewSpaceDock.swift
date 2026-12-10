@@ -170,7 +170,7 @@ struct OverviewSpaceDock: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel(hidden.count == 1 ? "1 more window" : "\(hidden.count) more windows")
+        .accessibilityLabel(String(localized: "\(hidden.count) more windows"))
     }
 
     private func arrangeButton(metrics: OverviewDockMetrics, count: Int) -> some View {
@@ -179,8 +179,8 @@ struct OverviewSpaceDock: View {
                                                             windowCount: count)
         let open = ui.arranging == space.id
         let pending = placement.pendingLayout(for: space.id)
-        let tip = reason ?? pending.map { "\($0.title) on open · click to change" }
-            ?? (isCurrent ? "Arrange windows" : "Arrange \(name)’s windows")
+        let tip = reason ?? pending.map { String(localized: "\($0.title) on open · click to change") }
+            ?? (isCurrent ? String(localized: "Arrange windows") : String(localized: "Arrange \(name)’s windows"))
         // Opens the sheet even when arranging is unavailable: it says why, and offers the fix.
         return Button {
             ui.toggleArrange(space, windows: windows)
@@ -212,7 +212,8 @@ struct OverviewSpaceDock: View {
         .zIndex(arrangeHovered ? 1 : 0)
         .animation(style.motion.ease(0.12), value: arrangeHovered)
         .accessibilityLabel("Arrange \(name)")
-        .accessibilityHint(reason ?? (pending.map { "\($0.title) applies when \(name) opens" } ?? "Opens the Arrange sheet for this desktop's windows"))
+        .accessibilityHint(reason ?? (pending.map { String(localized: "\($0.title) applies when \(name) opens") }
+                                      ?? String(localized: "Opens the Arrange sheet for this desktop's windows")))
     }
 }
 

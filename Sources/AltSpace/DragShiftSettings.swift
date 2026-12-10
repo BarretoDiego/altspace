@@ -9,10 +9,10 @@ enum DragShiftMouseButton: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .none: return "No click needed"
-        case .left: return "Left button"
-        case .right: return "Right button"
-        case .either: return "Either button"
+        case .none: return String(localized: "No click needed")
+        case .left: return String(localized: "Left button")
+        case .right: return String(localized: "Right button")
+        case .either: return String(localized: "Either button")
         }
     }
 }
@@ -108,10 +108,10 @@ final class DragShiftSettings: ObservableObject {
         guard modifiers != 0 else { return [] }
         let snap = SnapShortcutStore.shared.registrable
             .filter { $0.carbonFlags == modifiers }
-            .compactMap { item in item.keyCode.map { SnapKeys.display(keyCode: $0, carbonFlags: item.carbonFlags) + " " + item.action.title } }
+            .compactMap { item in item.keyCode.map { SnapKeys.display(keyCode: $0, carbonFlags: item.carbonFlags) + " " + loc(item.action.title) } }
         let own = ShortcutStore.shared.items
             .filter { $0.enabled && $0.carbonFlags == modifiers }
-            .map { SnapKeys.display(keyCode: $0.keyCode, carbonFlags: $0.carbonFlags) + " " + $0.title }
+            .map { SnapKeys.display(keyCode: $0.keyCode, carbonFlags: $0.carbonFlags) + " " + loc($0.title) }
         return snap + own
     }
 }
@@ -150,7 +150,10 @@ enum DragShiftImport {
             var result = current
             if let (mods, hasKey) = modifiers(prefs["\(name)_keyboardShortcut"]), mods != 0 {
                 result.modifiers = mods
-                if hasKey { notes.append("\(name) shortcut key (only its modifiers are used)") }
+                if hasKey {
+                    notes.append(name == "Move" ? String(localized: "Move shortcut key (only its modifiers are used)")
+                                                : String(localized: "Resize shortcut key (only its modifiers are used)"))
+                }
             }
             let keyboard = ForeignPreferences.optionalBool(prefs["\(name)_keyboardEnabled"]) ?? true
             let mouse = ForeignPreferences.optionalBool(prefs["\(name)_mouseEnabled"]) ?? false
@@ -174,14 +177,18 @@ enum DragShiftImport {
     @discardableResult
     static func run() -> String {
         guard let prefs = ForeignPreferences.read(WindowModules.swiftShiftBundleID) else {
-            return "Swift Shift preferences not found."
+            return String(localized: "Swift Shift preferences not found.")
         }
         var settings = DragShiftSettings.shared.data
         let notes = parse(prefs, into: &settings)
         DragShiftSettings.shared.data = settings
-        var text = "Imported Swift Shift: move \(settings.move.display), resize \(settings.resize.display), "
-            + "\(settings.ignoredApps.count) ignored app\(settings.ignoredApps.count == 1 ? "" : "s")."
-        if !notes.isEmpty { text += " Not supported here: " + notes.joined(separator: ", ") + "." }
+        let move = settings.move.display, resize = settings.resize.display
+        let ignored = String(localized: "\(settings.ignoredApps.count) ignored apps")
+        var text = String(localized: "Imported Swift Shift: move \(move), resize \(resize), \(ignored).")
+        if !notes.isEmpty {
+            let list = notes.joined(separator: ", ")
+            text += " " + String(localized: "Not supported here: \(list).")
+        }
         return text
     }
 }

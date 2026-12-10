@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Picks focus-test candidates: one window per non-current Space whose app is a real
 // (.regular) app. The lead's tools/verify-focus.swift picked any window and failed when
 // the only window belonged to a background/accessory app, which never becomes frontmost.

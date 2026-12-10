@@ -302,7 +302,7 @@ struct MissionControlView: View {
             .onTapGesture {
                 if goes, let shown { actions.open(shown.ref) } else { actions.close() }
             }
-            .help(goes ? "Go to “\(shown?.name ?? "")”" : "")
+            .help(goes ? String(localized: "Go to “\(shown?.name ?? "")”") : "")  // l10n-ignore
             .accessibilityHidden(true)
     }
 
@@ -331,7 +331,7 @@ struct MissionControlView: View {
                         shape.fill(style.accent.opacity(0.16))
                         shape.strokeBorder(Color.black.opacity(0.30), lineWidth: 3)
                         shape.strokeBorder(style.accent, lineWidth: 2)
-                        Text(target.title)
+                        Text(loc(target.title))
                             .font(.system(size: max(11, style.type.size(11)), weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
                             .lineLimit(1)
@@ -494,7 +494,8 @@ struct MissionControlView: View {
             return
         }
         guard shownIsCurrent else {
-            state.say("Open “\(shown?.name ?? "that Space")” to rearrange its windows.")
+            let name = shown?.name ?? String(localized: "that Space")
+            state.say(String(localized: "Open “\(name)” to rearrange its windows."))
             return
         }
         let target = drag.target?.rect ?? SnapGeometry.keepInside(drag.freeFrame, content.snapVisible)
@@ -536,7 +537,7 @@ struct MissionControlView: View {
         let text: String? = {
             switch drag.slot {
             case .space(let id): return SpacesModelLookup.name(id, in: content, state: state).map { "→ \($0)" }
-            case .add: return "+ New Space"
+            case .add: return String(localized: "+ New Space")
             case nil: return nil
             }
         }()
@@ -559,12 +560,12 @@ struct MissionControlView: View {
             Image(systemName: "macwindow.badge.plus")
                 .font(.system(size: style.type.size(30), weight: .light))
                 .foregroundStyle(style.tertiaryText)
-            Text(shown.map { "No windows on “\($0.name)”" } ?? "No windows")
+            Text(shown.map { String(localized: "No windows on “\($0.name)”") } ?? String(localized: "No windows"))
                 .font(style.type.title)
                 .foregroundStyle(style.secondaryText)
             Text(isPreviewing && !shownIsCurrent
-                 ? "Click here to go to this Space, or drop a window on its tile above."
-                 : "Drag a window here from another Space’s tile, or drop one on a Space above.")
+                 ? String(localized: "Click here to go to this Space, or drop a window on its tile above.")
+                 : String(localized: "Drag a window here from another Space’s tile, or drop one on a Space above."))
                 .font(style.type.body)
                 .foregroundStyle(style.tertiaryText)
                 .multilineTextAlignment(.center)
@@ -588,7 +589,7 @@ struct MissionControlView: View {
                 .font(style.type.label)
                 .foregroundStyle(style.primaryText)
                 .lineLimit(1)
-            Text("· \(count) \(count == 1 ? "window" : "windows")")
+            Text(verbatim: "· " + String(localized: "\(count) windows"))
                 .font(style.type.caption)
                 .foregroundStyle(style.secondaryText)
             if isPreviewing && !shownIsCurrent {
@@ -701,7 +702,7 @@ struct MissionControlView: View {
             ForEach(hints, id: \.0) { keys, text in
                 HStack(spacing: 6) {
                     KeyCap(text: keys)
-                    Text(text)
+                    Text(loc(text))
                         .font(style.type.caption)
                         .foregroundStyle(style.secondaryText)
                 }
@@ -712,12 +713,13 @@ struct MissionControlView: View {
     private var summary: String {
         let spaces = content.spaces.count
         let windows = shown?.windows.count ?? 0
-        let spaceText = spaces == 1 ? "1 Space" : "\(spaces) Spaces"
-        let windowText = windows == 1 ? "1 window" : "\(windows) windows"
+        let spaceText = String(localized: "\(spaces) Spaces")
+        let windowText = String(localized: "\(windows) windows")
+        let name = shown?.name ?? ""
         if isPreviewing && !shownIsCurrent {
-            return "Previewing “\(shown?.name ?? "")” · \(windowText) — click it or press ↵ to go there"
+            return String(localized: "Previewing “\(name)” · \(windowText) — click it or press ↵ to go there")
         }
-        return "\(spaceText) on this display · \(windowText) on “\(shown?.name ?? "")”"
+        return String(localized: "\(spaceText) on this display · \(windowText) on “\(name)”")
     }
 
     private func dragIcon(_ drag: MissionControlWindowDrag) -> String {
@@ -733,19 +735,22 @@ struct MissionControlView: View {
     private func dragHint(_ drag: MissionControlWindowDrag) -> String {
         switch drag.slot {
         case .space(let id):
-            let name = SpacesModelLookup.name(id, in: content, state: state) ?? "that Space"
-            return "Drop on “\(name)” to move it there · esc cancels"
+            let name = SpacesModelLookup.name(id, in: content, state: state) ?? String(localized: "that Space")
+            return String(localized: "Drop on “\(name)” to move it there · esc cancels")
         case .add:
-            return "Drop to add a Space and move it there · esc cancels"
+            return String(localized: "Drop to add a Space and move it there · esc cancels")
         case nil:
             break
         }
-        if !drag.inDesk { return "Dropping here does nothing · esc cancels" }
-        if !shownIsCurrent { return "Open “\(shown?.name ?? "this Space")” to rearrange its windows · drop on a Space to move · esc cancels" }
-        if let target = drag.target {
-            return "Release for \(target.title) · \(MissionControlSnap.hint(for: target.layer)) · esc cancels"
+        if !drag.inDesk { return String(localized: "Dropping here does nothing · esc cancels") }
+        if !shownIsCurrent {
+            let name = shown?.name ?? String(localized: "this Space")
+            return String(localized: "Open “\(name)” to rearrange its windows · drop on a Space to move · esc cancels")
         }
-        return "Drop to place · edges snap halves, corners quarters · \(MissionControlSnap.hint(for: .edges)) · esc cancels"
+        if let target = drag.target {
+            return String(localized: "Release for \(loc(target.title)) · \(MissionControlSnap.hint(for: target.layer)) · esc cancels")
+        }
+        return String(localized: "Drop to place · edges snap halves, corners quarters · \(MissionControlSnap.hint(for: .edges)) · esc cancels")
     }
 
     // MARK: - Debug layout log

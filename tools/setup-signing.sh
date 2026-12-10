@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # One-time: creates a stable self-signed code-signing identity so macOS keeps the
 # Accessibility and Screen Recording grants across rebuilds.
 # Needs your macOS password once (Keychain trust prompt).

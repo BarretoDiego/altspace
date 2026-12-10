@@ -22,35 +22,35 @@ enum FeatureModule: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .overview: return "Spaces overview"
-        case .quickSwitch: return "Quick switch"
-        case .missionControl: return "Spaces and windows (Mission Control)"
+        case .overview: return String(localized: "Spaces overview")
+        case .quickSwitch: return String(localized: "Quick switch")
+        case .missionControl: return String(localized: "Spaces and windows (Mission Control)")
         case .launchpad: return "Launchpad"
-        case .switcher: return "App and window switcher"
+        case .switcher: return String(localized: "App and window switcher")
         case .expose: return "Exposé"
-        case .spaceShortcuts: return "Space shortcuts"
-        case .transition: return "Animated Space changes"
-        case .takeover: return "Disable native Mission Control"
+        case .spaceShortcuts: return String(localized: "Space shortcuts")
+        case .transition: return String(localized: "Animated Space changes")
+        case .takeover: return String(localized: "Disable native Mission Control")
         case .snap: return "Snap"
-        case .drag: return "Drag to move and resize"
-        case .environments: return "Environments"
+        case .drag: return String(localized: "Drag to move and resize")
+        case .environments: return String(localized: "Environments")
         }
     }
 
     var detail: String {
         switch self {
-        case .overview: return "Every Space on every monitor, with windows you can drag between them. Replaces Mission Control."
-        case .quickSwitch: return "Type a Space's name to jump to it."
-        case .missionControl: return "Every Space on top and the windows of the Space you pick, with drag between them."
-        case .launchpad: return "Every installed app in a grid, with folders, ordering and search."
-        case .switcher: return "Replaces ⌘Tab and ⌥Tab with app and window switching across Spaces."
-        case .expose: return "This app's windows, this Space's windows or every window, laid out to pick from. Replaces App Exposé."
-        case .spaceShortcuts: return "Next, previous, back, jump to Space 1–10 and send the front window there."
-        case .transition: return "Scroll through the Spaces to the one you picked instead of the hard cut."
-        case .takeover: return "Apple's Mission Control and App Exposé are replaced by AltSpace's whenever they open, and the triggers below are turned off in macOS. Everything is restored exactly when AltSpace quits. With the overview or Exposé module off, that one stays Apple's."
-        case .snap: return "Shortcuts and screen-edge snapping, with a footprint showing where the window lands."
-        case .drag: return "Hold modifiers to move or resize the window under the pointer."
-        case .environments: return "Recognize the connected monitors and apply that setup's Spaces and window layout automatically."
+        case .overview: return String(localized: "Every Space on every monitor, with windows you can drag between them. Replaces Mission Control.")
+        case .quickSwitch: return String(localized: "Type a Space's name to jump to it.")
+        case .missionControl: return String(localized: "Every Space on top and the windows of the Space you pick, with drag between them.")
+        case .launchpad: return String(localized: "Every installed app in a grid, with folders, ordering and search.")
+        case .switcher: return String(localized: "Replaces ⌘Tab and ⌥Tab with app and window switching across Spaces.")
+        case .expose: return String(localized: "This app's windows, this Space's windows or every window, laid out to pick from. Replaces App Exposé.")
+        case .spaceShortcuts: return String(localized: "Next, previous, back, jump to Space 1–10 and send the front window there.")
+        case .transition: return String(localized: "Scroll through the Spaces to the one you picked instead of the hard cut.")
+        case .takeover: return String(localized: "Apple's Mission Control and App Exposé are replaced by AltSpace's whenever they open, and the triggers below are turned off in macOS. Everything is restored exactly when AltSpace quits. With the overview or Exposé module off, that one stays Apple's.")
+        case .snap: return String(localized: "Shortcuts and screen-edge snapping, with a footprint showing where the window lands.")
+        case .drag: return String(localized: "Hold modifiers to move or resize the window under the pointer.")
+        case .environments: return String(localized: "Recognize the connected monitors and apply that setup's Spaces and window layout automatically.")
         }
     }
 

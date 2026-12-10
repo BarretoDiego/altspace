@@ -80,13 +80,13 @@ enum MissionControlSnapshots {
     }
 
     private static let apps: [SampleApp] = [
-        SampleApp(bundle: "com.apple.Safari", name: "Safari", title: "Apple Developer Documentation", tint: .systemBlue),
-        SampleApp(bundle: "com.apple.dt.Xcode", name: "Xcode", title: "MissionControlSurface.swift", tint: .systemIndigo),
-        SampleApp(bundle: "com.apple.Terminal", name: "Terminal", title: "zsh — 120×40", tint: .darkGray),
-        SampleApp(bundle: "com.apple.Notes", name: "Notes", title: "Release checklist", tint: .systemYellow),
-        SampleApp(bundle: "com.apple.mail", name: "Mail", title: "Inbox — 3 unread", tint: .systemTeal),
-        SampleApp(bundle: "com.apple.finder", name: "Finder", title: "Downloads", tint: .systemGray),
-        SampleApp(bundle: "com.apple.Music", name: "Music", title: "Recently Added", tint: .systemPink),
+        SampleApp(bundle: "com.apple.Safari", name: "Safari", title: "Apple Developer Documentation", tint: .systemBlue),  // l10n-ignore
+        SampleApp(bundle: "com.apple.dt.Xcode", name: "Xcode", title: "MissionControlSurface.swift", tint: .systemIndigo),  // l10n-ignore
+        SampleApp(bundle: "com.apple.Terminal", name: "Terminal", title: "zsh — 120×40", tint: .darkGray),  // l10n-ignore
+        SampleApp(bundle: "com.apple.Notes", name: "Notes", title: "Release checklist", tint: .systemYellow),  // l10n-ignore
+        SampleApp(bundle: "com.apple.mail", name: "Mail", title: "Inbox — 3 unread", tint: .systemTeal),  // l10n-ignore
+        SampleApp(bundle: "com.apple.finder", name: "Finder", title: "Downloads", tint: .systemGray),  // l10n-ignore
+        SampleApp(bundle: "com.apple.Music", name: "Music", title: "Recently Added", tint: .systemPink),  // l10n-ignore
     ]
 
     /// A running app's pid gives the ghost tiles a real icon; when that app is not running, any

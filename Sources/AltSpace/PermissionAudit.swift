@@ -7,6 +7,9 @@ import CoreGraphics
 /// Checks each macOS capability that matters to AltSpace — and then proves it works,
 /// because a TCC switch can read as granted while the window server still refuses.
 /// Also pins the app's signing identity, which is what makes a grant survive a relaunch.
+///
+/// `title`, `detail` and `proof` stay in English here (the `--permission-audit` output prints
+/// them); Settings and the setup guide show them through `loc(_:)`.
 struct Capability: Identifiable {
     enum Level: String { case granted = "granted", missing = "missing", unknown = "unknown" }
     let id: String

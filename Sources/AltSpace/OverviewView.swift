@@ -377,7 +377,7 @@ struct OverviewView: View {
     private func hint(keys: String, text: String) -> some View {
         HStack(spacing: 6) {
             KeyCap(text: keys)
-            Text(text)
+            Text(loc(text))
                 .font(style.type.caption)
                 .foregroundStyle(style.tertiaryText)
         }
@@ -457,7 +457,7 @@ struct OverviewView: View {
         if let displayUUID, let display = model.displays.first(where: { $0.uuid == displayUUID }) {
             return label(forDisplay: displayUUID, name: display.name)
         }
-        return model.displays.count == 1 ? "1 display" : "\(model.displays.count) displays"
+        return String(localized: "\(model.displays.count) displays")
     }
 
     /// "Display 2 · LF27T35", numbered by the global display order, not by this panel's groups.
@@ -465,7 +465,7 @@ struct OverviewView: View {
         guard let index = model.displays.firstIndex(where: { $0.uuid == uuid }) else {
             return Design.cleanDisplayName(name)
         }
-        return "Display \(index + 1) · \(Design.cleanDisplayName(name))"
+        return String(localized: "Display \(index + 1) · \(Design.cleanDisplayName(name))")
     }
 
     private func displayAspect(_ uuid: String) -> CGFloat {
@@ -476,9 +476,9 @@ struct OverviewView: View {
     private var summary: String {
         let spaces = localSpaces
         let windows = spaces.reduce(0) { $0 + model.cardWindows(for: $1).count }
-        let spaceText = spaces.count == 1 ? "1 Space" : "\(spaces.count) Spaces"
-        let windowText = windows == 1 ? "1 window" : "\(windows) windows"
-        return displayUUID == nil ? "\(spaceText) · \(windowText)" : "\(spaceText) · \(windowText) on this display"
+        let spaceText = String(localized: "\(spaces.count) Spaces")
+        let windowText = String(localized: "\(windows) windows")
+        return displayUUID == nil ? "\(spaceText) · \(windowText)" : String(localized: "\(spaceText) · \(windowText) on this display")
     }
 
     private var emptySearch: some View {
@@ -489,7 +489,8 @@ struct OverviewView: View {
                     .font(.system(size: style.type.size(20), weight: .medium))
                     .foregroundStyle(style.tertiaryText)
             }
-            Text(model.filter.isEmpty ? "No Spaces on this display" : "No Space here matches “\(model.filter)”")
+            Text(model.filter.isEmpty ? String(localized: "No Spaces on this display")
+                                      : String(localized: "No Space here matches “\(model.filter)”"))
                 .font(style.type.title)
                 .foregroundStyle(style.primaryText)
             Text(elsewhereHint)
@@ -510,9 +511,9 @@ struct OverviewView: View {
         let others = model.visibleSpaces.filter { $0.displayUUID != displayUUID }
         guard displayUUID != nil, let first = others.first,
               let display = model.displays.first(where: { $0.uuid == first.displayUUID })
-        else { return "Try a Space name, an app or part of a window title." }
-        let count = others.count == 1 ? "1 match" : "\(others.count) matches"
-        return "\(count) on \(label(forDisplay: display.uuid, name: display.name)) — Return opens it."
+        else { return String(localized: "Try a Space name, an app or part of a window title.") }
+        let count = String(localized: "\(others.count) matches")
+        return String(localized: "\(count) on \(label(forDisplay: display.uuid, name: display.name)) — Return opens it.")
     }
 
     private func chunk(_ spaces: [SpaceRef], size: Int) -> [[SpaceRef]] {

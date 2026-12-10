@@ -26,7 +26,7 @@ final class EnvironmentMenu: NSObject {
     /// "Environments ▸" with: a pending question (if any), one row per environment (✓ active,
     /// match badge), Save current setup…, Update “active” from current, Settings….
     func makeItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Environments", action: nil, keyEquivalent: "")
+        let root = NSMenuItem(title: String(localized: "Environments"), action: nil, keyEquivalent: "")
         root.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: nil)
         root.submenu = makeMenu()
         return root
@@ -45,7 +45,7 @@ final class EnvironmentMenu: NSObject {
             item.target = self
             item.image = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)
             menu.addItem(item)
-            let dismiss = NSMenuItem(title: "Not now", action: #selector(dismissSuggestion), keyEquivalent: "")
+            let dismiss = NSMenuItem(title: String(localized: "Not now"), action: #selector(dismissSuggestion), keyEquivalent: "")
             dismiss.target = self
             dismiss.indentationLevel = 1
             menu.addItem(dismiss)
@@ -54,13 +54,13 @@ final class EnvironmentMenu: NSObject {
 
         let environments = manager.environments
         if !manager.isRunning {
-            let off = NSMenuItem(title: "Environments are turned off", action: nil, keyEquivalent: "")
+            let off = NSMenuItem(title: String(localized: "Environments are turned off"), action: nil, keyEquivalent: "")
             off.isEnabled = false
-            off.toolTip = "Turn Environments on in Settings to apply a setup automatically."
+            off.toolTip = String(localized: "Turn Environments on in Settings to apply a setup automatically.")
             menu.addItem(off)
         }
         if environments.isEmpty, manager.isRunning {
-            let none = NSMenuItem(title: "No environments yet", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: String(localized: "No environments yet"), action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         }
@@ -71,29 +71,29 @@ final class EnvironmentMenu: NSObject {
             item.representedObject = environment.id
             item.image = NSImage(systemSymbolName: environment.icon, accessibilityDescription: nil)
             item.state = manager.activeEnvironmentID == environment.id ? .on : .off
-            let badge = quality == .none ? "not connected" : quality.shortLabel.lowercased()
+            let badge = quality == .none ? String(localized: "not connected") : quality.shortLabel.lowercased()
             item.attributedTitle = Self.titled(environment.name, detail: badge)
-            item.toolTip = "Apply “\(environment.name)” — \(quality.label)"
+            item.toolTip = String(localized: "Apply “\(environment.name)” — \(quality.label)")
             item.isEnabled = manager.applyingID == nil
             menu.addItem(item)
         }
 
         menu.addItem(.separator())
-        let save = NSMenuItem(title: "Save Current Setup as Environment…", action: #selector(saveCurrent), keyEquivalent: "")
+        let save = NSMenuItem(title: String(localized: "Save Current Setup as Environment…"), action: #selector(saveCurrent), keyEquivalent: "")
         save.target = self
         menu.addItem(save)
         if let active = manager.activeEnvironmentID.flatMap({ manager.environment($0) }) {
-            let update = NSMenuItem(title: "Update “\(active.name)” from Current", action: #selector(updateActive), keyEquivalent: "")
+            let update = NSMenuItem(title: String(localized: "Update “\(active.name)” from Current"), action: #selector(updateActive), keyEquivalent: "")
             update.target = self
             update.representedObject = active.id
             menu.addItem(update)
         }
         if manager.pendingCount > 0 {
-            let pending = NSMenuItem(title: "\(manager.pendingCount) window(s) placed when you visit their Space", action: nil, keyEquivalent: "")
+            let pending = NSMenuItem(title: String(localized: "\(manager.pendingCount) windows placed when you visit their Space"), action: nil, keyEquivalent: "")
             pending.isEnabled = false
             menu.addItem(pending)
         }
-        let settings = NSMenuItem(title: "Environments Settings…", action: #selector(openSettings), keyEquivalent: "")
+        let settings = NSMenuItem(title: String(localized: "Environments Settings…"), action: #selector(openSettings), keyEquivalent: "")
         settings.target = self
         menu.addItem(settings)
         return menu
@@ -125,13 +125,13 @@ final class EnvironmentMenu: NSObject {
 
     @objc private func saveCurrent() {
         let alert = NSAlert()
-        alert.messageText = "Save this setup as an environment"
-        alert.informativeText = "Monitors, Spaces (names, icons, colours) and where every window is are saved. You can choose apps to launch and rules in Settings."
+        alert.messageText = String(localized: "Save this setup as an environment")
+        alert.informativeText = String(localized: "Monitors, Spaces (names, icons, colours) and where every window is are saved. You can choose apps to launch and rules in Settings.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "Casa, Trabalho…"
+        field.placeholderString = String(localized: "Home, Work…")
         alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Save"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -157,7 +157,7 @@ enum EnvironmentLinks {
             }
             manager.apply(id: environment.id, trigger: .manual("url"))
         case "save":
-            manager.saveCurrentAsNew(name: argument.isEmpty ? "Environment" : argument)
+            manager.saveCurrentAsNew(name: argument.isEmpty ? String(localized: "Environment") : argument)
         case "update":
             guard let environment = manager.environment(named: argument) else { return false }
             manager.updateFromCurrent(id: environment.id)

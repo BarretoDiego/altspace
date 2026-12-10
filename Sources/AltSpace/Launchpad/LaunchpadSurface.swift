@@ -221,9 +221,10 @@ final class LaunchpadSurface {
     /// The SwiftUI search field's AppKit text field, found by its placeholder.
     private func searchField() -> NSTextField? {
         func find(_ view: NSView) -> NSTextField? {
+            let placeholders: Set<String> = ["Search apps", String(localized: "Search apps")]
             if let field = view as? NSTextField, field.isEditable,
-               field.placeholderString == "Search apps"
-                || field.placeholderAttributedString?.string == "Search apps" {
+               placeholders.contains(field.placeholderString ?? "")
+                || placeholders.contains(field.placeholderAttributedString?.string ?? "") {
                 return field
             }
             for subview in view.subviews {

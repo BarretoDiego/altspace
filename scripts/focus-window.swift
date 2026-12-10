@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Focuses one window through the app's own altspace:// URL and proves the two things the
 // user cares about: the display lands on the window's Space and that app becomes frontmost.
 // It can reset the display to a known Space first, so "the display changed" is a real
