@@ -1,0 +1,20 @@
+AltSpace
+Copyright (C) 2026 AltSpace contributors
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. See the LICENSE file.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+ADDITIONAL TERM (GNU GPL v3, section 7(b) — preservation of author attributions)
+
+Any work that copies, modifies or is based on AltSpace, in whole or in part, must preserve this
+NOTICE file and must credit AltSpace as its basis in a place where users will reasonably see it:
+in the project's README and, for applications with a user interface, in an "About"/"Credits"
+screen or the equivalent, with the text:
+
+    Based on AltSpace (https://github.com/<owner>/altspace), licensed under GPL-3.0-or-later.
+
+Third-party notices for work AltSpace builds on are listed in CREDITS.md and must also be kept.

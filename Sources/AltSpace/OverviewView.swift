@@ -2,6 +2,8 @@ import SwiftUI
 import AppKit
 import ApplicationServices
 
+/// The Spaces overview. `Panels` puts one of these on every display, each showing only that
+/// display's Spaces, sized to that screen. Keyboard handling lives in `OverviewKeyboard`.
 struct OverviewView: View {
     /// When set, this panel draws only the Spaces of that display (one panel per screen).
     var displayUUID: String? = nil
@@ -9,20 +11,27 @@ struct OverviewView: View {
 
     @ObservedObject private var model = SpacesModel.shared
     @ObservedObject private var store = Store.shared
+    @ObservedObject private var presentation = OverviewPresentation.shared
     @FocusState private var filterFocused: Bool
     @State private var renaming: String?
-    @State private var appeared = false
-    @Environment(\.colorScheme) private var scheme
+    /// Cards keep their identity across rows, so adding/removing a Space reflows smoothly.
+    @Namespace private var lifecycleGrid
+    /// Read once per open: these are system calls, not something to repeat on every render.
+    @State private var needsAccessibility = !AXIsProcessTrusted()
+    @State private var needsScreen = !CGPreflightScreenCaptureAccess()
+    /// Theme tokens for this panel's screen (`Panels` scopes the root to `.overview` + screen).
+    @SurfaceTokens(.overview) private var style
+
     var body: some View {
         Group {
             if nativeMode {
                 NativeModeView(
                     spaces: localSpaces,
-                    windows: { model.windows(on: $0) },
+                    windows: { model.cardWindows(for: $0) },
                     name: { store.name(for: $0) },
                     color: { store.color(for: $0) },
                     symbol: { store.symbol(for: $0) },
-                    currentID: model.currentSpace?.id,
+                    currentID: currentIDOnThisDisplay,
                     selection: localSelection,
                     onSelect: { local in
                         guard localSpaces.indices.contains(local) else { return }
@@ -32,44 +41,56 @@ struct OverviewView: View {
                     onCommit: { switchToSelected() },
                     canvas: { model.canvas(for: $0) }
                 )
-                .onAppear { model.prefetchThumbnails() }
             } else {
                 gridBody
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(presentation.isShown ? 1 : 0)
+        .scaleEffect(presentation.isShown ? 1 : style.motion.scale(0.975))
+        .onAppear {
+            presentation.appeared(display: displayUUID ?? "all")
+            OverviewSpaceControls.installKeyMonitorIfNeeded()
+            if let displayUUID, nativeMode { OverviewGrid.columns[displayUUID] = max(1, localSpaces.count) }
+        }
+        .onChange(of: model.filter) { _, _ in
+            // Spotlight-like: the most relevant match is selected as you type.
+            model.selection = model.bestVisibleIndex()
+        }
     }
+
+    // MARK: - Grid
 
     private var gridBody: some View {
         ZStack {
-            PanelSurface(accent: store.color(for: model.currentSpace ?? placeholderSpace))
+            PanelSurface(style: style, accent: thisDisplayColor)
+            SpaceLifecycleVeil(style: style)
+            // A click on empty space closes, like clicking the desktop in Mission Control.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { Panels.shared.dismissOverview() }
 
             VStack(spacing: 0) {
                 header
-                Hairline()
-                if showPermissionNotice {
-                    PermissionBanner(needsAccessibility: !AXIsProcessTrusted(), needsScreen: !CGPreflightScreenCaptureAccess()) {
-                        if !AXIsProcessTrusted() { Permissions.shared.requestAccessibility() }
-                        if !CGPreflightScreenCaptureAccess() { Permissions.shared.requestScreenRecording() }
+                ThemedHairline(style: style)
+                if needsAccessibility || needsScreen || forceBanner {
+                    PermissionBanner(needsAccessibility: needsAccessibility, needsScreen: needsScreen) {
+                        if needsAccessibility { Permissions.shared.requestAccessibility() }
+                        if needsScreen { Permissions.shared.requestScreenRecording() }
                     }
-                    .padding(.horizontal, Design.inset)
+                    .padding(.horizontal, style.inset)
                     .padding(.top, 14)
                 }
                 content
                 footer
             }
+            // The notch / menu-bar inset is applied explicitly from the theme's screen (below),
+            // so it is never counted twice when the host also reports a safe area.
+            .ignoresSafeArea()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .opacity(appeared ? 1 : 0)
-        .scaleEffect(appeared ? 1 : 0.985)
-        .animation(.easeOut(duration: 0.22), value: appeared)
         .onAppear {
-            model.filter = ""
-            model.selection = 0
-            model.refresh()
-            model.prefetchThumbnails()
-            withAnimation(.easeOut(duration: 0.22)) { appeared = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { filterFocused = true }
+            DispatchQueue.main.async { if isKeyDisplay { filterFocused = true } }
         }
     }
 
@@ -79,28 +100,30 @@ struct OverviewView: View {
         ZStack {
             HStack(spacing: 8) {
                 Text("Spaces")
-                    .font(Design.Typeface.display)
-                    .foregroundStyle(.primary)
+                    .font(style.type.display)
+                    .foregroundStyle(style.primaryText)
                 Spacer()
-                currentDisplayChip
+                displayChip
             }
-
             searchField
         }
-        .padding(.horizontal, Design.inset)
-        .frame(height: 76)
+        .legible(style)
+        .padding(.horizontal, style.inset)
+        .frame(height: max(64, style.type.size(22) + 38))
+        // Below the camera housing on a notched display.
+        .padding(.top, style.screen.safeArea.top)
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.primary.opacity(filterFocused ? 0.7 : 0.45))
+                .font(.system(size: style.type.size(12), weight: .semibold))
+                .foregroundStyle(filterFocused ? style.secondaryText : style.tertiaryText)
 
-            TextField("Search Spaces, apps or window titles", text: $model.filter)
+            TextField("Type to filter Spaces, apps or windows", text: $model.filter)
                 .textFieldStyle(.plain)
-                .font(Design.Typeface.body)
-                .tint(Color.accentColor)
+                .font(style.type.body)
+                .foregroundStyle(style.primaryText)
                 .focused($filterFocused)
                 .onSubmit { switchToSelected() }
 
@@ -109,45 +132,42 @@ struct OverviewView: View {
                     model.filter = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary.opacity(0.4))
+                        .font(.system(size: style.type.size(12)))
+                        .foregroundStyle(style.tertiaryText)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 12)
-        .frame(width: 360, height: 34)
+        .frame(width: (380 * max(1, style.type.scale)).rounded(), height: max(32, style.type.size(13) + 19))
         .background(
-            RoundedRectangle(cornerRadius: Design.controlRadius, style: .continuous)
-                .fill(Color.primary.opacity(scheme == .dark ? 0.07 : 0.055))
+            RoundedRectangle(cornerRadius: style.controlRadius, style: .continuous)
+                .fill(style.controlFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: Design.controlRadius, style: .continuous)
-                .strokeBorder(filterFocused ? Color.accentColor.opacity(0.75) : Color.primary.opacity(0.09),
-                              lineWidth: 1)
+            RoundedRectangle(cornerRadius: style.controlRadius, style: .continuous)
+                .strokeBorder(filterFocused ? style.accent.opacity(0.75) : style.hairline,
+                              lineWidth: max(1, style.borderWidth))
         )
-        .animation(.easeOut(duration: 0.15), value: filterFocused)
+        .animation(style.motion.ease(0.15), value: filterFocused)
     }
 
-    @ViewBuilder
-    private var currentDisplayChip: some View {
-        if let display = currentDisplay {
-            HStack(spacing: 7) {
-                Image(systemName: "display")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.45))
-                Text(displayLabel(for: display))
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.58))
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(
-                Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.05 : 0.04))
-            )
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+    /// Names the display this panel is on, numbered in Mission Control's display order.
+    private var displayChip: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "display")
+                .font(.system(size: style.type.size(10), weight: .medium))
+                .foregroundStyle(style.tertiaryText)
+            Text(displayLabel)
+                .font(style.type.label)
+                .foregroundStyle(style.secondaryText)
+                .lineLimit(1)
         }
+        .padding(.horizontal, 10)
+        .frame(height: max(26, style.type.size(11) + 14))
+        .background(Capsule().fill(style.controlFill))
+        .overlay(Capsule().strokeBorder(style.hairline, lineWidth: 1))
     }
 
     // MARK: - Content
@@ -155,30 +175,39 @@ struct OverviewView: View {
     private var content: some View {
         GeometryReader { geo in
             let groups = groupedDisplays
-            let layout = CardLayout(counts: groups.map(\.spaces.count),
-                                    usableWidth: geo.size.width - Design.inset * 2)
+            let padding = style.spacing(28)
+            let available = CGSize(width: geo.size.width - style.inset * 2,
+                                   height: geo.size.height - padding * 2 - CGFloat(groups.count - 1) * 44
+                                       - (groups.count > 1 ? CGFloat(groups.count) * 30 : 0))
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: Design.sectionGap) {
+                    VStack(spacing: style.sectionGap) {
                         if groups.isEmpty {
                             emptySearch
                         } else {
-                            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                                section(group, index: index, layout: layout)
+                            ForEach(groups) { group in
+                                section(group, available: available, showHeader: groups.count > 1)
                             }
                         }
                     }
-                    .padding(.horizontal, Design.inset)
-                    .padding(.vertical, 26)
+                    .padding(.horizontal, style.inset)
+                    .padding(.vertical, padding)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: geo.size.height, alignment: .top)
+                    // Empty space inside the scroll view still counts as "outside the windows":
+                    // clicking it closes the overview, like clicking the desktop in Mission Control.
+                    .background(
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { Panels.shared.dismissOverview() }
+                    )
+                    .frame(minHeight: geo.size.height, alignment: groups.count == 1 ? .center : .top)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: model.selection) { _, newValue in
                     let visible = model.visibleSpaces
                     guard visible.indices.contains(newValue) else { return }
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(style.motion.ease(0.18)) {
                         proxy.scrollTo(visible[newValue].id, anchor: nil)
                     }
                 }
@@ -186,71 +215,83 @@ struct OverviewView: View {
         }
     }
 
-    private func section(_ group: DisplayGroup, index: Int, layout: CardLayout) -> some View {
-        let columns = layout.columns.indices.contains(index) ? layout.columns[index] : 1
-        let rows = chunk(group.spaces, size: max(1, columns))
+    private func section(_ group: DisplayGroup, available: CGSize, showHeader: Bool) -> some View {
+        let aspect = displayAspect(group.id)
+        // The "+" tile takes a cell of its own, so the layout counts it.
+        let showsAdd = OverviewSpaceControls.showsAddTile(filter: model.filter)
+        let layout = OverviewGridLayout(count: group.spaces.count + (showsAdd ? 1 : 0), available: available,
+                                        aspect: aspect, labelHeight: SpaceCard.labelHeight,
+                                        gap: style.gap, rowGap: style.rowGap,
+                                        cardWidthRange: style.cardWidthRange)
+        OverviewGrid.columns[group.id] = layout.columns
+        let rows = chunk(group.spaces, size: layout.columns)
+        let cell = CGSize(width: layout.cardWidth, height: layout.cardWidth / aspect + SpaceCard.labelHeight)
+        let selectedID = model.visibleSpaces[safe: model.selection]?.id
+        let tileOnOwnRow = showsAdd && group.spaces.count % layout.columns == 0
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Image(systemName: "display")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.primary.opacity(0.42))
-                Text("Display \(index + 1)")
-                    .font(Design.Typeface.caps)
-                    .kerning(0.7)
-                    .foregroundStyle(.primary.opacity(0.70))
-                Text("·")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.30))
-                Text(Design.cleanDisplayName(group.name))
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.58))
-                Spacer(minLength: 12)
-                Text(group.spaces.count == 1 ? "1 Space" : "\(group.spaces.count) Spaces")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.48))
+        return VStack(alignment: .leading, spacing: 12) {
+            if showHeader {
+                HStack(spacing: 8) {
+                    Image(systemName: "display")
+                        .font(.system(size: style.type.size(9), weight: .semibold))
+                        .foregroundStyle(style.tertiaryText)
+                    Text(label(forDisplay: group.id, name: group.name))
+                        .font(style.type.caps)
+                        .foregroundStyle(style.secondaryText)
+                    Spacer(minLength: 12)
+                }
+                .legible(style)
             }
-            .padding(.horizontal, 2)
-            .padding(.bottom, 9)
-            .overlay(alignment: .bottom) { Hairline() }
-
-            VStack(spacing: Design.rowGap) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: Design.gap) {
+            VStack(spacing: style.rowGap) {
+                ForEach(rows, id: \.first?.id) { row in
+                    HStack(spacing: style.gap) {
                         ForEach(row) { space in
-                            card(for: space)
+                            card(for: space, aspect: aspect)
                                 .frame(width: layout.cardWidth,
-                                       height: layout.cardWidth / Design.cardAspect)
+                                       height: layout.cardWidth / aspect + SpaceCard.labelHeight)
+                                .modifier(SpaceCardLifecycle(space: space, isSelected: space.id == selectedID,
+                                                             size: cell, namespace: lifecycleGrid))
+                        }
+                        if showsAdd, !tileOnOwnRow, row.last?.id == group.spaces.last?.id {
+                            AddSpaceTile(displayUUID: group.id, spaceCount: group.spaces.count,
+                                         size: cell, namespace: lifecycleGrid)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
+                if tileOnOwnRow {
+                    AddSpaceTile(displayUUID: group.id, spaceCount: group.spaces.count,
+                                 size: cell, namespace: lifecycleGrid)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
             }
-            .padding(.top, 4)
         }
     }
 
-    private func card(for space: SpaceRef) -> some View {
+    private func card(for space: SpaceRef, aspect: CGFloat) -> some View {
         let index = model.visibleSpaces.firstIndex(of: space)
         return SpaceCard(
             space: space,
-            isCurrent: space.id == model.currentSpace?.id,
+            isCurrent: space.id == currentID(on: space.displayUUID),
             isSelected: index == model.selection,
             windows: cardWindows(for: space),
             name: store.name(for: space),
             color: store.color(for: space),
             symbol: store.symbol(for: space),
             canvas: model.canvas(for: space),
+            aspect: aspect,
+            isRenaming: renaming == space.key,
             renaming: $renaming
         )
+        .equatable()
         .id(space.id)
-        .onTapGesture { model.switchTo(space) }
-        .onHover { inside in
-            if inside, let index { model.selection = index }
+        // Dragging a card onto another swaps their contents; dragging a window thumbnail is
+        // handled by the mosaic, which sits above this gesture.
+        .onDrag {
+            OverviewDragPayload.provider(for: OverviewDragPayload.string(for: space))
         }
-        .contextMenu {
-            Button("Switch to this Space") { model.switchTo(space) }
-            Button("Send the front window here") { _ = model.moveFrontWindow(to: space) }
+        .onHover { inside in
+            if inside, let index, model.selection != index { model.selection = index }
         }
     }
 
@@ -258,20 +299,30 @@ struct OverviewView: View {
 
     private var footer: some View {
         VStack(spacing: 0) {
-            Hairline()
+            ThemedHairline(style: style)
             HStack(spacing: 14) {
                 Text(summary)
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.55))
+                    .font(style.type.caption)
+                    .foregroundStyle(style.tertiaryText)
+                    .lineLimit(1)
 
                 Spacer(minLength: 16)
 
-                hint(keys: "⌥Tab", text: "hold to browse")
+                hint(keys: "1…0", text: "jump")
+                hint(keys: "←↑↓→", text: "select")
                 hint(keys: "↵", text: "open")
-                hint(keys: "esc", text: "close")
+                hint(keys: "drag", text: "move window")
+                hint(keys: "esc", text: model.filter.isEmpty ? "close" : "clear")
             }
-            .padding(.horizontal, Design.inset)
-            .frame(height: 44)
+            .legible(style)
+            .padding(.horizontal, style.inset)
+            .frame(height: max(42, style.type.size(10) + 30))
+            .padding(.bottom, style.screen.safeArea.bottom)
+        }
+        // Only as opaque as the worst-case wallpaper needs; invisible on solid themes.
+        .labelPlate(style, in: Rectangle())
+        .overlay(alignment: .top) {
+            OverviewFeedbackChip().offset(y: -46)
         }
     }
 
@@ -279,8 +330,8 @@ struct OverviewView: View {
         HStack(spacing: 6) {
             KeyCap(text: keys)
             Text(text)
-                .font(Design.Typeface.caption)
-                .foregroundStyle(.primary.opacity(0.52))
+                .font(style.type.caption)
+                .foregroundStyle(style.tertiaryText)
         }
     }
 
@@ -293,12 +344,11 @@ struct OverviewView: View {
     }
 
     /// Selection expressed inside this panel's list, so a per-display strip highlights the right card.
+    /// -1 when the selection is on another display.
     private var localSelection: Int {
-        guard displayUUID != nil,
-              model.visibleSpaces.indices.contains(model.selection),
-              let local = localSpaces.firstIndex(of: model.visibleSpaces[model.selection])
-        else { return model.selection }
-        return local
+        let visible = model.visibleSpaces
+        guard visible.indices.contains(model.selection) else { return displayUUID == nil ? model.selection : -1 }
+        return localSpaces.firstIndex(of: visible[model.selection]) ?? -1
     }
 
     /// Spaces of this panel's display (all of them when the panel is not per-display).
@@ -309,12 +359,7 @@ struct OverviewView: View {
 
     private var groupedDisplays: [DisplayGroup] {
         let visible = localSpaces
-        var displays = displayUUID.map { uuid in model.displays.filter { $0.uuid == uuid } } ?? model.displays
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["ALTSPACE_UI_ONE_DISPLAY"] == "1" {
-            displays = Array(displays.prefix(1))
-        }
-        #endif
+        let displays = displayUUID.map { uuid in model.displays.filter { $0.uuid == uuid } } ?? model.displays
         return displays.compactMap { display in
             let spaces = visible.filter { $0.displayUUID == display.uuid }
             guard !spaces.isEmpty else { return nil }
@@ -332,58 +377,94 @@ struct OverviewView: View {
         return model.cardWindows(for: space)
     }
 
-    private var showPermissionNotice: Bool {
+    private var forceBanner: Bool {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["ALTSPACE_UI_BANNER"] == "1" { return true }
+        return ProcessInfo.processInfo.environment["ALTSPACE_UI_BANNER"] == "1"
+        #else
+        return false
         #endif
-        return !CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted()
     }
 
-    private var currentDisplay: DisplaySpaces? {
-        guard let space = model.currentSpace else { return model.displays.first }
-        return model.displays.first { $0.uuid == space.displayUUID } ?? model.displays.first
+    private func currentID(on display: String) -> CGSSpaceID? {
+        model.displays.first { $0.uuid == display }?.currentSpaceID
     }
 
-    private func displayLabel(for display: DisplaySpaces) -> String {
-        guard let index = model.displays.firstIndex(where: { $0.uuid == display.uuid }) else {
-            return Design.cleanDisplayName(display.name)
+    private var currentIDOnThisDisplay: CGSSpaceID? {
+        currentID(on: displayUUID ?? model.currentSpace?.displayUUID ?? "")
+    }
+
+    /// The panel that should own the keyboard focus: the display of the current Space.
+    private var isKeyDisplay: Bool {
+        guard let displayUUID else { return true }
+        return displayUUID == (model.currentSpace?.displayUUID ?? displayUUID)
+    }
+
+    private var thisDisplayColor: Color {
+        let id = currentIDOnThisDisplay
+        if let space = model.spaces.first(where: { $0.id == id }) { return store.color(for: space) }
+        return Store.palette[0]
+    }
+
+    private var displayLabel: String {
+        if let displayUUID, let display = model.displays.first(where: { $0.uuid == displayUUID }) {
+            return label(forDisplay: displayUUID, name: display.name)
         }
-        return "Display \(index + 1) · \(Design.cleanDisplayName(display.name))"
+        return model.displays.count == 1 ? "1 display" : "\(model.displays.count) displays"
+    }
+
+    /// "Display 2 · LF27T35", numbered by the global display order, not by this panel's groups.
+    private func label(forDisplay uuid: String, name: String) -> String {
+        guard let index = model.displays.firstIndex(where: { $0.uuid == uuid }) else {
+            return Design.cleanDisplayName(name)
+        }
+        return "Display \(index + 1) · \(Design.cleanDisplayName(name))"
+    }
+
+    private func displayAspect(_ uuid: String) -> CGFloat {
+        guard let bounds = CGS.shared.displayBounds(uuid: uuid), bounds.height > 0 else { return Design.cardAspect }
+        return min(3.6, max(1.2, bounds.width / bounds.height))
     }
 
     private var summary: String {
-        let spaces = model.spaces.count
-        let windows = model.windows.count
-        let displays = model.displays.count
-        let spaceText = spaces == 1 ? "1 Space" : "\(spaces) Spaces"
+        let spaces = localSpaces
+        let windows = spaces.reduce(0) { $0 + model.cardWindows(for: $1).count }
+        let spaceText = spaces.count == 1 ? "1 Space" : "\(spaces.count) Spaces"
         let windowText = windows == 1 ? "1 window" : "\(windows) windows"
-        let displayText = displays == 1 ? "1 display" : "\(displays) displays"
-        return "\(spaceText) · \(windowText) · \(displayText)"
+        return displayUUID == nil ? "\(spaceText) · \(windowText)" : "\(spaceText) · \(windowText) on this display"
     }
 
     private var emptySearch: some View {
         VStack(spacing: 10) {
             ZStack {
-                Circle().fill(Color.primary.opacity(0.06)).frame(width: 52, height: 52)
+                Circle().fill(style.controlFill).frame(width: style.scaled(52), height: style.scaled(52))
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.42))
+                    .font(.system(size: style.type.size(20), weight: .medium))
+                    .foregroundStyle(style.tertiaryText)
             }
-            Text("No Space matches “\(model.filter)”")
-                .font(Design.Typeface.title)
-                .foregroundStyle(.primary)
-            Text("Try a Space name, an app or part of a window title.")
-                .font(Design.Typeface.body)
-                .foregroundStyle(.primary.opacity(0.58))
-            SoftButton(title: "Clear search") { model.filter = "" }
-                .padding(.top, 4)
+            Text(model.filter.isEmpty ? "No Spaces on this display" : "No Space here matches “\(model.filter)”")
+                .font(style.type.title)
+                .foregroundStyle(style.primaryText)
+            Text(elsewhereHint)
+                .font(style.type.body)
+                .foregroundStyle(style.secondaryText)
+            if !model.filter.isEmpty {
+                SoftButton(title: "Clear search") { model.filter = "" }
+                    .padding(.top, 4)
+            }
         }
+        .legible(style)
         .padding(.vertical, 90)
         .frame(maxWidth: .infinity)
     }
 
-    private var placeholderSpace: SpaceRef {
-        SpaceRef(id: 0, index: 1, displayUUID: "", displayName: "", isFullscreen: false, localNumber: 1)
+    /// When the filter matched Spaces on another display, say where they are.
+    private var elsewhereHint: String {
+        let others = model.visibleSpaces.filter { $0.displayUUID != displayUUID }
+        guard displayUUID != nil, let first = others.first,
+              let display = model.displays.first(where: { $0.uuid == first.displayUUID })
+        else { return "Try a Space name, an app or part of a window title." }
+        let count = others.count == 1 ? "1 match" : "\(others.count) matches"
+        return "\(count) on \(label(forDisplay: display.uuid, name: display.name)) — Return opens it."
     }
 
     private func chunk(_ spaces: [SpaceRef], size: Int) -> [[SpaceRef]] {
@@ -400,43 +481,33 @@ struct OverviewView: View {
     }
 }
 
-/// Column count and one shared card width, so two displays never look like two apps.
-private struct CardLayout {
-    let columns: [Int]
+/// Picks the column count that gives the biggest cards that still fit the screen without
+/// scrolling, with the display's own aspect ratio. The theme's card size caps the width
+/// (`SurfaceStyle.cardWidthRange`); fitting the screen always wins over its lower bound.
+struct OverviewGridLayout {
+    let columns: Int
     let cardWidth: CGFloat
 
-    init(counts: [Int], usableWidth: CGFloat) {
-        let width = max(usableWidth, 320)
-        let maximum = max(1, min(4, Int(floor((width + Design.gap) / (Design.minCardWidth + Design.gap)))))
-        var columns: [Int] = []
-        for count in counts where count > 0 {
-            columns.append(Self.bestColumns(for: count, maximum: maximum))
+    init(count: Int, available: CGSize, aspect: CGFloat, labelHeight: CGFloat,
+         gap: CGFloat = Design.gap, rowGap: CGFloat = Design.rowGap,
+         cardWidthRange: ClosedRange<CGFloat>? = nil) {
+        let count = max(1, count)
+        let width = max(available.width, 320)
+        let height = max(available.height, 200)
+        let themeMax = cardWidthRange?.upperBound ?? .greatestFiniteMagnitude
+        var best = (columns: 1, width: CGFloat(0))
+        for columns in 1...min(count, 8) {
+            let rows = Int(ceil(Double(count) / Double(columns)))
+            let byWidth = (width - CGFloat(columns - 1) * gap) / CGFloat(columns)
+            let rowHeight = (height - CGFloat(rows - 1) * rowGap) / CGFloat(rows)
+            let byHeight = (rowHeight - labelHeight) * aspect
+            let candidate = min(byWidth, byHeight, themeMax)
+            if candidate > best.width + 0.5 { best = (columns, candidate) }
         }
-        var cardWidth = Design.maxCardWidth
-        for columnCount in columns {
-            let candidate = (width - CGFloat(columnCount - 1) * Design.gap) / CGFloat(columnCount)
-            cardWidth = min(cardWidth, candidate)
-        }
-        self.columns = columns
-        self.cardWidth = max(220, cardWidth)
-    }
-
-    /// Prefer a column count that divides evenly, so a group never ends in a lonely card.
-    private static func bestColumns(for count: Int, maximum: Int) -> Int {
-        let maxColumns = max(1, min(maximum, count))
-        guard count > maxColumns else { return count }
-        let rows = Int(ceil(Double(count) / Double(maxColumns)))
-        let minimum = max(1, Int(ceil(Double(count) / Double(rows))))
-        var best = maxColumns
-        var bestWaste = Int.max
-        for candidate in minimum...maxColumns {
-            let usedRows = Int(ceil(Double(count) / Double(candidate)))
-            let waste = candidate * usedRows - count
-            if waste < bestWaste {
-                bestWaste = waste
-                best = candidate
-            }
-        }
-        return best
+        // One or two Spaces should not become a wall-sized card.
+        let cap = min(width * (count == 1 ? 0.62 : 0.48), 1400, themeMax)
+        columns = best.columns
+        let floor = min(cardWidthRange?.lowerBound ?? 200, best.width)
+        cardWidth = max(200, max(floor, min(best.width, cap)))
     }
 }

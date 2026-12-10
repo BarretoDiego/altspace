@@ -22,8 +22,10 @@ It talks to the WindowServer through private SkyLight functions — see `Sources
 
 1. **No new dependencies.** No SPM packages, no npm packages except what `mcp/` already has.
 2. **No network calls** from the app. This is a local-first tool.
-3. **Do not decompile or copy Spacepal's binary, assets, icons or wording.** Functionality is fair
-   game; expression is not. AltTab is GPL-3.0: read it, never paste it.
+3. **Licensing.** AltSpace is GPL-3.0-or-later with a §7(b) attribution term (`LICENSE`, `NOTICE`).
+   Never decompile or use Spacepal's binary, assets, icons or wording (proprietary). Third-party code may
+   be copied only from GPL-3.0-compatible licenses (GPL-3.0, MIT, BSD, Apache-2.0), keeping the original
+   copyright notice in the file and adding a row to `CREDITS.md`; otherwise read for behavior only.
 4. **Keep the build green.** If you leave it broken, your work is rejected.
 5. **Only touch the files you own** (list below). Another agent is editing the rest *right now*.
 6. You may launch the app for screenshots. Kill only processes you started, and never

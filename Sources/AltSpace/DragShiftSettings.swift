@@ -1,0 +1,168 @@
+import AppKit
+import Carbon.HIToolbox
+import Combine
+
+/// Which mouse button (if any) must be held for a Drag gesture.
+enum DragShiftMouseButton: String, Codable, CaseIterable, Identifiable {
+    case none, left, right, either
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return "No click needed"
+        case .left: return "Left button"
+        case .right: return "Right button"
+        case .either: return "Either button"
+        }
+    }
+}
+
+struct DragShiftTrigger: Codable, Equatable {
+    var enabled = true
+    /// Carbon modifier mask (⌃⌥⇧⌘) that must be held exactly.
+    var modifiers: UInt32
+    var mouseButton: DragShiftMouseButton = .none
+
+    var display: String {
+        var text = ""
+        if modifiers & UInt32(controlKey) != 0 { text += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { text += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { text += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { text += "⌘" }
+        return text.isEmpty ? "—" : text
+    }
+
+    var cgFlags: CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers & UInt32(controlKey) != 0 { flags.insert(.maskControl) }
+        if modifiers & UInt32(optionKey) != 0 { flags.insert(.maskAlternate) }
+        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.maskShift) }
+        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.maskCommand) }
+        return flags
+    }
+}
+
+struct DragShiftSettingsData: Codable, Equatable {
+    var move = DragShiftTrigger(modifiers: UInt32(optionKey) | UInt32(cmdKey))
+    var resize = DragShiftTrigger(modifiers: UInt32(controlKey) | UInt32(cmdKey))
+    /// Resize from the edge/corner nearest the cursor instead of always the bottom-right corner.
+    var useQuadrants = true
+    /// Edge resistance against other windows and the screen edges.
+    var snapToWindows = true
+    var snapDistance: Double = 10
+    /// Raise and focus the window when a gesture starts.
+    var focusOnWindow = true
+    /// Show a guide line where an edge snapped (uses the Snap footprint style).
+    var showSnapGuides = true
+    var ignoredApps: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DragShiftSettingsData()
+        move = (try? c.decodeIfPresent(DragShiftTrigger.self, forKey: .move)) ?? d.move
+        resize = (try? c.decodeIfPresent(DragShiftTrigger.self, forKey: .resize)) ?? d.resize
+        useQuadrants = (try? c.decodeIfPresent(Bool.self, forKey: .useQuadrants)) ?? d.useQuadrants
+        snapToWindows = (try? c.decodeIfPresent(Bool.self, forKey: .snapToWindows)) ?? d.snapToWindows
+        snapDistance = (try? c.decodeIfPresent(Double.self, forKey: .snapDistance)) ?? d.snapDistance
+        focusOnWindow = (try? c.decodeIfPresent(Bool.self, forKey: .focusOnWindow)) ?? d.focusOnWindow
+        showSnapGuides = (try? c.decodeIfPresent(Bool.self, forKey: .showSnapGuides)) ?? d.showSnapGuides
+        ignoredApps = (try? c.decodeIfPresent([String].self, forKey: .ignoredApps)) ?? d.ignoredApps
+    }
+}
+
+final class DragShiftSettings: ObservableObject {
+    static let shared = DragShiftSettings()
+    static let fileName = "drag-settings.json"
+
+    @Published var data: DragShiftSettingsData {
+        didSet {
+            guard data != oldValue else { return }
+            WindowModulesStorage.save(data, to: Self.fileName)
+            onChange?()
+        }
+    }
+
+    var onChange: (() -> Void)?
+
+    private init() {
+        data = WindowModulesStorage.load(DragShiftSettingsData.self, from: Self.fileName) ?? DragShiftSettingsData()
+    }
+
+    func resetToDefaults() { data = DragShiftSettingsData() }
+
+    func isIgnored(bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return data.ignoredApps.contains(bundleID)
+    }
+}
+
+// MARK: - Swift Shift import
+
+enum DragShiftImport {
+    static var preferencesExist: Bool { ForeignPreferences.read(WindowModules.swiftShiftBundleID) != nil }
+
+    /// Swift Shift keeps each shortcut as JSON data: {"modifierFlagsRawValue": NSEvent flags, ...}.
+    private static func modifiers(_ value: Any?) -> (UInt32, hasKey: Bool)? {
+        var json: [String: Any]?
+        if let data = value as? Data { json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] }
+        if let string = value as? String, let data = string.data(using: .utf8) {
+            json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+        guard let json, let raw = (json["modifierFlagsRawValue"] as? NSNumber)?.uintValue else { return nil }
+        let flags = NSEvent.ModifierFlags(rawValue: raw)
+        let hasKey = (json["keyCode"] as? NSNumber) != nil
+        return (SnapKeys.carbon(from: flags), hasKey)
+    }
+
+    private static func button(_ value: Any?) -> DragShiftMouseButton {
+        switch (value as? String)?.lowercased() {
+        case "left": return .left
+        case "right": return .right
+        case "both": return .either
+        default: return .none
+        }
+    }
+
+    static func parse(_ prefs: [String: Any], into settings: inout DragShiftSettingsData) -> [String] {
+        var notes: [String] = []
+        let requireClick = ForeignPreferences.optionalBool(prefs["requireMouseClick"]) ?? false
+        func trigger(_ name: String, current: DragShiftTrigger) -> DragShiftTrigger {
+            var result = current
+            if let (mods, hasKey) = modifiers(prefs["\(name)_keyboardShortcut"]), mods != 0 {
+                result.modifiers = mods
+                if hasKey { notes.append("\(name) shortcut key (only its modifiers are used)") }
+            }
+            let keyboard = ForeignPreferences.optionalBool(prefs["\(name)_keyboardEnabled"]) ?? true
+            let mouse = ForeignPreferences.optionalBool(prefs["\(name)_mouseEnabled"]) ?? false
+            result.enabled = keyboard || mouse
+            result.mouseButton = mouse ? button(prefs["\(name)_mouseButton"]) : .none
+            if requireClick && result.mouseButton == .none { result.mouseButton = .left }
+            return result
+        }
+        settings.move = trigger("Move", current: settings.move)
+        settings.resize = trigger("Resize", current: settings.resize)
+        if let v = ForeignPreferences.optionalBool(prefs["useQuadrants"]) { settings.useQuadrants = v }
+        if let v = ForeignPreferences.optionalBool(prefs["snapToWindows"]) { settings.snapToWindows = v }
+        if let v = ForeignPreferences.optionalBool(prefs["focusOnApp"]) { settings.focusOnWindow = v }
+        if let list = prefs["ignoredApps"] as? [String] {
+            settings.ignoredApps = Array(Set(settings.ignoredApps).union(list)).sorted()
+        }
+        return notes
+    }
+
+    /// Import and return a one-line summary.
+    @discardableResult
+    static func run() -> String {
+        guard let prefs = ForeignPreferences.read(WindowModules.swiftShiftBundleID) else {
+            return "Swift Shift preferences not found."
+        }
+        var settings = DragShiftSettings.shared.data
+        let notes = parse(prefs, into: &settings)
+        DragShiftSettings.shared.data = settings
+        var text = "Imported Swift Shift: move \(settings.move.display), resize \(settings.resize.display), "
+            + "\(settings.ignoredApps.count) ignored app\(settings.ignoredApps.count == 1 ? "" : "s")."
+        if !notes.isEmpty { text += " Not supported here: " + notes.joined(separator: ", ") + "." }
+        return text
+    }
+}

@@ -54,38 +54,69 @@ enum Design {
     }
 }
 
-/// A subtle, translucent surface that follows the system appearance instead of forcing
-/// a black sheet: dark glass on dark, bright glass with dark text on light.
+/// The one translucent surface every overlay sits on: the behind-window blur, a single scrim and
+/// a faint accent wash. Exactly one material layer — stacking Liquid Glass on top of the blur drew
+/// a second, differently tinted sheet (the dark rectangle seen at panel corners and the seam
+/// across ultrawide overviews).
+///
+/// Themed: inside an `.appearanceScope(...)` (or with an explicit `style:`) every layer comes from
+/// the appearance settings, live. Outside a scope (Settings, Setup) it keeps the fixed chrome look,
+/// so app windows do not turn into see-through overlays when the person picks a glassy theme.
 struct PanelSurface: View {
-    @Environment(\.colorScheme) private var scheme
+    /// The contextual colour for a `TintSource.space` wash (the display's / selected Space's colour).
     var accent: Color?
+    /// Opacity of the dark scrim for the unthemed look. Ignored when themed.
+    var scrim: Double = 0.62
+    /// Explicit tokens; `nil` = resolve from the environment scope.
+    var style: SurfaceStyle?
+    /// False when the host window frosts with its own NSVisualEffectView.
+    var includesMaterial: Bool = true
+
+    @Environment(\.appearance) private var store
+    @Environment(\.appearanceScope) private var scope
+    @Environment(\.appearanceScreen) private var screen
+
+    init(accent: Color? = nil, scrim: Double = 0.62) {
+        self.accent = accent
+        self.scrim = scrim
+    }
+
+    init(style: SurfaceStyle, accent: Color? = nil, includesMaterial: Bool = true) {
+        self.style = style
+        self.accent = accent
+        self.includesMaterial = includesMaterial
+    }
 
     var body: some View {
-        ZStack {
-            if #available(macOS 26.0, *) {
-                Rectangle()
-                    .fill(.clear)
-                    .glassEffect(.regular.tint((accent ?? .clear).opacity(scheme == .dark ? 0.10 : 0.06)),
-                                 in: Rectangle())
+        Group {
+            if let resolved = style ?? scope.map({ store.surface($0, screen: screen ?? .reference) }) {
+                ThemedSurfaceBackground(style: resolved, context: accent, includesMaterial: includesMaterial)
             } else {
-                VisualEffect(material: .hudWindow, blending: .behindWindow)
+                legacy
             }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private var legacy: some View {
+        ZStack {
+            VisualEffect(material: .hudWindow, blending: .behindWindow)
             // Every user of PanelSurface is an overlay on top of live content, so the scrim is
             // always dark: a light sheet over a desktop makes previews and text unreadable.
             Rectangle()
-                .fill(Color.black.opacity(0.70))
+                .fill(Color.black.opacity(scrim))
 
             if let accent {
-                RadialGradient(colors: [accent.opacity(scheme == .dark ? 0.20 : 0.16), .clear],
+                RadialGradient(colors: [accent.opacity(0.16), .clear],
                                center: .topTrailing, startRadius: 30, endRadius: 1150)
-                RadialGradient(colors: [Color(red: 0.30, green: 0.52, blue: 1.0).opacity(scheme == .dark ? 0.13 : 0.09), .clear],
+                RadialGradient(colors: [Color(red: 0.30, green: 0.52, blue: 1.0).opacity(0.10), .clear],
                                center: .bottomLeading, startRadius: 20, endRadius: 1000)
             }
 
-            LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.05 : 0.32), .clear],
+            LinearGradient(colors: [.white.opacity(0.04), .clear],
                            startPoint: .top, endPoint: .center)
         }
-        .ignoresSafeArea()
     }
 }
 
@@ -135,18 +166,22 @@ struct Hairline: View {
 struct VisualEffect: NSViewRepresentable {
     var material: NSVisualEffectView.Material
     var blending: NSVisualEffectView.BlendingMode
+    /// Forces dark/light frost regardless of the window's appearance (themes may differ from it).
+    var appearance: NSAppearance? = nil
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = material
         view.blendingMode = blending
         view.state = .active
+        view.appearance = appearance
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = material
         view.blendingMode = blending
+        if view.appearance?.name != appearance?.name { view.appearance = appearance }
     }
 }
 

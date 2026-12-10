@@ -32,7 +32,10 @@ final class MissionControlOverlay {
             // geometry is calibrated. Menu → Organise → Names in Mission Control turns it on.
             return UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? false
         }
-        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: enabledKey)
+            shared.updatePolling()
+        }
     }
     private static let enabledKey = "MissionControlOverlay.enabled"
 
@@ -46,24 +49,103 @@ final class MissionControlOverlay {
         set { UserDefaults.standard.set(Double(newValue), forKey: "MissionControlOverlay.topInset") }
     }
 
-    /// When true, AltSpace owns the gesture: the native Mission Control is dismissed the moment
-    /// it appears and our overview takes its place.
+    /// When true, AltSpace owns the gesture: the native Mission Control / App Exposé is dismissed
+    /// the moment it appears and the hooks below open ours instead.
+    ///
+    /// There is exactly one switch behind this: the takeover module (`native.takeOver`), the same
+    /// key the Modules page and "Disable native Mission Control" in Ajustes › General write. It
+    /// used to be a second key (`MissionControlOverlay.replaceNative`, default true) that could
+    /// disagree with the module: with the module off AltSpace kept dismissing Apple's Mission
+    /// Control, and with this off the F3/⌃↑ taps stayed registered and swallowed the keys with
+    /// nothing to open. The façade below keeps the General row working without a second state.
     static var replaceNative: Bool {
         get {
             if let raw = ProcessInfo.processInfo.environment["ALTSPACE_MC_REPLACE"] { return raw != "0" }
-            return UserDefaults.standard.object(forKey: replaceKey) as? Bool ?? true
+            return NativeTakeover.isEnabled
         }
-        set { UserDefaults.standard.set(newValue, forKey: replaceKey) }
+        set { NativeTakeover.setMaster(newValue) }
     }
-    private static let replaceKey = "MissionControlOverlay.replaceNative"
 
+    /// Keys this version no longer stores: `false` meant "never replace the native one", which is
+    /// now `native.takeOver == false`. `true` adds nothing (the takeover key already defaults to
+    /// true), so only the off intent is carried over.
+    private static let legacyReplaceKey = "MissionControlOverlay.replaceNative"
+
+    static func migrateLegacyPreferences() {
+        guard let legacy = UserDefaults.standard.object(forKey: legacyReplaceKey) as? Bool else { return }
+        UserDefaults.standard.removeObject(forKey: legacyReplaceKey)
+        guard !legacy, NativeTakeover.isEnabled else { return }
+        NativeTakeover.setMaster(false)
+        HotkeyLog.write("mission control: migrated replaceNative=false → native.takeOver=false")
+    }
+
+    /// F3/⌃↑ belong to AltSpace only while the replacement will actually open something. With the
+    /// overview module off the keys must reach the system instead of being swallowed.
+    static var ownsNativeMissionControl: Bool {
+        replaceNative && FeatureModule.overview.isEnabled
+    }
+
+    /// Same for ⌃↓: it is only worth taking over when Exposé can open.
+    static var ownsNativeAppExpose: Bool {
+        replaceNative && FeatureModule.expose.isEnabled
+    }
+
+    private static func hasConsumer(for kind: NativeKind) -> Bool {
+        switch kind {
+        case .missionControl: return FeatureModule.overview.isEnabled
+        case .appExpose: return FeatureModule.expose.isEnabled
+        }
+    }
+
+    /// Close the native overlay as soon as it is detected (default). When false, ours is drawn on
+    /// top and the native one is closed when ours closes (`dismissNativeIfVisible`).
+    static var dismissNativeImmediately: Bool {
+        get { UserDefaults.standard.object(forKey: "MissionControlOverlay.dismissNative") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "MissionControlOverlay.dismissNative") }
+    }
+
+    /// Called on the main thread exactly once per appearance of the native Mission Control
+    /// (shield + Spaces bar), after the native one was told to close. Bind it to an idempotent
+    /// `ensure…` call. Nil falls back to `Panels.shared.ensureOverview()`.
+    static var onNativeMissionControl: (() -> Void)?
+    /// Same for native App Exposé (shield without the Spaces bar), e.g. the MX Master
+    /// "App Exposé" gesture. Nil falls back to `Panels.shared.showAppExpose()`.
+    static var onNativeAppExpose: (() -> Void)?
+
+    /// `eventSourceUserData` stamped on the synthetic Escape that closes the native overlay, so an
+    /// event tap can let it through instead of treating it as "close my panel".
+    static let syntheticEventTag: Int64 = 0x414C_5453_5043   // "ALTSPC"
+
+    /// Minimum time between two replacements, and between a dismissal and the next detection.
+    static let debounce: TimeInterval = 0.45
+
+    enum NativeKind: String { case missionControl, appExpose }
+
+    /// What the replacement state machine is doing. One dismissal and one hook call per native
+    /// appearance; the next appearance is only accepted after the native overlay was seen gone.
+    private enum ReplaceState: Equatable {
+        case idle
+        case confirming(since: TimeInterval)
+        case handled(NativeKind, at: TimeInterval, retried: Bool)
+    }
+    private var replaceState: ReplaceState = .idle
+    /// Until this uptime, native Mission Control is ours on purpose (e.g. creating a Space
+    /// through its UI): don't replace it, don't post Escape.
+    private var suppressedUntil: TimeInterval = 0
+
+    func suppress(for seconds: TimeInterval) {
+        suppressedUntil = max(suppressedUntil, ProcessInfo.processInfo.systemUptime + seconds)
+        HotkeyLog.write("mission control replacement suppressed for \(seconds)s")
+    }
     private var lastReplacementAt: TimeInterval = 0
     private(set) var isRunning = false
+    private var screensAsleep = false
 
     private var timer: Timer?
     private var panels: [String: NSPanel] = [:]
     private var snapshots: [String: Snapshot] = [:]
     private var observers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var lastProbe: Probe?
     private var lastProbeAt: TimeInterval = 0
 
@@ -71,15 +153,17 @@ final class MissionControlOverlay {
 
     // MARK: - Lifecycle
 
-    /// Starts watching for Mission Control. Idempotent.
+    /// Starts watching for Mission Control. Idempotent. The 120 ms probe only runs while it is
+    /// needed: replacement or the name strip is on, and the screens are awake.
     func start() {
         guard !isRunning else { return }
+        Self.migrateLegacyPreferences()
         isRunning = true
         observe()
-        let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-        tick()
+        updatePolling()
+        // Any path that flips the takeover (Modules page, Ajustes › General, a script) must turn
+        // the probe on/off with it.
+        NativeTakeover.onMasterChange = { [weak self] in self?.updatePolling() }
     }
 
     /// Stops watching and removes the panels. Call from `applicationWillTerminate` if the app
@@ -87,38 +171,128 @@ final class MissionControlOverlay {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        stopTimer()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        observers.removeAll()
+        workspaceObservers.removeAll()
+        hideAll()
+        destroyPanels()
+        replaceState = .idle
+    }
+
+    /// Whether the probe has a reason to run right now.
+    var isPolling: Bool { timer != nil }
+
+    /// Re-evaluates whether the probe must run (settings changed, screens slept/woke).
+    func updatePolling() {
+        let needed = isRunning && !screensAsleep && (Self.replaceNative || Self.enabled)
+        if needed, timer == nil {
+            let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.tick() }
+            timer.tolerance = 0.02
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            tick()
+        } else if !needed, timer != nil {
+            stopTimer()
+            hideAll()
+            replaceState = .idle
+        }
+    }
+
+    private func stopTimer() {
         timer?.invalidate()
         timer = nil
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers.removeAll()
-        hideAll()
-        panels.removeAll()
-        snapshots.removeAll()
     }
 
-    /// Dismisses the native overlay and hands the moment to our own overview. The native UI has
-    /// no public "close" call, so Escape is posted to it — the same key a person would press.
-    private func replaceNativeMissionControl() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastReplacementAt > 1.2 else { return }
+    // MARK: - Native replacement
+
+    /// One step of the replacement state machine. Never calls a hook twice for one appearance and
+    /// never posts more than two Escapes for one appearance (one, plus one retry after 1.5 s if
+    /// the native overlay ignored it).
+    private func handleNative(_ kind: NativeKind?, now: TimeInterval) {
+        switch replaceState {
+        case .idle:
+            guard let kind else { return }
+            // Never dismiss a native surface we are not going to replace: that is how F3/⌃↑ used
+            // to end up dead (`replaceNative` on, the module that shows ours off).
+            guard Self.hasConsumer(for: kind) else {
+                HotkeyLog.write("native \(kind.rawValue) seen but its module is off: left to the system")
+                return
+            }
+            guard now - lastReplacementAt >= Self.debounce else { return }
+            // Never while one of our own full-size surfaces is up or just closed: our overview,
+            // Exposé, switcher or transition must not be able to look like (or race) the native one.
+            guard !oursGuardActive(now: now) else {
+                // Swallow this appearance entirely; it is not re-examined when the guard expires.
+                replaceState = .handled(kind, at: now, retried: true)
+                HotkeyLog.write("native \(kind.rawValue) seen while AltSpace's own panel is up/just closed: ignored")
+                return
+            }
+            // Confirm on a second, independent probe 50 ms later (also tells Mission Control from
+            // App Exposé: the shield can show up one frame before the Spaces bar).
+            replaceState = .confirming(since: now)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self, case .confirming = self.replaceState else { return }
+                self.lastProbeAt = 0
+                let confirmed = self.probe()
+                let at = ProcessInfo.processInfo.systemUptime
+                self.replaceState = .idle
+                guard let confirmedKind = confirmed.kind, !self.oursGuardActive(now: at) else { return }
+                self.replace(confirmedKind, now: at)
+            }
+        case .confirming:
+            return
+        case let .handled(handledKind, at, retried):
+            if kind == nil {
+                // The native overlay is gone: the next appearance is a new press.
+                if now - at >= Self.debounce { replaceState = .idle }
+                return
+            }
+            if !retried, now - at > 1.5, Self.dismissNativeImmediately {
+                postEscape()
+                replaceState = .handled(handledKind, at: at, retried: true)
+                HotkeyLog.write("native \(handledKind.rawValue) still up after 1.5 s; Escape retried")
+            }
+        }
+    }
+
+    private func replace(_ kind: NativeKind, now: TimeInterval) {
         lastReplacementAt = now
+        replaceState = .handled(kind, at: now, retried: false)
         hideAll()
-
-        // Draw on top of Mission Control instead of dismissing it first: pressing Escape here
-        // made the native collapse animation play under our panel, which read as a glitch.
-        // The native overlay closes by itself the moment a Space is actually switched.
-        // `ensure`, never `toggle`: the detector fires every 120 ms while Mission Control is up,
-        // and toggling turned that into an open/close loop.
-        Panels.shared.ensureOverview()
+        if Self.dismissNativeImmediately { postEscape() }
+        HotkeyLog.write("native \(kind.rawValue) detected → replaced")
+        // Let the synthetic Escape clear the event taps before our panel can become key, or the
+        // tap would read it as "close the overview" the instant it opens.
+        let delay = Self.dismissNativeImmediately ? 0.06 : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            switch kind {
+            case .missionControl:
+                if let hook = Self.onNativeMissionControl { hook() } else { Panels.shared.ensureOverview() }
+            case .appExpose:
+                if let hook = Self.onNativeAppExpose { hook() } else { Panels.shared.showAppExpose() }
+            }
+        }
     }
 
-    /// Close the native overlay if it is still on screen (used when the person cancels).
+    /// Escape through the HID tap: the only dismissal the native overlay honours on macOS 27
+    /// (`postToPid` to Dock or WindowManager is ignored; measured). Closing takes ~300–470 ms of
+    /// native animation, which plays under our panel.
+    private func postEscape() {
+        guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down) else { continue }
+            event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+            event.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// Close the native overlay if it is still on screen (used when the person cancels ours).
     func dismissNativeIfVisible() {
-        guard isMissionControlVisible(), let source = CGEventSource(stateID: .hidSystemState) else { return }
-        let escape = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: true)
-        let escapeUp = CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: false)
-        escape?.post(tap: .cghidEventTap)
-        escapeUp?.post(tap: .cghidEventTap)
+        lastProbeAt = 0
+        guard probe().kind != nil else { return }
+        postEscape()
     }
 
     /// Re-reads topology and redraws. Cheap; safe to call on every Space change.
@@ -135,14 +309,28 @@ final class MissionControlOverlay {
     /// Internal on purpose: this is the detector every drawing decision hangs off.
     func isMissionControlVisible() -> Bool { probe().isMissionControl }
 
+    /// Which native overview is on screen right now, if any.
+    func nativeOverlayKind() -> NativeKind? {
+        lastProbeAt = 0
+        return probe().kind
+    }
+
     private func observe() {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                            object: nil, queue: .main) { [weak self] _ in self?.refresh() })
-        observers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
-                                           object: nil, queue: .main) { [weak self] _ in self?.refresh() })
-        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                                        object: nil, queue: .main) { [weak self] _ in self?.refresh() })
+        for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true),
+                               (NSWorkspace.screensDidWakeNotification, false),
+                               (NSWorkspace.sessionDidResignActiveNotification, true),
+                               (NSWorkspace.sessionDidBecomeActiveNotification, false)] {
+            workspaceObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.screensAsleep = asleep
+                self?.updatePolling()
+            })
+        }
     }
 
     // MARK: - Tick
@@ -153,15 +341,18 @@ final class MissionControlOverlay {
             return
         }
         let probe = self.probe()
-        guard probe.isMissionControl else {
-            hideAll()
-            return
-        }
+        let now = ProcessInfo.processInfo.systemUptime
 
         // Replacement is independent from drawing the name strip: the strip is off by default,
         // the takeover is on.
         if Self.replaceNative {
-            replaceNativeMissionControl()
+            if now < suppressedUntil { hideAll(); return }
+            handleNative(probe.kind, now: now)
+            hideAll()
+            return
+        }
+        guard probe.isMissionControl else {
+            hideAll()
             return
         }
         guard Self.enabled else {
@@ -180,37 +371,70 @@ final class MissionControlOverlay {
                 panel.setFrame(screen.frame, display: false)
             }
             if snapshots[uuid] != snapshot {
-                panel.contentView = NSHostingView(rootView: Ribbon(snapshot: snapshot))
+                // A HUD: themed by the `.hud` surface on this screen, live.
+                panel.contentView = NSHostingView(rootView: Ribbon(snapshot: snapshot)
+                    .appearanceScope(.hud, nsScreen: screen))
             }
-            if !panel.isVisible {
+            if !visiblePanels.contains(uuid) {
                 // Never `makeKey`: the panel must not take focus from Mission Control.
                 panel.orderFrontRegardless()
+                visiblePanels.insert(uuid)
             }
         }
-        for (uuid, panel) in panels where next[uuid] == nil && panel.isVisible {
+        for (uuid, panel) in panels where next[uuid] == nil && visiblePanels.contains(uuid) {
             panel.orderOut(nil)
+            visiblePanels.remove(uuid)
         }
         snapshots = next
     }
 
     private func hideAll() {
-        guard !panels.isEmpty else { return }
-        for panel in panels.values where panel.isVisible { panel.orderOut(nil) }
+        guard !visiblePanels.isEmpty else { return }
+        for uuid in visiblePanels { panels[uuid]?.orderOut(nil) }
+        visiblePanels.removeAll()
         snapshots.removeAll()
+    }
+
+    /// Our own bookkeeping: `NSWindow.isVisible` is unreliable for panels above `.screenSaver`.
+    private var visiblePanels = Set<String>()
+
+    private func destroyPanels() {
+        for panel in panels.values {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
+        panels.removeAll()
+        visiblePanels.removeAll()
     }
 
     // MARK: - Overlay probe
 
     private struct Probe {
-        var isMissionControl: Bool
+        /// A screen-sized WindowManager shield is up (Mission Control or App Exposé).
+        var hasShield: Bool
         /// Spaces bar rects in Quartz global coordinates (origin top-left of the main display).
         var bars: [CGRect]
 
-        static let none = Probe(isMissionControl: false, bars: [])
+        var isMissionControl: Bool { hasShield && !bars.isEmpty }
+        /// Shield + Spaces bar = Mission Control; shield alone = App Exposé.
+        var kind: NativeKind? { hasShield ? (bars.isEmpty ? .appExpose : .missionControl) : nil }
+
+        static let none = Probe(hasShield: false, bars: [])
     }
 
-    /// The surface owners macOS uses for the overview on 26/27; `Dock` on older builds.
-    private static let overlayOwners: Set<String> = ["WindowManager", "Dock", "Mission Control"]
+    /// The surface owners macOS uses for the overview: `WindowManager` on 26/27 (measured: the
+    /// Dock owns none of the shield/bar surfaces there), `Dock` on older builds. Our own process is
+    /// excluded by pid before this check.
+    private static let overlayOwners: Set<String> = ["WindowManager", "Dock"]
+
+    /// Last time (system uptime) a full-size window of ours was seen on screen.
+    private var oursLastSeenAt: TimeInterval = -.infinity
+    private static let oursGrace: TimeInterval = 1.0
+
+    private func oursGuardActive(now: TimeInterval) -> Bool {
+        now - oursLastSeenAt < Self.oursGrace
+    }
 
     private func probe() -> Probe {
         let now = CACurrentMediaTime()
@@ -218,9 +442,21 @@ final class MissionControlOverlay {
 
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                               kCGNullWindowID) as? [[String: Any]] ?? []
+        let ourPID = ProcessInfo.processInfo.processIdentifier
         var shields: [CGRect] = []
         var bars: [CGRect] = []
+        var oursVisible = false
         for info in list {
+            let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
+            if pid == ourPID {
+                // Any sizeable surface of ours (overview, Exposé, switcher, transition snapshot)
+                // arms the guard; it never counts as native evidence.
+                if let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                   let rect = CGRect(dictionaryRepresentation: dict), rect.width >= 400, rect.height >= 300 {
+                    oursVisible = true
+                }
+                continue
+            }
             guard let owner = info[kCGWindowOwnerName as String] as? String,
                   Self.overlayOwners.contains(owner),
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
@@ -232,14 +468,20 @@ final class MissionControlOverlay {
             if layer == 14 { bars.append(rect) }
         }
 
+        if oursVisible { oursLastSeenAt = ProcessInfo.processInfo.systemUptime }
+
         // A 66×82 Stage Manager stage icon also lives at level 19 on macOS 27; only a shield at
-        // least as big as a display is an overview.
-        let screenSizedShield = shields.contains { shield in
-            NSScreen.screens.contains { screen in
+        // least as big as a display is an overview. The native overview covers every display
+        // (measured: one shield per display for both Mission Control and App Exposé), so require
+        // a screen-sized shield on each of them — positive evidence, not one stray surface.
+        let screens = NSScreen.screens
+        let screenSized = shields.filter { shield in
+            screens.contains { screen in
                 shield.width >= screen.frame.width - 1 && shield.height >= screen.frame.height - 1
             }
         }
-        let result = Probe(isMissionControl: screenSizedShield && !bars.isEmpty, bars: bars)
+        let hasShield = !screens.isEmpty && screenSized.count >= screens.count
+        let result = Probe(hasShield: hasShield, bars: hasShield ? bars : [])
         lastProbe = result
         lastProbeAt = now
         return result
@@ -278,32 +520,37 @@ final class MissionControlOverlay {
         }
     }
 
+    /// One Space name. The current Space is drawn inverted (ink-coloured capsule, scrim-coloured
+    /// text) so it reads at a glance; the others sit on the themed HUD surface.
     private struct Chip: View {
         let row: Row
+        @SurfaceTokens(.hud) private var style
 
         var body: some View {
-            HStack(spacing: 6) {
+            let label = HStack(spacing: 6) {
                 Circle()
                     .fill(row.color)
-                    .frame(width: 7, height: 7)
-                    .overlay(Circle().strokeBorder(.black.opacity(row.isCurrent ? 0.15 : 0), lineWidth: 0.5))
+                    .frame(width: style.scaled(7), height: style.scaled(7))
+                    .overlay(Circle().strokeBorder(style.scrimColor.opacity(0.15), lineWidth: 0.5))
                 Text(row.name)
-                    .font(.system(size: 12, weight: row.isCurrent ? .semibold : .regular))
+                    .font(style.type.font(12, row.isCurrent ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .foregroundStyle(row.isCurrent ? Color.black.opacity(0.85) : Color.white.opacity(0.92))
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(row.isCurrent ? Color.white.opacity(0.92) : Color.black.opacity(0.42))
+
+            if row.isCurrent {
+                let shadow = style.shadow(2)
+                label
+                    .foregroundStyle(style.scrimColor.opacity(0.85))
+                    .background(Capsule(style: .continuous).fill(style.foreground.opacity(0.92)))
+                    .shadow(color: shadow.color, radius: shadow.radius * 0.4, y: 1)
+            } else {
+                label
+                    .foregroundStyle(style.primaryText)
+                    .hudSurface(style, in: Capsule(style: .continuous))
             }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.white.opacity(row.isCurrent ? 0.0 : 0.14), lineWidth: 0.5)
-            }
-            .shadow(color: .black.opacity(0.35), radius: 5, y: 1)
         }
     }
 

@@ -8,10 +8,13 @@ final class SpacesModel: ObservableObject {
     static let shared = SpacesModel()
 
     @Published private(set) var displays: [DisplaySpaces] = []
-    @Published private(set) var spaces: [SpaceRef] = []
-    @Published private(set) var windows: [WindowInfo] = []
-    @Published var filter: String = ""
+    @Published private(set) var spaces: [SpaceRef] = [] { didSet { visibleCache = nil } }
+    @Published private(set) var windows: [WindowInfo] = [] { didSet { visibleCache = nil } }
+    @Published var filter: String = "" { didSet { if filter != oldValue { visibleCache = nil } } }
     @Published var selection: Int = 0
+
+    /// `visibleSpaces` is read once per card per render; memoise it per (filter, topology).
+    private var visibleCache: [SpaceRef]?
 
     private var windowSpaceMap: [CGWindowID: [CGSSpaceID]] = [:]
     private var timer: Timer?
@@ -44,17 +47,34 @@ final class SpacesModel: ObservableObject {
         windows.filter { $0.spaceIDs.contains(space.id) }
     }
 
+    /// Spaces matching `filter` (name, note, number, app, window title), in Mission Control order.
     var visibleSpaces: [SpaceRef] {
+        if let visibleCache { return visibleCache }
         let query = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return spaces }
-        return spaces.filter { space in
-            let name = Store.shared.name(for: space).lowercased()
-            if name.contains(query) { return true }
-            if String(space.number) == query { return true }
-            return windows(on: space).contains { window in
-                window.app.lowercased().contains(query) || window.title.lowercased().contains(query)
-            }
-        }
+        let result = query.isEmpty ? spaces : spaces.filter { matchScore(for: $0, query: query) != nil }
+        visibleCache = result
+        return result
+    }
+
+    /// Spotlight-style relevance of a Space for a query (see `OverviewSearch`); nil is no match.
+    func matchScore(for space: SpaceRef, query: String) -> Int? {
+        let list = windows(on: space)
+        return OverviewSearch.score(query: query, number: space.number, name: Store.shared.name(for: space),
+                                    apps: Array(Set(list.map(\.app))), note: Store.shared.meta(for: space).note ?? "",
+                                    titles: list.map(\.title))
+    }
+
+    /// Spaces ranked by relevance for `query` (ties keep Mission Control order). Quick switch list.
+    func rankedSpaces(for query: String) -> [SpaceRef] {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return spaces }
+        return OverviewSearch.rank(spaces) { matchScore(for: $0, query: query) }
+    }
+
+    /// Index in `visibleSpaces` of the most relevant match, for the overview's selection.
+    func bestVisibleIndex() -> Int {
+        let visible = visibleSpaces
+        guard let best = rankedSpaces(for: filter).first, let index = visible.firstIndex(of: best) else { return 0 }
+        return index
     }
 
     func filteredWindows() -> [WindowInfo] {
@@ -72,10 +92,11 @@ final class SpacesModel: ObservableObject {
         let spaces = CGS.shared.spaces()
         let map = CGS.shared.windowSpaceMap(spaceIDs: spaces.map(\.id))
         let windows = CGS.shared.windows(spaceMap: map)
-        self.displays = displays
-        self.spaces = spaces
+        // Publish only what changed: the 3-second refresh would otherwise re-render every card.
+        if displays != self.displays { self.displays = displays }
+        if spaces != self.spaces { self.spaces = spaces }
         self.windowSpaceMap = map
-        self.windows = windows
+        if windows != self.windows { self.windows = windows }
         if selection >= visibleSpaces.count { selection = max(0, visibleSpaces.count - 1) }
         writeStateFile()
     }
@@ -170,10 +191,19 @@ final class SpacesModel: ObservableObject {
             CGS.shared.focus(window: window, spaces: spaces)
             return
         }
-        _ = CGS.shared.switchTo(spaceID: target.id, on: target.displayUUID)
+        switchSpaceForFocus(to: target)
         waitForSpace(target, attempts: 0) { [weak self] in
             guard let self else { return }
             CGS.shared.focus(window: window, spaces: self.spaces)
+        }
+    }
+
+    /// TRANSITION HOOK — the single place where focusing a window changes Space. The Space
+    /// transition owner can wrap this call (e.g. `SpaceTransition.shared.perform(from:to:)`).
+    private func switchSpaceForFocus(to target: SpaceRef) {
+        Panels.shared.closeAll(animated: false)
+        SpaceTransition.shared.perform(from: nil, to: target) {
+            _ = CGS.shared.switchTo(spaceID: target.id, on: target.displayUUID)
         }
     }
 
@@ -193,7 +223,15 @@ final class SpacesModel: ObservableObject {
     func advanceSelection(by delta: Int) {
         let count = visibleSpaces.count
         guard count > 0 else { return }
-        selection = min(max(0, selection + delta), count - 1)
+        // Rotative: past the last item comes the first one, so ⌃Tab/⌥Tab never dead-ends.
+        selection = ((selection + delta) % count + count) % count
+    }
+
+    /// Selection rotation over an arbitrary list length (used by the window switcher, whose
+    /// list is not `visibleSpaces`).
+    func advanceSelection(by delta: Int, count: Int) {
+        guard count > 0 else { return }
+        selection = ((selection + delta) % count + count) % count
     }
 
     /// Move through the Spaces in Mission Control order, staying on the current display.
@@ -208,9 +246,9 @@ final class SpacesModel: ObservableObject {
     /// Back to the Space you were on before, like ⌃⌥Tab in Spacepal.
     func goBack() {
         guard let previous = history.popLast() else { return }
-        _ = CGS.shared.switchTo(spaceID: previous.id, on: previous.displayUUID)
-        refresh()
-        Panels.shared.closeAll()
+        // Goes through switchTo so the jump animates and the Space we leave becomes the next
+        // "back" target: pressing it twice flips between the two.
+        switchTo(previous)
     }
 
     /// Opens a link in a brand-new window, so it lands on the Space shown now instead of
@@ -246,12 +284,17 @@ final class SpacesModel: ObservableObject {
     // MARK: - Thumbnails
 
     /// The windows worth showing on a Space card: top-most first, only the ones that actually
-    /// intersect that Space's display (an app can own windows on two screens).
-    func cardWindows(for space: SpaceRef, limit: Int = 4) -> [WindowInfo] {
+    /// intersect that Space's display (an app can own windows on two screens), without the
+    /// invisible helper windows a capture proved fully transparent, and without exact duplicates
+    /// stacked under the window on top (tabbed apps keep one window per tab at the same frame).
+    func cardWindows(for space: SpaceRef, limit: Int = 8) -> [WindowInfo] {
         let bounds = CGS.shared.displayBounds(uuid: space.displayUUID)
+        var seen: Set<String> = []
         let list = windows(on: space).filter { window in
-            guard let bounds else { return true }
-            return window.frame.intersects(bounds.insetBy(dx: -2, dy: -2))
+            if let bounds, !window.frame.intersects(bounds.insetBy(dx: -2, dy: -2)) { return false }
+            if Thumbnails.shared.entry(for: window.id)?.isTransparent == true { return false }
+            let key = "\(window.pid)|\(window.frame.integral)"
+            return seen.insert(key).inserted
         }
         return Array(list.prefix(limit))
     }
@@ -263,8 +306,17 @@ final class SpacesModel: ObservableObject {
 
     func prefetchThumbnails(maxPixels: CGFloat = 900) {
         let ids = spaces.flatMap { cardWindows(for: $0).map(\.id) }
+        // Tiles observe their own thumbnail slot; only a window that turned out to be invisible
+        // changes the card layout, so republish only in that case.
+        // A panel is on screen: keep these windows live, so a playing video moves instead of
+        // turning into a slideshow. Closed panels fall back to the cheap cache.
+        if Panels.shared.isVisible {
+            Thumbnails.shared.startLive(ids)
+        }
+        let before = Set(ids.filter { Thumbnails.shared.entry(for: $0)?.isTransparent == true })
         Thumbnails.shared.refresh(ids, maxPixels: maxPixels) { [weak self] in
-            self?.objectWillChange.send()
+            let after = Set(ids.filter { Thumbnails.shared.entry(for: $0)?.isTransparent == true })
+            if after != before { self?.objectWillChange.send() }
         }
     }
 }

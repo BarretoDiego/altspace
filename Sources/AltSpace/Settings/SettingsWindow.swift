@@ -12,9 +12,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    /// Bring the window forward, creating it on first use.
-    func show() {
+    static let selectSection = Notification.Name("altspace.settings.selectSection")
+
+    /// Bring the window forward, creating it on first use. `section` is a page id such as
+    /// "environments" or "windows"; nil keeps the page that was open.
+    func show(section: String? = nil) {
         let window = self.window ?? makeWindow()
+        if let section {
+            // After the hosting view exists, so a freshly made window also switches.
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.selectSection, object: section)
+            }
+        }
         if !NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) {
             window.center()
         }

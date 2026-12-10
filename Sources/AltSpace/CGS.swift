@@ -21,9 +21,30 @@ struct SpaceRef: Identifiable, Equatable, Hashable {
     /// Position of this Space inside its own display, 1-based. Unlike `number` it does not move
     /// when another monitor is plugged or unplugged, so it is what persistence is keyed on.
     let localNumber: Int
+    /// The WindowServer's persistent identifier for this Space ("uuid" in the managed-spaces
+    /// dictionary). It survives reordering, removing other Spaces, relaunch and logout, so it is
+    /// what metadata is keyed on. Empty for the rare Space that has none.
+    var uuid: String = ""
 
-    var key: String { "\(displayUUID)#\(localNumber)" }
+    /// Persistence key: the Space's own uuid when it has one, else its position on its display.
+    var key: String { uuid.isEmpty ? legacyKey : "space:\(uuid)" }
+    /// The positional key earlier builds used; kept to migrate old data.
+    var legacyKey: String { "\(displayUUID)#\(localNumber)" }
     var number: Int { index }
+}
+
+enum SpaceKeys {
+    /// Moves values stored under the old positional key ("display#n") to the Space's persistent
+    /// key, for the Spaces that exist now. Keys of Spaces not present are left untouched.
+    static func migrate<Value>(_ dictionary: [String: Value], spaces: [SpaceRef]) -> [String: Value] {
+        var result = dictionary
+        for space in spaces where space.key != space.legacyKey {
+            guard let value = result[space.legacyKey], result[space.key] == nil else { continue }
+            result[space.key] = value
+            result[space.legacyKey] = nil
+        }
+        return result
+    }
 }
 
 struct DisplaySpaces: Identifiable, Equatable, Hashable {
@@ -129,10 +150,14 @@ final class CGS {
                 return uuid == display.uuid
             }?["Spaces"] as? [[String: Any]] ?? []
             for (offset, id) in display.spaceIDs.enumerated() {
-                let type = (rawSpaces[safe: offset]?["type"] as? NSNumber)?.intValue ?? 0
+                // Match the raw entry by id, not by offset: the two lists are built separately.
+                let entry = rawSpaces.first { ($0["ManagedSpaceID"] as? NSNumber)?.uint64Value == UInt64(id) }
+                    ?? rawSpaces[safe: offset]
+                let type = (entry?["type"] as? NSNumber)?.intValue ?? 0
                 out.append(SpaceRef(id: id, index: index, displayUUID: display.uuid,
                                     displayName: display.name, isFullscreen: type == 4,
-                                    localNumber: offset + 1))
+                                    localNumber: offset + 1,
+                                    uuid: entry?["uuid"] as? String ?? ""))
                 index += 1
             }
         }
@@ -280,10 +305,13 @@ final class CGS {
 
     /// Legacy window capture straight from the WindowServer. Works without Screen Recording in
     /// many setups and is the fallback when ScreenCaptureKit is not permitted.
-    func captureLegacy(windowID: CGWindowID) -> CGImage? {
+    func captureLegacy(windowID: CGWindowID, bestResolution: Bool = true) -> CGImage? {
         guard let capture = legacyCapture else { return nil }
         var wid = windowID
-        let options: UInt32 = (1 << 11) | (1 << 8) | (1 << 19)
+        // `bestResolution` doubles the pixels on a Retina display. Live previews are drawn at a few
+        // hundred points tall, so the cheap 1× capture is indistinguishable and much lighter.
+        var options: UInt32 = (1 << 11) | (1 << 19)
+        if bestResolution { options |= (1 << 8) }
         let result = capture(connection, &wid, 1, options).takeRetainedValue()
         return ((result as? [CGImage]) ?? []).first
     }

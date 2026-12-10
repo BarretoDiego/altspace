@@ -4,18 +4,23 @@ import AppKit
 final class AltPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    /// Never let AppKit nudge an overlay "onto the screen": it shifted the overview below the
+    /// menu-bar line on one display and left a strip uncovered on the other.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
 /// Creates the three floating panels and owns the key handling they share.
 final class Panels {
     static let shared = Panels()
 
-    enum Mode { case overview, quickSwitch, switcher, setup }
+    /// The window switcher is `SwitcherController` (its own panel); Exposé is `ExposeController`.
+    enum Mode { case overview, quickSwitch, setup }
     private(set) var mode: Mode?
     private var windows: [Mode: AltPanel] = [:]
     /// Overview runs one panel per display, so each screen keeps its own geometry.
     private var overviewPanels: [String: AltPanel] = [:]
-    private var switcherAppFilter: pid_t?
+    /// Overview panels playing their close animation; destroyed when it ends or by `closeAll`.
+    private var fadingPanels: [AltPanel] = []
     private var monitor: Any?
 
     /// Our own bookkeeping, not `NSWindow.isVisible`: a panel at the screen-saver level can
@@ -43,47 +48,138 @@ final class Panels {
 
     /// App Exposé: only the windows of the app in front, which is what the MX button asks for.
     func showAppExpose() {
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        showSwitcher(appFilter: pid)
+        ExposeController.shared.toggle(.application(nil))
+    }
+
+    /// Only one of our full-screen surfaces at a time: the overview/quick switch replace an open
+    /// Exposé or switcher session instead of stacking on top of it.
+    private func closeOtherSurfaces() {
+        if ExposeController.shared.isVisible { ExposeController.shared.close(animated: false) }
+        if SwitcherController.shared.isActive { SwitcherController.shared.cancel() }
     }
 
     func toggleOverview() {
-        if !overviewPanels.isEmpty { closeAll(); return }
+        if !overviewPanels.isEmpty { dismissOverview(); return }
         showOverview()
+    }
+
+    /// Fades and scales the overview out (SwiftUI-driven, ~140 ms), then destroys its panels.
+    /// The panels leave our bookkeeping immediately, so a toggle during the fade opens a fresh
+    /// overview and `closeAll` still reaps the fading ones: no orphan can survive.
+    func dismissOverview() {
+        guard !overviewPanels.isEmpty else { closeAll(); return }
+        let fading = Array(overviewPanels.values)
+        overviewPanels.removeAll()
+        mode = nil
+        isHolding = false
+        holdMode = nil
+        Thumbnails.shared.stopLive()
+        fadingPanels.append(contentsOf: fading)
+        fading.forEach { $0.ignoresMouseEvents = true }
+        OverviewPresentation.shared.hide()
+        HotkeyLog.write("dismissOverview: fading \(fading.count)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + OverviewPresentation.effectiveCloseDuration + 0.03) { [weak self] in
+            self?.reap(fading)
+        }
+    }
+
+    private func reap(_ panels: [AltPanel]) {
+        Thumbnails.shared.stopLive()
+        for panel in panels {
+            guard let index = fadingPanels.firstIndex(where: { $0 === panel }) else { continue }
+            fadingPanels.remove(at: index)
+            Self.destroy(panel)
+        }
+    }
+
+    private static func destroy(_ panel: AltPanel) {
+        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.close()
     }
 
     /// One surface per display. The grid groups Spaces by display, so a single window spanning
     /// two screens would lay every group out against the combined width and look wrong.
     private func showOverview() {
+        let started = CACurrentMediaTime()
         closeAll()
+        closeOtherSurfaces()
         let model = SpacesModel.shared
         model.refresh()
         model.filter = ""
         model.selection = 0
-        Thumbnails.shared.clear()
+        OverviewFeedback.shared.clear()
+        // No Thumbnails.clear(): the warm cache is what lets the first frame carry real previews.
         mode = .overview
+        let refreshed = CACurrentMediaTime()
 
         let native = UserDefaults.standard.bool(forKey: "Overview.nativeMode")
         let currentUUID = model.currentSpace?.displayUUID
         var keyPanel: AltPanel?
+        OverviewPresentation.shared.begin(at: started)
 
         for screen in NSScreen.screens {
             guard let uuid = screen.displayUUID else { continue }
             let panel = makePanel()
             overviewPanels[uuid] = panel
             panel.level = .screenSaver
-            panel.appearance = NSAppearance(named: .darkAqua)
-            panel.contentView = NSHostingView(rootView: OverviewView(displayUUID: uuid, nativeMode: native))
+            // Frame first, content second, and a hosting view that never resizes its window:
+            // the SwiftUI ideal size must not move the panel off its screen.
+            panel.setFrame(screen.frame, display: false)
+            // The theme names the surface and this panel's screen (size factor, notch safe area);
+            // the store is observable, so a settings change re-renders the open overview.
+            let hosting = NSHostingView(rootView: OverviewView(displayUUID: uuid, nativeMode: native)
+                .appearanceScope(.overview, nsScreen: screen)
+                .environment(\.appearanceHostFrosts, true))
+            hosting.sizingOptions = []
+            hosting.frame = NSRect(origin: .zero, size: screen.frame.size)
+            hosting.autoresizingMask = [.width, .height]
+            panel.contentView = Self.frosted(hosting)
             panel.contentView?.wantsLayer = true
+            // Dark/light window appearance follows the theme, live, for as long as the panel lives.
+            AppearanceWindowStyler.apply(to: panel, surface: .overview, screen: screen)
             panel.setFrame(screen.frame, display: true)
             panel.alphaValue = 1
             panel.orderFront(nil)
+            if panel.frame != screen.frame {
+                HotkeyLog.write("showOverview: frame drift on \(screen.localizedName) \(panel.frame) != \(screen.frame), fixing")
+                panel.setFrame(screen.frame, display: true)
+            }
             if uuid == currentUUID { keyPanel = panel }
         }
         NSApp.activate(ignoringOtherApps: true)
         (keyPanel ?? overviewPanels.values.first)?.makeKeyAndOrderFront(nil)
-        HotkeyLog.write("showOverview: \(overviewPanels.count) panels")
+        let frames = overviewPanels.map { uuid, panel in
+            "\(uuid.prefix(8))=\(Int(panel.frame.minX)),\(Int(panel.frame.minY)) \(Int(panel.frame.width))x\(Int(panel.frame.height))"
+        }.sorted().joined(separator: " ")
+        HotkeyLog.write("showOverview: \(overviewPanels.count) panels refresh=\(Int((refreshed - started) * 1000))ms build=\(Int((CACurrentMediaTime() - refreshed) * 1000))ms \(frames)")
         model.prefetchThumbnails()
+    }
+
+    /// Wraps a SwiftUI tree over a window-level frost. The effect view must be the window's own
+    /// content so `behindWindow` samples the desktop; inside the hosting view it does not.
+    private func frosted<Content: View>(_ view: Content) -> NSView {
+        let frost = FrostView(material: .hudWindow, appearance: NSAppearance(named: .darkAqua))
+        let hosting = NSHostingView(rootView: view
+            .environment(\.appearanceHostFrosts, true))
+        hosting.frame = frost.bounds
+        hosting.autoresizingMask = [.width, .height]
+        frost.wantsLayer = true
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
+        frost.addSubview(hosting)
+        return frost
+    }
+
+    /// The window owns the blur: `NSVisualEffectView` inside an `NSHostingView` does not reliably
+    /// sample the desktop, which is why the panels looked like flat transparent sheets.
+    static func frosted(_ hosting: NSView) -> FrostView {
+        let frost = FrostView(material: .hudWindow, appearance: NSAppearance(named: .darkAqua))
+        frost.autoresizingMask = [.width, .height]
+        hosting.autoresizingMask = [.width, .height]
+        hosting.frame = frost.bounds
+        frost.addSubview(hosting)
+        return frost
     }
 
     private func makePanel() -> AltPanel {
@@ -102,7 +198,7 @@ final class Panels {
 
     func toggleQuickSwitch() {
         if windows[.quickSwitch] != nil { closeAll(); return }
-        show(.quickSwitch, size: NSSize(width: 460, height: 380), level: .popUpMenu)
+        show(.quickSwitch, size: nil, level: .popUpMenu)
     }
 
     /// ⌥Tab pressed: open the panel, or step through it if it is already held open.
@@ -118,8 +214,7 @@ final class Panels {
         }
         switch mode {
         case .overview: showOverview()
-        case .switcher: present(.switcher, size: NSSize(width: 940, height: 600))
-        case .quickSwitch: present(.quickSwitch, size: NSSize(width: 460, height: 380))
+        case .quickSwitch: present(.quickSwitch, size: nil)
         case .setup: present(.setup, size: NSSize(width: 460, height: 430))
         }
         isHolding = true
@@ -127,6 +222,7 @@ final class Panels {
     }
 
     private func advanceHold() {
+        // The overview counts Spaces; the window switcher lives in its own controller.
         SpacesModel.shared.advanceSelection(by: 1)
     }
 
@@ -144,13 +240,6 @@ final class Panels {
             let index = SpacesModel.shared.selection
             closeAll()
             if visible.indices.contains(index) { SpacesModel.shared.switchTo(visible[index]) }
-        case .switcher:
-            guard let panel = windows[mode] else { closeAll(); return }
-            let rows = SpacesModel.shared.filteredWindows()
-            let index = SpacesModel.shared.selection
-            panel.orderOut(nil)
-            self.mode = nil
-            if rows.indices.contains(index) { SpacesModel.shared.focus(rows[index]) }
         case .quickSwitch, .setup:
             closeAll()
         }
@@ -170,23 +259,15 @@ final class Panels {
         show(.setup, size: NSSize(width: 460, height: 430), level: .floating)
     }
 
-    func toggleSwitcher() {
-        if windows[.switcher] != nil { closeAll(); return }
-        showSwitcher(appFilter: nil)
-    }
-
-    private func showSwitcher(appFilter: pid_t?) {
-        switcherAppFilter = appFilter
-        show(.switcher, size: NSSize(width: 940, height: 600), level: .popUpMenu)
-    }
-
     private func present(_ mode: Mode, size: NSSize?) {
-        let level: NSWindow.Level = mode == .overview ? .screenSaver : .popUpMenu
-        show(mode, size: size, level: level)
+        show(mode, size: size, level: .popUpMenu)
     }
 
+    /// The quick switch and setup panels. The overview always goes through `showOverview()`.
     private func show(_ mode: Mode, size: NSSize?, level: NSWindow.Level) {
+        guard mode != .overview else { showOverview(); return }
         closeAll()
+        closeOtherSurfaces()
         let model = SpacesModel.shared
         model.refresh()
         model.filter = ""
@@ -216,25 +297,23 @@ final class Panels {
 
         let screen = NSScreen.screens.first { $0.displayUUID == model.currentSpace?.displayUUID } ?? NSScreen.main
         let screenFrame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-
-        // Overlays sit over live content: a light scrim washes out previews and text. Keep the
-        // app's dark glass identity regardless of the system appearance, like Mission Control.
-        // Set on every show, because panels are reused.
-        if mode != .setup {
-            panel.appearance = NSAppearance(named: .darkAqua)
-        }
+        var size = size
 
         switch mode {
         case .overview:
-            panel.level = .screenSaver
-            panel.contentView = NSHostingView(rootView: OverviewView())
+            return
         case .quickSwitch:
             panel.level = .popUpMenu
-            panel.contentView = NSHostingView(rootView: QuickSwitchView())
-        case .switcher:
-            panel.level = .popUpMenu
-            panel.contentView = NSHostingView(rootView: WindowSwitcherView(appFilter: switcherAppFilter))
+            // Themed: the view scopes itself to this screen; the panel grows with the text size
+            // so eight rows always fit.
+            let themeScreen = screen.map(AppearanceScreen.init)
+            panel.contentView = Self.frosted(NSHostingView(
+                rootView: QuickSwitchView(screen: themeScreen)
+                    .environment(\.appearanceHostFrosts, true)))
+            size = QuickSwitchView.idealSize(for: AppearanceStore.shared.surface(.quickSwitch,
+                                                                                screen: themeScreen ?? .reference))
         case .setup:
+            // Setup is an app window, not an overlay: it keeps the fixed chrome (no theme scope).
             panel.level = .floating
             panel.contentView = NSHostingView(rootView: SetupView(openOverview: { [weak self] in
                 self?.closeAll()
@@ -244,36 +323,27 @@ final class Panels {
             }))
         }
 
-        var frame: NSRect
-        if mode == .overview {
-            let native = UserDefaults.standard.bool(forKey: "Overview.nativeMode")
-            if native {
-                // Native style is a per-display experience, like Mission Control: one strip and
-                // one big preview on the display you are looking at.
-                frame = screenFrame
-            } else {
-                // The grid groups Spaces per display, so it covers every screen at once.
-                frame = NSScreen.screens.reduce(CGRect.null) { $0.union($1.frame) }
-                if frame.isNull { frame = screenFrame }
-            }
-        } else {
-            var resolved = size ?? NSSize(width: 500, height: 400)
-            // Setup carries a variable number of rows: measure the content instead of
-            // guessing a height that ends up cutting the buttons off.
-            if mode == .setup, let hosting = panel.contentView {
-                let fit = hosting.fittingSize
-                resolved = NSSize(width: max(460, min(fit.width, 560)),
-                                  height: min(fit.height, screenFrame.height - 120))
-            }
-            frame = NSRect(x: screenFrame.midX - resolved.width / 2,
+        var resolved = size ?? NSSize(width: 500, height: 400)
+        // Setup carries a variable number of rows: measure the content instead of
+        // guessing a height that ends up cutting the buttons off.
+        if mode == .setup, let hosting = panel.contentView {
+            let fit = hosting.fittingSize
+            resolved = NSSize(width: max(460, min(fit.width, 560)),
+                              height: min(fit.height, screenFrame.height - 120))
+        }
+        let frame = NSRect(x: screenFrame.midX - resolved.width / 2,
                            y: screenFrame.midY - resolved.height / 2 + screenFrame.height * 0.06,
                            width: resolved.width, height: resolved.height)
-        }
         panel.setFrame(frame, display: true)
         panel.contentView?.wantsLayer = true
         panel.contentView?.autoresizingMask = [.width, .height]
-        panel.contentView?.layer?.cornerRadius = mode == .overview ? 0 : Design.panelRadius
-        panel.contentView?.layer?.masksToBounds = true
+        if mode == .quickSwitch {
+            // Appearance, shadow and the theme's corner radius, kept in sync while it is open.
+            AppearanceWindowStyler.apply(to: panel, surface: .quickSwitch, screen: screen, roundCorners: true)
+        } else {
+            panel.contentView?.layer?.cornerRadius = Design.panelRadius
+            panel.contentView?.layer?.masksToBounds = true
+        }
 
         panel.alphaValue = 1
         NSApp.activate(ignoringOtherApps: true)
@@ -281,7 +351,6 @@ final class Panels {
         self.mode = mode
 
         if HotKeys.shared.isTrusted == false { HotKeys.shared.requestAccess() }
-        if mode == .overview { SpacesModel.shared.prefetchThumbnails() }
     }
 
     func closeAll(animated: Bool = true) {
@@ -289,12 +358,16 @@ final class Panels {
         // accessory-app windows proved unreliable (they left panels on screen), and the
         // SpaceTransition overlay already carries the animation that matters.
         _ = animated
-        let visible = windows.values.filter { $0.isVisible } + overviewPanels.values.filter { $0.isVisible }
+        // Every panel we own, visible or not: `isVisible` lies above the screen-saver level and
+        // a panel skipped here is an orphan frozen over the desktop.
+        let visible = Array(windows.values) + Array(overviewPanels.values) + fadingPanels
+        fadingPanels.removeAll()
         overviewPanels.removeAll()
         mode = nil
         isHolding = false
         holdMode = nil
         HotkeyLog.write("closeAll: \(visible.count) visible, \(overviewPanels.count) overview after clear")
+        Thumbnails.shared.stopLive()
         visible.forEach { panel in
             panel.orderOut(nil)
             panel.contentView = nil
@@ -307,6 +380,12 @@ final class Panels {
 
     private func handle(_ event: NSEvent, mode: Mode) -> Bool {
         let model = SpacesModel.shared
+        if mode == .overview {
+            return OverviewKeyboard.handle(event, close: { [weak self] in
+                self?.dismissOverview()
+                MissionControlOverlay.shared.dismissNativeIfVisible()
+            })
+        }
         switch event.keyCode {
         case 53: // esc
             closeAll()
@@ -314,26 +393,16 @@ final class Panels {
             // like the panel vanished into a frozen screen.
             MissionControlOverlay.shared.dismissNativeIfVisible()
             return true
-        case 36, 76: // return / enter
-            if mode == .overview {
-                let visible = model.visibleSpaces
-                if visible.indices.contains(model.selection) { model.switchTo(visible[model.selection]) }
-                return true
-            }
-            if mode == .switcher {
-                let rows = model.filteredWindows()
-                if rows.indices.contains(model.selection) { model.focus(rows[model.selection]) }
-                return true
-            }
+        case 36, 76: // return / enter (the quick switch's field submits itself)
             return false
         case 48: // tab
             step(by: event.modifierFlags.contains(.shift) ? -1 : 1, mode: mode)
             return true
         case 125: // down
-            step(by: mode == .switcher ? 4 : 1, mode: mode)
+            step(by: 1, mode: mode)
             return true
         case 126: // up
-            step(by: mode == .switcher ? -4 : -1, mode: mode)
+            step(by: -1, mode: mode)
             return true
         case 123 where model.filter.isEmpty: // left
             step(by: -1, mode: mode)
@@ -350,10 +419,10 @@ final class Panels {
         let model = SpacesModel.shared
         let count: Int
         switch mode {
-        case .overview, .quickSwitch, .setup: count = model.visibleSpaces.count
-        case .switcher: count = model.filteredWindows().count
+        case .overview, .setup: count = model.visibleSpaces.count
+        case .quickSwitch: count = min(QuickSwitchView.maxRows, model.rankedSpaces(for: model.filter).count)
         }
         guard count > 0 else { return }
-        model.selection = min(max(0, model.selection + delta), count - 1)
+        model.advanceSelection(by: delta, count: count)
     }
 }

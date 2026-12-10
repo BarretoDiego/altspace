@@ -1,9 +1,12 @@
 import SwiftUI
 import AppKit
 
-/// A rounded card per Space: the real layout of its windows, its colour and its name.
-/// Every dimension comes from the caller so all cards across displays stay identical.
-struct SpaceCard: View {
+/// One Space in the overview grid: a miniature of its desktop with the real windows where they
+/// are, and a label row underneath (so text never sits on top of a preview).
+///
+/// The card is `Equatable` on what it draws: the grid re-evaluates when the selection or the hover
+/// moves, and only the cards whose own inputs changed run their body. Thumbnails update per tile.
+struct SpaceCard: View, Equatable {
     let space: SpaceRef
     let isCurrent: Bool
     let isSelected: Bool
@@ -14,284 +17,166 @@ struct SpaceCard: View {
     /// The display's rectangle in Quartz coordinates. Windows are normalised against it, so a
     /// card reads as the real desktop even when only one small window is open.
     var canvas: CGRect? = nil
+    /// Width / height of the preview; the display's own aspect so the desktop fills the card.
+    var aspect: CGFloat = Design.cardAspect
+    var isRenaming: Bool = false
     @Binding var renaming: String?
 
-    @ObservedObject private var thumbs = Thumbnails.shared
-    @Environment(\.colorScheme) private var scheme
+    /// Height of the label row. The grid sizes cells with it, so it is fixed; text scales inside.
+    static let labelHeight: CGFloat = 34
+    /// The label row height a theme would ideally use (large text). `OverviewView` can adopt it.
+    static func labelHeight(for style: SurfaceStyle) -> CGFloat { max(labelHeight, style.type.size(13) + 21) }
+
+    @SurfaceTokens(.overview) private var style
     @State private var hovering = false
+    @State private var dropTargeted = false
     @State private var draft = ""
     @FocusState private var nameFocused: Bool
 
+    static func == (lhs: SpaceCard, rhs: SpaceCard) -> Bool {
+        lhs.space == rhs.space && lhs.isCurrent == rhs.isCurrent && lhs.isSelected == rhs.isSelected
+            && lhs.windows == rhs.windows && lhs.name == rhs.name && lhs.color == rhs.color
+            && lhs.symbol == rhs.symbol && lhs.canvas == rhs.canvas && lhs.aspect == rhs.aspect
+            && lhs.isRenaming == rhs.isRenaming
+    }
+
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous)
     }
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            cardBackground
-            previewLayer
-            bottomScrim
-            chrome
+        let _ = OverviewRenderTrace.hit("card\(space.number)")
+        VStack(spacing: 0) {
+            preview
+                .aspectRatio(aspect, contentMode: .fit)
+            label
+                .frame(height: Self.labelHeight)
         }
-        .aspectRatio(Design.cardAspect, contentMode: .fit)
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(borderColor, lineWidth: isSelected ? 2 : 1)
-        )
-        .overlay(
-            shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.05 : 0.30), lineWidth: 0.5)
-                .padding(0.5)
-                .opacity(isSelected ? 0 : 1)
-        )
-        .shadow(color: .black.opacity(scheme == .dark ? (hovering || isSelected ? 0.42 : 0.22) : 0.16),
-                radius: hovering || isSelected ? 20 : 10,
-                y: hovering || isSelected ? 9 : 4)
-        .shadow(color: isSelected ? color.opacity(0.45) : .clear, radius: 18)
-        .offset(y: hovering && !isSelected ? -2 : 0)
-        .contentShape(shape)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.18), value: hovering)
-        .animation(.easeOut(duration: 0.22), value: isSelected)
-        .accessibilityElement(children: .ignore)
+        .modifier(OverviewSpaceDrop(space: space, isTargeted: $dropTargeted))
+        .animation(style.motion.ease(0.15), value: hovering)
+        .animation(style.motion.ease(0.18), value: isSelected)
+        .animation(style.motion.ease(0.15), value: dropTargeted)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityText)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private var borderColor: Color {
-        if isSelected { return color }
-        if hovering { return color.opacity(0.62) }
-        return color.opacity(isCurrent ? 0.52 : 0.22)
-    }
+    // MARK: - Preview
 
-    // MARK: - Background
-
-    private var cardBackground: some View {
-        ZStack {
-            shape.fill(
-                LinearGradient(
-                    colors: scheme == .dark
-                        ? [color.opacity(0.30), color.opacity(0.10), Color.black.opacity(0.46)]
-                        : [color.opacity(0.22), color.opacity(0.07), Color.white.opacity(0.55)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-            )
-            LinearGradient(
-                colors: [Color.white.opacity(scheme == .dark ? 0.07 : 0.34), .clear],
-                startPoint: .top, endPoint: .center
-            )
-            if hovering {
-                shape.fill(Color.primary.opacity(0.035))
-            }
-        }
-    }
-
-    /// A soft floor under the window previews so they sit on something, not in a void.
-    private var bottomScrim: some View {
-        LinearGradient(
-            colors: [.clear, Color.black.opacity(windows.isEmpty ? 0.0 : 0.34)],
-            startPoint: .center, endPoint: .bottom
-        )
-        .allowsHitTesting(false)
-    }
-
-    // MARK: - Window previews
-
-    private var previewLayer: some View {
-        GeometryReader { geo in
-            let inset: CGFloat = 14
-            let area = CGRect(x: inset, y: inset,
-                              width: max(1, geo.size.width - inset * 2),
-                              height: max(1, geo.size.height - inset * 2))
-            let union = windows.reduce(CGRect.null) { $0.union($1.frame) }
-            // Prefer the display's own rectangle; the union of windows is the fallback.
-            let reference = (canvas?.width ?? 0) > 2 ? canvas! : union
-
-            if windows.isEmpty || reference.isNull || reference.width < 2 || reference.height < 2 {
+    private var preview: some View {
+        let lifted = hovering || isSelected
+        let shadow = style.shadow(lifted ? 2 : 1)
+        return ZStack {
+            OverviewDesktopBackground(tint: color)
+            if windows.isEmpty {
                 emptyState
-                    .frame(width: geo.size.width, height: geo.size.height)
-            } else {
-                // Fit the whole desktop inside the card instead of stretching it: windows keep
-                // their real proportions, and the card keeps a calm margin.
-                let scale = min(area.width / reference.width, area.height / reference.height)
-                let width = reference.width * scale
-                let height = reference.height * scale
-                let originX = area.midX - width / 2
-                let originY = area.midY - height / 2
-
-                ZStack(alignment: .topLeading) {
-                    ForEach(windows) { window in
-                        windowThumb(window)
-                            .frame(width: max(30, window.frame.width * scale),
-                                   height: max(22, window.frame.height * scale))
-                            .offset(x: originX + (window.frame.minX - reference.minX) * scale,
-                                    y: originY + (window.frame.minY - reference.minY) * scale)
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            } else if let reference = OverviewWindowMosaic.reference(canvas: canvas, windows: windows) {
+                OverviewWindowMosaic(windows: windows, reference: reference, inset: 0,
+                                     cornerRadius: 5, minimumSize: CGSize(width: 26, height: 18),
+                                     maxIconSize: 26)
+            }
+            if dropTargeted { dropOverlay }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(
+            style.foreground.opacity(hovering ? max(0.22, style.shape.borderOpacity) : style.shape.borderOpacity),
+            lineWidth: hovering ? max(1, style.borderWidth) : style.borderWidth))
+        .overlay(alignment: .topLeading) {
+            // The selection ring already says "you are here"; showing both competed for the eye.
+            if isCurrent && !isSelected && style.labels.currentBadge {
+                CurrentBadge(style: style).padding(9)
             }
         }
-        .allowsHitTesting(false)
+        .overlay(alignment: .topTrailing) {
+            if style.labels.spaceNumbers { SpaceNumberBadge(style: style, number: space.number).padding(8) }
+        }
+        // Selection is a focus ring drawn outside the card, unmistakable from the "Current" badge.
+        .overlay(
+            RoundedRectangle(cornerRadius: style.cardRadius + 5, style: .continuous)
+                .strokeBorder(style.accent, lineWidth: 3)
+                .padding(-6)
+                .opacity(isSelected ? 1 : 0)
+        )
+        .shadow(color: shadow.color, radius: shadow.radius, y: shadow.y)
+        .scaleEffect(hovering && !isSelected ? style.motion.scale(1.01) : 1)
+        .onTapGesture { SpacesModel.shared.switchTo(space) }
+        .contextMenu {
+            Button("Switch to this Space") { SpacesModel.shared.switchTo(space) }
+            Button("Send the front window here") { _ = SpacesModel.shared.moveFrontWindow(to: space) }
+            Divider()
+            Button("Rename…") { startRename() }
+        }
     }
 
-    @ViewBuilder
-    private func windowThumb(_ window: WindowInfo) -> some View {
-        if let image = thumbs.image(for: window.id) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(0.38), radius: 6, y: 2)
-        } else {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.black.opacity(0.34))
-                .overlay {
-                    if let icon = NSRunningApplication(processIdentifier: window.pid)?.icon {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 24, height: 24)
-                            .opacity(0.9)
-                    } else {
-                        Image(systemName: "macwindow")
-                            .font(.system(size: 15, weight: .light))
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
-                )
+    private var dropOverlay: some View {
+        ZStack {
+            shape.fill(style.accent.opacity(0.22))
+            shape.strokeBorder(style.accent, style: StrokeStyle(lineWidth: 2.5, dash: [7, 5]))
+            Label("Move here", systemImage: "arrow.down.to.line")
+                .font(style.type.title)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Capsule().fill(Color.black.opacity(0.55)))
         }
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 
     private var emptyState: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                    Color.primary.opacity(scheme == .dark ? 0.13 : 0.16),
-                    style: StrokeStyle(lineWidth: 1, dash: [4, 5])
-                )
-                .padding(16)
-
-            VStack(spacing: 7) {
-                Image(systemName: "rectangle.dashed")
-                    .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(.primary.opacity(0.38))
-                Text("No windows")
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.58))
-                Text("An empty Space, ready for work.")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.42))
-            }
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: style.scaled(22), weight: .light))
+                .foregroundStyle(color.opacity(0.9))
+            Text("Empty")
+                .font(style.type.label)
+                .foregroundStyle(.white.opacity(0.55))
         }
+        .allowsHitTesting(false)
     }
 
-    // MARK: - Chrome
+    // MARK: - Label
 
-    private var chrome: some View {
-        VStack {
-            HStack(alignment: .top) {
-                if isCurrent {
-                    currentBadge
-                }
-                Spacer(minLength: 8)
-                Text("\(space.number)")
-                    .font(Design.Typeface.number)
-                    .foregroundStyle(.white.opacity(0.82))
-                    .frame(minWidth: 22, minHeight: 20)
-                    .background(Capsule().fill(Color.black.opacity(0.32)))
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                namePill
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(12)
-    }
-
-    private var currentBadge: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 5, height: 5)
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.6), lineWidth: 0.5))
-            Text("Current")
-                .font(.system(size: 9.5, weight: .semibold))
-                .textCase(.uppercase)
-                .kerning(0.5)
-                .foregroundStyle(.white.opacity(0.94))
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background(Capsule().fill(Color.black.opacity(0.30)))
-        .glassCapsule(tint: color.opacity(0.18), interactive: false)
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
-    }
-
-    private var namePill: some View {
+    private var label: some View {
         HStack(spacing: 7) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(style.type.font(11, .semibold))
                 .foregroundStyle(color)
 
-            if renaming == space.key {
+            if isRenaming {
                 TextField("Name", text: $draft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .tint(color)
-                    .frame(width: 120)
+                    .font(style.type.emphasis)
+                    .foregroundStyle(style.primaryText)
+                    .frame(maxWidth: 220)
                     .focused($nameFocused)
                     .onSubmit { commitRename() }
                     .onExitCommand { renaming = nil }
-                    .onAppear { nameFocused = true }
+                    .onAppear { draft = name; nameFocused = true }
             } else {
                 Text(name)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
+                    .font(isSelected || isCurrent ? style.type.emphasis : style.type.body)
+                    .foregroundStyle(isSelected || isCurrent ? style.primaryText : style.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .minimumScaleFactor(0.8)
+                    .onTapGesture(count: 2) { startRename() }
             }
+
+            Text(windows.isEmpty ? "" : (windows.count == 1 ? "1 window" : "\(windows.count) windows"))
+                .font(style.type.caption)
+                .foregroundStyle(style.tertiaryText)
+                .lineLimit(1)
+                .layoutPriority(-1)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(Capsule().fill(Color.black.opacity(0.34)))
-        .glassCapsule(tint: color.opacity(0.22), interactive: false)
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
-        .onTapGesture(count: 2) {
-            draft = name
-            renaming = space.key
-        }
-        .contextMenu {
-            Button("Rename…") {
-                draft = name
-                renaming = space.key
-            }
-            Menu("Colour") {
-                ForEach(Array(Store.colorChoices.enumerated()), id: \.offset) { _, hex in
-                    Button {
-                        Store.shared.setColor(space, hex: hex)
-                    } label: {
-                        Text(hex.map { $0 } ?? "Default")
-                    }
-                }
-            }
-            Menu("Icon") {
-                ForEach(Store.symbolChoices, id: \.self) { candidate in
-                    Button {
-                        Store.shared.setSymbol(space, symbol: candidate)
-                    } label: {
-                        Label(candidate, systemImage: candidate)
-                    }
-                }
-            }
-        }
+        .legible(style)
+        .padding(.horizontal, 6)
+        .frame(maxHeight: .infinity)
+        .labelPlate(style, in: RoundedRectangle(cornerRadius: style.controlRadius, style: .continuous))
+        .padding(.top, 5)
     }
 
     private var accessibilityText: String {
@@ -302,8 +187,30 @@ struct SpaceCard: View {
         return parts.joined(separator: ", ")
     }
 
+    private func startRename() {
+        draft = name
+        renaming = space.key
+    }
+
     private func commitRename() {
         Store.shared.rename(space, to: draft)
         renaming = nil
+    }
+}
+
+/// The wallpaper we can honestly draw: the Space's own colour as a soft gradient.
+/// No fake menu bar, no fake dock — only the windows are real.
+struct OverviewDesktopBackground: View {
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [tint.opacity(0.34), tint.opacity(0.12), Color.black.opacity(0.62)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [tint.opacity(0.24), .clear],
+                           center: .topTrailing, startRadius: 10, endRadius: 700)
+            Color.black.opacity(0.12)
+        }
+        .allowsHitTesting(false)
     }
 }

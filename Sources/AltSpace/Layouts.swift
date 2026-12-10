@@ -7,11 +7,16 @@ import ApplicationServices
 /// belonged to the main display, so a restore on a different monitor arrangement can tell which
 /// entries were meant to stay on the primary screen.
 struct WindowLayoutEntry: Codable, Equatable {
+    /// `SpaceRef.key` at save time: "space:<uuid>" (persistent) or, in files written by earlier
+    /// builds, the positional "display#n" key.
     var spaceKey: String
     var bundleID: String
     var title: String
     var frame: CGRect
     var isOnPrimaryDisplay: Bool
+    /// The Space's positional key ("display#n") at save time, so a Space whose uuid is gone
+    /// (Spaces recreated after a reset) can still be found by display + position.
+    var positionKey: String? = nil
 }
 
 struct WindowLayout: Codable, Equatable {
@@ -40,12 +45,18 @@ struct CurrentSpaceOnlyMover: SpaceMoving {
 /// `SpaceMoving` protocol these features use. Keeping the protocol means a test can inject a fake
 /// and the features do not depend on private WindowServer details.
 struct WindowMoverAdapter: SpaceMoving {
+    /// False for automatic restores (launch, display change, wake): only the silent strategies
+    /// are allowed (process assignment, or a display hop onto an already visible Space). Never
+    /// take over the cursor or flip Spaces while the person is working.
+    var interactive = true
+
     @discardableResult
     func move(windowID: CGWindowID, to spaceID: CGSSpaceID, displayUUID: String) -> Bool {
-        if case .success = WindowMover.move(windowID, to: spaceID, displayUUID: displayUUID) {
-            return true
+        switch WindowMover.move(windowID, to: spaceID, displayUUID: displayUUID,
+                                options: interactive ? .default : .silent) {
+        case .success: return true
+        case .failure(let error): return error.isBenign
         }
-        return false
     }
 }
 
@@ -74,23 +85,34 @@ struct RestoreIssue: Equatable {
     var bundleID: String
     var title: String
     var reason: String
+    /// Expected outcomes (app not running yet, Space removed since the save) are not failures.
+    var expected = false
 }
 
 struct RestoreReport: Equatable {
-    /// Windows whose position/size the Accessibility API accepted.
+    /// Windows whose position/size the Accessibility API accepted (or that were already there).
     var applied: Int
     /// Windows handed to a `SpaceMoving` implementation successfully.
     var movedToSpace: Int
-    /// Windows restored inside the Space they were already on (no mover available).
+    /// Windows restored inside the Space they were already on (the move was refused or skipped).
     var repositionedOnly: Int
     var issues: [RestoreIssue]
+
+    var skipped: Int { issues.filter(\.expected).count }
+    var failures: [RestoreIssue] { issues.filter { !$0.expected } }
 
     var summary: String {
         var parts = ["Restored \(applied) window(s)"]
         if movedToSpace > 0 { parts.append("\(movedToSpace) moved to their Space") }
         if repositionedOnly > 0 { parts.append("\(repositionedOnly) stayed in the current Space") }
-        if !issues.isEmpty { parts.append("\(issues.count) issue(s)") }
+        if skipped > 0 { parts.append("\(skipped) skipped (app not running / Space gone)") }
+        if !failures.isEmpty { parts.append("\(failures.count) issue(s)") }
         return parts.joined(separator: ", ") + "."
+    }
+
+    /// One line per issue, for the log.
+    var details: [String] {
+        issues.map { "\($0.expected ? "skip" : "issue") \($0.bundleID) “\($0.title)” @\($0.spaceKey.suffix(6)): \($0.reason)" }
     }
 }
 
@@ -142,7 +164,8 @@ final class Layouts {
                                              bundleID: bundleID,
                                              title: window.title,
                                              frame: window.frame,
-                                             isOnPrimaryDisplay: primary.contains(center)))
+                                             isOnPrimaryDisplay: primary.contains(center),
+                                             positionKey: space.legacyKey))
         }
         entries.sort {
             ($0.spaceKey, $0.bundleID, $0.title) < ($1.spaceKey, $1.bundleID, $1.title)
@@ -159,26 +182,31 @@ final class Layouts {
     /// hands windows that belong to another Space to `WindowMover` (blocking, possibly seconds per
     /// window). Call it off the main thread. Throws `.accessibilityNotGranted` before doing
     /// anything when the process is not trusted.
-    func restore(name: String, mover: SpaceMoving? = WindowMoverAdapter()) throws -> RestoreReport {
+    func restore(name: String, mover: SpaceMoving? = WindowMoverAdapter(), dryRun: Bool = false) throws -> RestoreReport {
         guard AXIsProcessTrusted() else { throw LayoutError.accessibilityNotGranted }
         let layout = try load(name: name)
         let spaces = CGS.shared.spaces()
         let map = CGS.shared.windowSpaceMap(spaceIDs: spaces.map(\.id))
         let windows = CGS.shared.windows(spaceMap: map)
-        let spacesByKey = Dictionary(uniqueKeysWithValues: spaces.map { ($0.key, $0) })
-        let currentByDisplay = Dictionary(uniqueKeysWithValues: CGS.shared.displays().map { ($0.uuid, $0.currentSpaceID) })
         var axCache: [pid_t: [AXUIElement]] = [:]
+        /// Live windows already claimed by an earlier entry: two saved entries with the same title
+        /// ("New Tab" ×2) must land on two different windows, not move one window twice.
+        var claimedServer = Set<CGWindowID>()
+        var claimedAX = Set<String>()
         var report = RestoreReport(applied: 0, movedToSpace: 0, repositionedOnly: 0, issues: [])
 
+        func issue(_ entry: WindowLayoutEntry, _ reason: String, expected: Bool = false) {
+            report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
+                                              title: entry.title, reason: reason, expected: expected))
+        }
+
         for entry in layout.entries {
-            guard let target = spacesByKey[entry.spaceKey] else {
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title, reason: "that Space no longer exists"))
+            guard let target = Self.resolveSpace(for: entry, in: spaces) else {
+                issue(entry, "that Space no longer exists", expected: true)
                 continue
             }
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: entry.bundleID).first else {
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title, reason: "the app is not running"))
+                issue(entry, "the app is not running", expected: true)
                 continue
             }
 
@@ -191,66 +219,74 @@ final class Layouts {
                 axCache[pid] = read
                 elements = read
             }
-            guard !elements.isEmpty else {
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title, reason: "the app exposes no windows to Accessibility"))
+
+            // The WindowServer sees windows on every Space; Accessibility often only those of the
+            // visible Spaces. Match against the server list first (it is the truth for "is it open"),
+            // then find its AX element for the frame.
+            let serverWindows = windows.filter { $0.pid == pid && !claimedServer.contains($0.id) }
+            let serverCandidates = serverWindows.map { LayoutCandidate(title: $0.title, frame: $0.frame, windowID: $0.id) }
+            let allowSingle = windows.filter { $0.pid == pid }.count == 1
+            guard let serverIndex = Self.bestMatch(for: entry, among: serverCandidates, allowSingleFallback: allowSingle) else {
+                issue(entry, serverWindows.isEmpty && windows.contains(where: { $0.pid == pid })
+                      ? "matched windows already taken by other entries" : "no window with that title is open")
                 continue
             }
+            let live = serverWindows[serverIndex]
+            claimedServer.insert(live.id)
 
-            // The WindowServer records are used only to obtain a CGWindowID for SpaceMoving.
-            // Picking the window itself is title/frame based, exactly as the saved entry is.
-            let serverWindows = windows.filter { $0.pid == pid }
-            let serverCandidates = serverWindows.map {
-                LayoutCandidate(title: $0.title, frame: $0.frame, windowID: $0.id)
-            }
-            var candidates: [LayoutCandidate] = []
-            for element in elements {
-                let title = axTitle(element)
-                let frame = axFrame(element) ?? .zero
-                let probe = WindowLayoutEntry(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                              title: title, frame: frame, isOnPrimaryDisplay: true)
-                let windowID = Self.bestMatch(for: probe, among: serverCandidates).map { serverWindows[$0].id }
-                candidates.append(LayoutCandidate(title: title, frame: frame, windowID: windowID))
+            var element: AXUIElement?
+            for (index, candidate) in elements.enumerated() where !claimedAX.contains("\(pid):\(index)") {
+                var wid: CGWindowID = 0
+                if _AXUIElementGetWindow(candidate, &wid) == .success, wid == live.id {
+                    element = candidate
+                    claimedAX.insert("\(pid):\(index)")
+                    break
+                }
             }
 
-            guard let index = Self.bestMatch(for: entry, among: candidates) else {
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title, reason: "no window with that title is open"))
-                continue
-            }
-
-            let element = elements[index]
             let frame = Self.sanitized(entry.frame)
-            if setFrame(frame, on: element) {
-                report.applied += 1
+            if Self.distance(frame, live.frame) < 2 {
+                report.applied += 1                      // already where it belongs
+            } else if let element {
+                if dryRun || setFrame(frame, on: element) {
+                    report.applied += 1
+                } else {
+                    issue(entry, "Accessibility refused the new frame")
+                }
             } else {
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title, reason: "Accessibility refused the new frame"))
+                issue(entry, "the window is open but not reachable through Accessibility (other Space); frame left as is")
             }
 
-            let alreadyOnTarget = candidates[index].windowID.flatMap { id in
-                windows.first { $0.id == id }?.spaceIDs.contains(target.id)
-            } ?? false
-            guard !alreadyOnTarget, currentByDisplay[target.displayUUID] != target.id else { continue }
-
-            guard let mover, let windowID = candidates[index].windowID else {
+            guard !live.spaceIDs.contains(target.id) else { continue }
+            guard let mover else {
                 report.repositionedOnly += 1
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title,
-                                                  reason: "no window mover available, so only the frame was restored"))
+                issue(entry, "no window mover available, so only the frame was restored")
                 continue
             }
-            if mover.move(windowID: windowID, to: target.id, displayUUID: target.displayUUID) {
+            if dryRun {
+                let plan = (try? WindowMover.plan(windowID: live.id, to: target.id, displayUUID: target.displayUUID).get())
+                issue(entry, "would move to its Space via \(plan.map { "\($0)" } ?? "nothing (refused)")", expected: true)
+                continue
+            }
+            if mover.move(windowID: live.id, to: target.id, displayUUID: target.displayUUID) {
                 report.movedToSpace += 1
             } else {
                 report.repositionedOnly += 1
-                report.issues.append(RestoreIssue(spaceKey: entry.spaceKey, bundleID: entry.bundleID,
-                                                  title: entry.title,
-                                                  reason: "the WindowServer refused the move; only the frame was restored"))
+                issue(entry, "the window could not be moved to its Space without disturbing the person (several windows of the app share it); only the frame was restored")
             }
         }
 
         return report
+    }
+
+    /// The live Space an entry belongs to: its persistent key first, then the positional key
+    /// (files from earlier builds stored "display#n" as `spaceKey`; newer ones keep it in
+    /// `positionKey` for Spaces whose uuid no longer exists).
+    static func resolveSpace(for entry: WindowLayoutEntry, in spaces: [SpaceRef]) -> SpaceRef? {
+        if let space = spaces.first(where: { $0.key == entry.spaceKey }) { return space }
+        if let space = spaces.first(where: { $0.legacyKey == entry.spaceKey }) { return space }
+        guard let position = entry.positionKey else { return nil }
+        return spaces.first { $0.legacyKey == position }
     }
 
     // MARK: - Library
@@ -286,7 +322,8 @@ final class Layouts {
 
     /// Exact title, then a looser contains match, then nearest frame for untitled windows.
     /// Every path breaks ties by frame distance, which is what makes duplicate titles safe.
-    static func bestMatch(for entry: WindowLayoutEntry, among candidates: [LayoutCandidate]) -> Int? {
+    static func bestMatch(for entry: WindowLayoutEntry, among candidates: [LayoutCandidate],
+                          allowSingleFallback: Bool = true) -> Int? {
         guard !candidates.isEmpty else { return nil }
         let wanted = normalized(entry.title)
         if !wanted.isEmpty {
@@ -298,7 +335,7 @@ final class Layouts {
             }
             if let index = nearest(entry.frame, loose, candidates) { return index }
             // Single-window app whose title changed (a renamed document): there is no ambiguity.
-            return candidates.count == 1 ? 0 : nil
+            return allowSingleFallback && candidates.count == 1 ? 0 : nil
         }
         return nearest(entry.frame, Array(candidates.indices), candidates, maxDistance: 600)
     }
@@ -525,3 +562,6 @@ final class Layouts {
         return problems
     }
 }
+
+@_silgen_name("_AXUIElementGetWindow")
+private func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError

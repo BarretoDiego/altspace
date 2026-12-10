@@ -221,6 +221,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         addAction(menu, "Quick switch", ShortcutStore.shared.item("quickSwitch")?.display, #selector(showQuickSwitch))
 
         menu.addItem(.separator())
+        if SnapModule.isEnabled { menu.addItem(SnapModule.makeMenuItem()) }
+        menu.addItem(EnvironmentMenu.shared.makeItem())
         menu.addItem(organizeItem())
         menu.addItem(timeItem())
         menu.addItem(.separator())
@@ -281,11 +283,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(rename)
         }
 
-        // No public API creates a Space; offering a button that cannot work would be a lie.
-        let new = NSMenuItem(title: "New Space", action: nil, keyEquivalent: "")
-        new.isEnabled = false
-        new.toolTip = "macOS gives apps no public way to create a Space, so AltSpace does not pretend to."
+        let new = NSMenuItem(title: "New Desktop", action: #selector(newDesktop), keyEquivalent: "")
+        new.target = self
         menu.addItem(new)
+        if let current = model.currentSpace,
+           model.spaces.filter({ $0.displayUUID == current.displayUUID }).count > 1 {
+            let remove = NSMenuItem(title: "Remove “\(store.name(for: current))”", action: #selector(removeCurrentDesktop),
+                                    keyEquivalent: "")
+            remove.target = self
+            menu.addItem(remove)
+        }
 
         root.submenu = menu
         return root
@@ -433,7 +440,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func showOverview() { Panels.shared.toggleOverview() }
-    @objc private func showSwitcher() { Panels.shared.toggleSwitcher() }
+    @objc private func newDesktop() { SpaceLifecycleCommands.createOnDisplayUnderMouse() }
+    @objc private func removeCurrentDesktop() {
+        guard let current = model.currentSpace else { return }
+        SpaceLifecycleCommands.remove(number: current.number)
+    }
+    @objc private func showSwitcher() { SwitcherController.shared.toggle(.windows) }
     @objc private func showQuickSwitch() { Panels.shared.toggleQuickSwitch() }
 
     @objc private func openSettings() {

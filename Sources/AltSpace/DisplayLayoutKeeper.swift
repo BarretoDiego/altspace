@@ -27,7 +27,8 @@ enum Preferences {
         set { defaults.set(newValue, forKey: "layout.autosaveSeconds") }
     }
 
-    /// Disable the Dock's hot corners and Mission Control gestures while AltSpace runs.
+    /// Master switch for `NativeTakeover` (hot corners, gestures, ⌃↑/⌃↓ system shortcuts; each
+    /// area also has `native.takeOver.<area>`). Same key as `NativeTakeover.isEnabled`.
     static var takeOverNative: Bool {
         get { defaults.object(forKey: "native.takeOver") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "native.takeOver") }
@@ -98,6 +99,9 @@ final class DisplayLayoutKeeper {
         guard !isRunning else { return }
         isRunning = true
         lastSignature = Self.signature()
+        // Environments ride on the same lifecycle (launch, display change, wake): starting them
+        // here means main.swift needs no extra wiring.
+        if FeatureModule.environments.isEnabled { EnvironmentManager.shared.start() }
 
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -141,6 +145,7 @@ final class DisplayLayoutKeeper {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        EnvironmentManager.shared.stop()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         autosave?.invalidate()
@@ -161,6 +166,9 @@ final class DisplayLayoutKeeper {
 
     func saveNow(reason: String) {
         guard !isRestoring else { return }
+        // An Environment apply is moving windows right now: the layout on screen is half-applied
+        // and must not overwrite the snapshot of this arrangement.
+        if reason != "quit", EnvironmentManager.shared.suppressesLayoutAutosave { return }
         let now = Date()
         guard reason == "quit" || now.timeIntervalSince(lastSaveAt) > 2 else { return }
         lastSaveAt = now
@@ -201,6 +209,13 @@ final class DisplayLayoutKeeper {
     /// Applies the snapshot for the current arrangement, if it is recent enough.
     func restoreCurrentArrangement(reason: String) {
         guard !isRestoring else { return }
+        // An environment set to apply itself (automatic or ask) owns this monitor configuration:
+        // it restores Spaces, apps and windows itself, so the snapshot restore stands down
+        // instead of racing it. A restore the person asks for still runs.
+        if !Self.manualReasons.contains(reason), EnvironmentManager.shared.claimsCurrentArrangement() {
+            HotkeyLog.write("restore skipped (\(reason)): an environment owns this monitor configuration")
+            return
+        }
         let signature = Self.signature()
         let name = Self.snapshotName(for: signature)
 
@@ -220,16 +235,23 @@ final class DisplayLayoutKeeper {
 
         isRestoring = true
         let layouts = self.layouts
+        // Automatic restores (launch, display change, wake) only use the silent strategies: never
+        // drag a title bar or flip a Space under the person. A restore they asked for may.
+        let interactive = Self.manualReasons.contains(reason)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             defer { DispatchQueue.main.async { self?.isRestoring = false } }
             do {
-                let report = try layouts.restore(name: name)
+                let report = try layouts.restore(name: name, mover: WindowMoverAdapter(interactive: interactive))
                 HotkeyLog.write("restored (\(reason)): \(report.summary)")
+                for line in report.details.prefix(20) { HotkeyLog.write("  restore \(line)") }
             } catch {
                 HotkeyLog.write("restore failed (\(reason)): \(error)")
             }
         }
     }
+
+    /// Reasons that come from a person asking for the restore (menu, settings, URL scheme).
+    private static let manualReasons: Set<String> = ["menu", "settings", "url"]
 
     /// Menu action: remember the current arrangement under a human name.
     func saveManual(name: String = "default") {

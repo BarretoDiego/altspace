@@ -9,6 +9,9 @@ final class HotKeys {
         let keyCode: CGKeyCode
         let flags: CGEventFlags
         let id: String
+        /// Only the hold-to-cycle gestures want the system's key repeat; everything else must
+        /// act once per press, or a held mouse button toggles the panel dozens of times.
+        var allowsRepeat: Bool = false
         let action: () -> Void
     }
 
@@ -24,6 +27,9 @@ final class HotKeys {
     /// Called for every modifier change while the tap is installed, so a panel opened by a
     /// held shortcut can commit when the modifier comes up.
     var onFlagsChanged: ((CGEventFlags) -> Void)?
+
+    /// Events this returns true for pass through untouched (another session owns the keys).
+    var shouldBypass: ((CGEvent) -> Bool)?
 
     var isTrusted: Bool { AXIsProcessTrusted() }
     var isInstalled: Bool { tap != nil }
@@ -69,6 +75,8 @@ final class HotKeys {
             return Unmanaged.passUnretained(event)
         }
 
+        if type == .keyDown, shouldBypass?(event) == true { return Unmanaged.passUnretained(event) }
+
         let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
 
@@ -81,6 +89,11 @@ final class HotKeys {
         let binding = bindings.first { $0.keyCode == code && $0.flags == flags }
         guard let binding else { return Unmanaged.passUnretained(event) }
         swallowed.insert(code)
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        if isRepeat && !binding.allowsRepeat {
+            // Swallow the repeat so the system never sees half a gesture, but do not re-run.
+            return nil
+        }
         HotkeyLog.write("tap fire id=\(binding.id)")
         DispatchQueue.main.async { binding.action() }
         return nil

@@ -32,9 +32,16 @@ final class AppRules {
     private let queue = DispatchQueue(label: "app.altspace.apprules")
 
     /// Injected by the lead once `WindowMover` exists. Nil means "no cross-Space moves".
-    var mover: SpaceMoving? = WindowMoverAdapter()
+    /// Silent strategies only: a rule fires while the person is using the new window, so it must
+    /// never take over the pointer. Multi-window apps fall back to `focusFallback`.
+    var mover: SpaceMoving? = WindowMoverAdapter(interactive: false)
     /// See the type comment. Only used when `mover` is nil or refuses the move.
     var focusFallback = true
+
+    /// Set by `EnvironmentEnforcer`: true when the active environment has its own rule for this
+    /// bundle id, so the environment's rule wins and the global Space Lock stays out of the way
+    /// (two rules pulling one window to different Spaces would loop). Called off the main thread.
+    static var isClaimedByEnvironment: ((String) -> Bool)?
 
     // MARK: - State (queue-owned)
 
@@ -113,6 +120,7 @@ final class AppRules {
     private func startLocked() {
         guard Self.enabled, !running else { return }
         running = true
+        migrateKeysLocked()
 
         let center = NSWorkspace.shared.notificationCenter
         workspaceTokens.append(center.addObserver(
@@ -203,11 +211,13 @@ final class AppRules {
               let ruleKey = ruleMap[bundle]
         else { return }
 
+        if Self.isClaimedByEnvironment?(bundle) == true { return }
         let now = Date()
         if let last = lastHandled[bundle], now.timeIntervalSince(last) < Self.debounce { return }
 
         let spaces = CGS.shared.spaces()
-        guard let target = spaces.first(where: { $0.key == ruleKey }) else { return }
+        guard let target = spaces.first(where: { $0.key == ruleKey })
+                ?? spaces.first(where: { $0.legacyKey == ruleKey }) else { return }
         let map = CGS.shared.windowSpaceMap(spaceIDs: spaces.map(\.id))
         let windows = CGS.shared.windows(spaceMap: map).filter { $0.pid == pid }
         guard !windows.isEmpty else { return }
@@ -231,6 +241,19 @@ final class AppRules {
     }
 
     // MARK: - Persistence
+
+    /// Rules written by earlier builds point at the positional "display#n" key. Rewrite each one
+    /// that names a Space present now to that Space's persistent key (`SpaceRef.key`).
+    private func migrateKeysLocked() {
+        let spaces = CGS.shared.spaces()
+        var changed = false
+        for (bundle, key) in ruleMap {
+            guard let space = spaces.first(where: { $0.legacyKey == key }), space.key != key else { continue }
+            ruleMap[bundle] = space.key
+            changed = true
+        }
+        if changed { persistLocked() }
+    }
 
     private func load() -> [String: String] {
         guard let data = try? Data(contentsOf: url) else { return [:] }

@@ -2,17 +2,71 @@ import SwiftUI
 import AppKit
 
 /// ⌃Space: a compact list of Spaces. Type a few letters, press Return, you are there.
+///
+/// The root names its surface and screen for the appearance system; the host may pass the screen
+/// it put the panel on, otherwise the current Space's display is used.
 struct QuickSwitchView: View {
+    var screen: AppearanceScreen? = nil
+
+    static let maxRows = 8
+
+    var body: some View {
+        QuickSwitchContent()
+            .appearanceScope(.quickSwitch,
+                             screen: screen ?? AppearanceScreen.display(SpacesModel.shared.currentSpace?.displayUUID))
+    }
+
+    /// Panel size for a theme: the rows that actually exist, capped at eight, so four Spaces do not
+    /// open a panel with four empty rows at the bottom.
+    static func idealSize(for style: SurfaceStyle) -> CGSize {
+        let row = QuickSwitchContent.rowHeight(style)
+        let rows = min(max(SpacesModel.shared.spaces.count, 1), QuickSwitchContent.maxRows)
+        let height = 54 + 1 + 12 + row * CGFloat(rows) + 35
+        return CGSize(width: max(460, (460 * style.type.scale).rounded()), height: height.rounded())
+    }
+}
+
+private struct QuickSwitchContent: View {
     @ObservedObject private var model = SpacesModel.shared
     @ObservedObject private var store = Store.shared
     @FocusState private var focused: Bool
     @State private var appeared = false
+    /// Hover only steers the selection after the panel has been up for a beat, so opening it
+    /// under the pointer does not yank the selection off the current Space.
+    @State private var acceptsHover = false
+    /// What we picked on open, so a late Space refresh can move it to the real current Space
+    /// without fighting a selection the person already made.
+    @State private var openedSelection = 0
     @Environment(\.colorScheme) private var scheme
+    @SurfaceTokens(.quickSwitch) private var style
+
+    /// Two lines per row: the Space name, then what is actually on it.
+    static func rowHeight(_ style: SurfaceStyle) -> CGFloat { max(46, style.type.size(13) + 31) + 1 }
+
+    /// "Dia, Slack · 3 windows" — the point of the list is knowing where things are.
+    private func contents(for space: SpaceRef) -> String {
+        let windows = model.windows(on: space)
+        guard !windows.isEmpty else { return "Empty" }
+        var names: [String] = []
+        for window in windows where !names.contains(window.app) {
+            names.append(window.app)
+            if names.count == 3 { break }
+        }
+        let apps = names.joined(separator: ", ")
+        let count = windows.count
+        return "\(apps) · \(count) window\(count == 1 ? "" : "s")"
+    }
+
+    static let maxRows = QuickSwitchView.maxRows
+
+    /// Spotlight-like: prefix matches first ("mai" → Mail before Gmail), then word prefixes,
+    /// then substrings; a Space's own name outranks its apps, notes and window titles.
+    private var allMatches: [SpaceRef] {
+        model.rankedSpaces(for: model.filter)
+    }
 
     private var matches: [SpaceRef] {
-        let query = model.filter.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return Array(model.spaces.prefix(8)) }
-        return Array(model.visibleSpaces.prefix(8))
+        Array(allMatches.prefix(Self.maxRows))
     }
 
     var body: some View {
@@ -21,12 +75,16 @@ struct QuickSwitchView: View {
 
             Hairline()
 
-            VStack(spacing: 1) {
-                ForEach(Array(matches.enumerated()), id: \.element.id) { index, space in
-                    row(space, index: index)
+            if matches.isEmpty {
+                emptyState
+            } else {
+                VStack(spacing: 1) {
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { index, space in
+                        row(space, index: index)
+                    }
                 }
+                .padding(6)
             }
-            .padding(6)
 
             Spacer(minLength: 0)
 
@@ -34,16 +92,60 @@ struct QuickSwitchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PanelSurface(accent: currentColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: style.panelRadius, style: .continuous)
+                .strokeBorder(style.border, lineWidth: style.borderWidth)
+        )
         .opacity(appeared ? 1 : 0)
-        .scaleEffect(appeared ? 1 : 0.985)
-        .animation(.easeOut(duration: 0.2), value: appeared)
+        .scaleEffect(appeared ? 1 : style.motion.scale(0.985))
+        .animation(style.motion.ease(0.2), value: appeared)
+        .onChange(of: model.filter) { _, _ in
+            // Return always means "the best match" right after typing.
+            model.selection = 0
+        }
         .onAppear {
             model.refresh()
             model.filter = ""
-            model.selection = 0
-            withAnimation(.easeOut(duration: 0.2)) { appeared = true }
+            // Start on the Space you are in, not on the first row of the list.
+            model.selection = currentMatchIndex()
+            openedSelection = model.selection
+            withAnimation(style.motion.ease(0.2)) { appeared = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focused = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { acceptsHover = true }
+            // The Space switch that opened this panel can land a beat after the first read.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                guard model.filter.isEmpty, model.selection == openedSelection else { return }
+                model.selection = currentMatchIndex()
+                openedSelection = model.selection
+            }
         }
+    }
+
+    private func currentMatchIndex() -> Int {
+        guard let current = model.currentSpace,
+              let index = matches.firstIndex(where: { $0.id == current.id }) else { return 0 }
+        return index
+    }
+
+    /// Typing something nothing matches used to leave a blank panel and "0 Spaces".
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: style.scaled(36), weight: .light))
+                .foregroundStyle(style.tertiaryText)
+            Text("Nothing matches “\(model.filter)”")
+                .font(style.type.title)
+                .foregroundStyle(style.primaryText)
+                .multilineTextAlignment(.center)
+            Text("Search a Space by name, note, app or window title.")
+                .font(style.type.font(11.5))
+                .foregroundStyle(style.secondaryText)
+                .multilineTextAlignment(.center)
+            SoftButton(title: "Clear search") { model.filter = "" }
+                .padding(.top, 4)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var currentColor: Color {
@@ -56,13 +158,14 @@ struct QuickSwitchView: View {
     private var search: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.48))
+                .font(style.type.font(14, .semibold))
+                .foregroundStyle(style.tertiaryText)
 
             TextField("Go to a Space…", text: $model.filter)
                 .textFieldStyle(.plain)
-                .font(.system(size: 16, weight: .regular))
-                .tint(Color.accentColor)
+                .font(style.type.font(16))
+                .foregroundStyle(style.primaryText)
+                .tint(style.accent)
                 .focused($focused)
                 .onSubmit { commit() }
 
@@ -71,8 +174,8 @@ struct QuickSwitchView: View {
                     model.filter = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary.opacity(0.35))
+                        .font(style.type.font(12))
+                        .foregroundStyle(style.quaternaryText)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -90,52 +193,61 @@ struct QuickSwitchView: View {
         let selected = index == model.selection
         let color = store.color(for: space)
 
+        let radius = style.radius(8)
+
         return HStack(spacing: 10) {
-            Text("\(space.number)")
-                .font(Design.Typeface.number)
-                .foregroundStyle(.primary.opacity(0.85))
-                .frame(width: 24, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(color.opacity(scheme == .dark ? 0.30 : 0.24))
-                )
+            if style.labels.spaceNumbers {
+                Text("\(space.number)")
+                    .font(style.type.number)
+                    .foregroundStyle(style.primaryText.opacity(0.92))
+                    .frame(minWidth: 24, minHeight: 20)
+                    .background(
+                        RoundedRectangle(cornerRadius: style.radius(5), style: .continuous)
+                            .fill(color.opacity(scheme == .dark ? 0.30 : 0.24))
+                    )
+            }
 
             Image(systemName: store.symbol(for: space))
-                .font(.system(size: 12, weight: .semibold))
+                .font(style.type.font(12, .semibold))
                 .foregroundStyle(color)
-                .frame(width: 17)
+                .frame(width: style.type.size(17))
 
-            Text(store.name(for: space))
-                .font(Design.Typeface.emphasis)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(store.name(for: space))
+                    .font(style.type.emphasis)
+                    .foregroundStyle(style.primaryText)
+                    .lineLimit(1)
+                Text(contents(for: space))
+                    .font(style.type.font(11.5))
+                    .foregroundStyle(style.primaryText.opacity(0.92))
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 8)
 
-            Text(Design.cleanDisplayName(space.displayName))
-                .font(Design.Typeface.caption)
-                .foregroundStyle(.primary.opacity(0.46))
-                .lineLimit(1)
-
-            if space.id == model.currentSpace?.id {
+            if space.id == model.currentSpace?.id && style.labels.currentBadge {
                 HStack(spacing: 4) {
-                    Circle().fill(color).frame(width: 4, height: 4)
+                    Image(systemName: "checkmark")
+                        .font(style.type.font(9.5, .bold))
+                        .foregroundStyle(color)
                     Text("here")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.primary.opacity(0.62))
+                        .font(style.type.font(11, .semibold))
+                        .foregroundStyle(style.primaryText.opacity(0.92))
                 }
-                .padding(.horizontal, 7)
-                .frame(height: 18)
-                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .padding(.horizontal, 8)
+                .frame(height: style.type.size(11) + 10)
             } else {
-                Color.clear.frame(width: 36, height: 1)
+                Color.clear.frame(width: 42, height: 1)
             }
         }
+        .legible(style)
         .padding(.horizontal, 10)
-        .frame(height: 36)
+        .frame(height: Self.rowHeight(style) - 1)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selected ? Color.primary.opacity(scheme == .dark ? 0.09 : 0.055) : .clear)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                // A faint fill plus the colour bar and border: a stronger white fill would
+                // drop the white caption under 4.5:1 on a translucent panel.
+                .fill(selected ? style.foreground.opacity(style.increasedContrast ? 0.12 : 0.06) : .clear)
         )
         .overlay(alignment: .leading) {
             if selected {
@@ -146,12 +258,12 @@ struct QuickSwitchView: View {
             }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .strokeBorder(selected ? color.opacity(0.5) : .clear, lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onTapGesture { model.switchTo(space) }
-        .onHover { inside in if inside { model.selection = index } }
+        .onHover { inside in if inside, acceptsHover { model.selection = index } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(store.name(for: space)), Desktop \(space.number)\(space.id == model.currentSpace?.id ? ", current Space" : "")")
         .accessibilityAddTraits(.isButton)
@@ -166,23 +278,33 @@ struct QuickSwitchView: View {
                 HStack(spacing: 5) {
                     KeyCap(text: "↑↓")
                     Text("navigate")
-                        .font(Design.Typeface.caption)
-                        .foregroundStyle(.primary.opacity(0.5))
+                        .font(style.type.font(11))
+                        .foregroundStyle(style.primaryText.opacity(0.92))
                 }
                 HStack(spacing: 5) {
                     KeyCap(text: "↵")
                     Text("go")
-                        .font(Design.Typeface.caption)
-                        .foregroundStyle(.primary.opacity(0.5))
+                        .font(style.type.font(11))
+                        .foregroundStyle(style.primaryText.opacity(0.92))
                 }
                 Spacer()
-                Text(matches.count == 1 ? "1 Space" : "\(matches.count) Spaces")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.45))
+                Text(countText)
+                    .font(style.type.font(11))
+                    .foregroundStyle(style.primaryText.opacity(0.92))
             }
+            .legible(style)
             .padding(.horizontal, 14)
             .frame(height: 34)
         }
+    }
+
+    /// Total Spaces, never only the filtered ones: "5 Spaces · 0 matches" tells the truth.
+    private var countText: String {
+        let total = model.spaces.count
+        let spaces = total == 1 ? "1 Space" : "\(total) Spaces"
+        let filtered = allMatches.count
+        guard !model.filter.isEmpty else { return spaces }
+        return filtered == 1 ? "\(spaces) · 1 match" : "\(spaces) · \(filtered) matches"
     }
 
     private func commit() {

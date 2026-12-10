@@ -46,6 +46,10 @@ enum Icon: String {
     case save = "square.and.arrow.down"
     case profile = "person.crop.square"
     case rule = "slider.horizontal.3"
+    case appearance = "paintbrush.pointed"
+    case snap = "rectangle.split.2x1"
+    case modules = "square.grid.2x2"
+    case about = "info.square"
 }
 
 struct IconView: View {

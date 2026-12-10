@@ -51,14 +51,23 @@ Tudo é feito com as funções privadas do `SkyLight` que o WindowServer expõe 
 
 `CGSCopySpacesForWindows` existe mas devolve vazio no macOS 27; por isso a relação janela→Space é montada ao contrário, listando as janelas de cada Space.
 
-## Limites legais (importante)
+## Licença
 
-Não há engenharia reversa de binário aqui, e isso foi uma escolha:
+AltSpace é software livre sob **GPL-3.0-or-later** (`LICENSE`), com um termo adicional da seção 7(b) em
+`NOTICE`: todo projeto que copie, modifique ou se baseie no AltSpace precisa ser distribuído com o
+código aberto, sob a mesma licença, e creditar o AltSpace como base no README e na tela "Sobre/Créditos".
+A GPL só alcança quem usa o código; um projeto apenas inspirado, sem código copiado, não fica obrigado.
 
-- O Spacepal é um app fechado de US$ 7,99. **Descompilar o binário e copiar a interface pixel a pixel não é algo que eu faça** — viola os termos e o direito autoral da Halberd.
-- O que dá para usar legalmente, e foi usado: o **dicionário AppleScript público** (`Spacepal.sdef`, dentro do bundle), o **servidor MCP MIT** (`HalberdLLC/spacepal-mcp`, que documenta cada comando e o esquema `spacepal://`), e os **arquivos JSON de estado** que o app escreve no seu próprio Mac. Isso descreve o comportamento sem copiar código.
-- Este app implementa as **mesmas funções** com **código e desenho próprios**. Funcionalidade não é protegida por direito autoral; a expressão visual é. Por isso: mesmo layout de grid, mesmos atalhos, mesma ideia — ícones, textos e arte são nossos.
-- O **AltTab é GPL-3.0**. O checkout em `_research/alt-tab-macos` é referência de leitura (as assinaturas de `SkyLight` e a técnica de captura). Nada de código dele foi colado aqui. Se algum dia for reaproveitado, o projeto inteiro passa a ser GPL-3.0.
+## Código de terceiros
+
+- Código de outro projeto só entra quando a licença dele permite e é compatível com a GPL-3.0 (GPL-3.0,
+  MIT, BSD, Apache-2.0), mantendo o aviso de copyright original no arquivo e uma linha em `CREDITS.md`.
+- **Spacepal** é proprietário: nada de descompilar, nem usar binário, assets, ícones ou textos. Só a
+  documentação pública, o `.sdef` e o comportamento observado servem de referência. Funcionalidade não
+  é protegida por direito autoral; a expressão visual é — por isso o desenho do AltSpace é próprio.
+- **AltTab** (GPL-3.0), **Rectangle** (MIT), **Swift Shift** (MIT) e **spacepal-mcp** (MIT) são
+  referências de comportamento; hoje nenhum código deles foi copiado. `_research/` (checkouts de leitura)
+  não faz parte do repositório publicado.
 
 ## Próximos passos (paridade)
 

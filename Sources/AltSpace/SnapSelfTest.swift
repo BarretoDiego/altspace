@@ -1,0 +1,274 @@
+import CoreGraphics
+import Foundation
+
+/// `SnapGeometry.selfTest()` — pure checks for the window modules, no AX, no screens touched.
+/// The lead wires it to `--windows-selftest`:
+///
+///     let result = SnapGeometry.selfTest()
+///     print(result.report)
+///     exit(result.failures.isEmpty ? 0 : 1)
+extension SnapGeometry {
+    struct SelfTestResult {
+        var passed = 0
+        var failures: [String] = []
+        var report: String {
+            var lines = ["windows selftest: \(passed) passed, \(failures.count) failed"]
+            lines += failures.prefix(60).map { "  FAIL \($0)" }
+            return lines.joined(separator: "\n")
+        }
+    }
+
+    /// Screens as (name, full frame, usable frame) in global Quartz coordinates. The primary is
+    /// the 1470×956 notched panel; the others sit right, above, left and (portrait) far left with
+    /// negative coordinates.
+    static let selfTestScreens: [(String, CGRect, CGRect)] = [
+        ("1470x956 notch (primary)", CGRect(x: 0, y: 0, width: 1470, height: 956), CGRect(x: 0, y: 38, width: 1470, height: 918)),
+        ("1920x1080 right", CGRect(x: 1470, y: 0, width: 1920, height: 1080), CGRect(x: 1470, y: 25, width: 1920, height: 985)),
+        ("2560x1440 above", CGRect(x: 0, y: -1440, width: 2560, height: 1440), CGRect(x: 0, y: -1415, width: 2560, height: 1415)),
+        ("3440x1440 left", CGRect(x: -3440, y: 0, width: 3440, height: 1440), CGRect(x: -3440, y: 25, width: 3440, height: 1415)),
+        ("1080x1920 portrait far-left", CGRect(x: -4520, y: -500, width: 1080, height: 1920), CGRect(x: -4520, y: -475, width: 1080, height: 1895)),
+    ]
+
+    static func selfTest() -> SelfTestResult {
+        var r = SelfTestResult()
+        func check(_ ok: Bool, _ message: @autoclosure () -> String) {
+            if ok { r.passed += 1 } else { r.failures.append(message()) }
+        }
+        func near(_ a: CGFloat, _ b: CGFloat, _ tol: CGFloat = 1.01) -> Bool { abs(a - b) <= tol }
+
+        let gapSets: [(String, SnapGaps)] = [
+            ("no gaps", .none),
+            ("gap10 edges", SnapGaps(inner: 10, top: 4, left: 6, bottom: 8, right: 2)),
+        ]
+
+        for (name, _, visible) in selfTestScreens {
+            let portrait = visible.height > visible.width
+            for (gapName, gaps) in gapSets {
+                let tag = "[\(name), \(gapName)]"
+                let box = container(visible, gaps: gaps)
+                let inner = box.insetBy(dx: gaps.inner, dy: gaps.inner)
+                // A window at 45% of the screen: big enough for Smaller to shrink it (minimum is 25%).
+                let current = CGRect(x: visible.minX + 100, y: visible.minY + 80,
+                                     width: (visible.width * 0.45).rounded(), height: (visible.height * 0.45).rounded())
+
+                // Every action yields a sane frame inside the usable area (or nil by design).
+                for action in SnapAction.allCases {
+                    let result = frame(for: action, in: visible, current: current, gaps: gaps)
+                    if [.restore, .nextDisplay, .previousDisplay].contains(action) {
+                        check(result == nil, "\(tag) \(action) should be nil")
+                        continue
+                    }
+                    guard let f = result else { check(false, "\(tag) \(action) nil"); continue }
+                    check(f.width >= 1 && f.height >= 1, "\(tag) \(action) empty \(f)")
+                    check(f.minX >= box.minX - 0.5 && f.maxX <= box.maxX + 0.5 && f.minY >= box.minY - 0.5
+                          && f.maxY <= box.maxY + 0.5, "\(tag) \(action) \(f) outside \(box)")
+                }
+
+                func f(_ a: SnapAction, _ options: SnapGeometryOptions = .default) -> CGRect {
+                    frame(for: a, in: visible, current: current, gaps: gaps, options: options) ?? .null
+                }
+
+                // Halves meet with exactly one inner gap and fill the width.
+                let l = f(.leftHalf), rr = f(.rightHalf)
+                check(near(l.minX, inner.minX) && near(rr.maxX, inner.maxX), "\(tag) halves edges \(l) \(rr)")
+                check(near(rr.minX - l.maxX, gaps.inner), "\(tag) halves gap \(rr.minX - l.maxX)")
+                check(near(l.height, inner.height) && near(l.width, rr.width, 1.5), "\(tag) halves size \(l) \(rr)")
+                let t = f(.topHalf), b = f(.bottomHalf)
+                check(near(t.minY, inner.minY) && near(b.maxY, inner.maxY) && near(b.minY - t.maxY, gaps.inner),
+                      "\(tag) top/bottom \(t) \(b)")
+
+                // Quarters tile the screen.
+                let tl = f(.topLeft), tr = f(.topRight), bl = f(.bottomLeft), br = f(.bottomRight)
+                check(near(tl.minX, inner.minX) && near(tl.minY, inner.minY), "\(tag) topLeft \(tl)")
+                check(near(br.maxX, inner.maxX) && near(br.maxY, inner.maxY), "\(tag) bottomRight \(br)")
+                check(near(tr.minX - tl.maxX, gaps.inner) && near(bl.minY - tl.maxY, gaps.inner), "\(tag) quarter gaps")
+
+                // Thirds / fourths run along the long axis and tile it.
+                let thirds = [f(.firstThird), f(.centerThird), f(.lastThird)]
+                let fourths = [f(.firstFourth), f(.secondFourth), f(.thirdFourth), f(.lastFourth)]
+                for (list, label) in [(thirds, "thirds"), (fourths, "fourths")] {
+                    for i in 1..<list.count {
+                        let step = portrait ? list[i].minY - list[i - 1].maxY : list[i].minX - list[i - 1].maxX
+                        check(near(step, gaps.inner), "\(tag) \(label) gap \(i): \(step)")
+                    }
+                    if portrait {
+                        check(near(list.first!.minY, inner.minY) && near(list.last!.maxY, inner.maxY), "\(tag) \(label) span")
+                        check(near(list[0].width, inner.width), "\(tag) \(label) full width")
+                    } else {
+                        check(near(list.first!.minX, inner.minX) && near(list.last!.maxX, inner.maxX), "\(tag) \(label) span")
+                        check(near(list[0].height, inner.height), "\(tag) \(label) full height")
+                    }
+                }
+                let ftt = f(.firstTwoThirds), ltt = f(.lastTwoThirds), ctt = f(.centerTwoThirds)
+                if portrait {
+                    check(near(ftt.minY, inner.minY) && near(ltt.maxY, inner.maxY), "\(tag) two thirds \(ftt) \(ltt)")
+                    check(near(ctt.midY, inner.midY, 2), "\(tag) center two thirds \(ctt)")
+                } else {
+                    check(near(ftt.minX, inner.minX) && near(ltt.maxX, inner.maxX), "\(tag) two thirds \(ftt) \(ltt)")
+                    check(near(ctt.midX, inner.midX, 2), "\(tag) center two thirds \(ctt)")
+                }
+                check(near(f(.centerHalf).midX, inner.midX, 2) && near(f(.centerHalf).midY, inner.midY, 2), "\(tag) center half")
+
+                // Sixths: six distinct, non-overlapping tiles.
+                let sixths: [SnapAction] = [.topLeftSixth, .topCenterSixth, .topRightSixth,
+                                            .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth]
+                let six = sixths.map { f($0) }
+                var overlap = false
+                for i in 0..<six.count { for j in (i + 1)..<six.count where six[i].intersects(six[j]) {
+                    if six[i].intersection(six[j]).width > 0.5 && six[i].intersection(six[j]).height > 0.5 { overlap = true }
+                } }
+                check(!overlap, "\(tag) sixths overlap")
+
+                // Size actions.
+                let m = f(.maximize)
+                check(near(m.minX, inner.minX) && near(m.maxY, inner.maxY), "\(tag) maximize \(m)")
+                var noGapMax = SnapGeometryOptions.default; noGapMax.gapsOnMaximize = false
+                check(near(f(.maximize, noGapMax).width, box.width), "\(tag) maximize without gaps")
+                let am = f(.almostMaximize)
+                check(near(am.width, inner.width * 0.9, 1.5) && near(am.midX, inner.midX, 1.5) && near(am.midY, inner.midY, 1.5),
+                      "\(tag) almostMaximize \(am)")
+                let mh = f(.maximizeHeight)
+                check(near(mh.minX, current.minX) && near(mh.width, current.width) && near(mh.height, inner.height),
+                      "\(tag) maximizeHeight \(mh)")
+                let larger = f(.larger), smaller = f(.smaller)
+                check(larger.width > current.width && larger.height > current.height, "\(tag) larger \(larger)")
+                check(smaller.width < current.width && smaller.height < current.height, "\(tag) smaller \(smaller)")
+                check(near(smaller.midX, current.midX, 1) && near(smaller.midY, current.midY, 1), "\(tag) smaller stays centered")
+                let c = f(.center)
+                check(c.size == current.size && near(c.midX, inner.midX, 1) && near(c.midY, inner.midY, 1), "\(tag) center \(c)")
+
+                // Move to edge keeps size.
+                let ml = f(.moveLeft), mr = f(.moveRight), mu = f(.moveUp), md = f(.moveDown)
+                check(ml.size == current.size && near(ml.minX, inner.minX) && near(ml.minY, current.minY), "\(tag) moveLeft \(ml)")
+                check(mr.size == current.size && near(mr.maxX, inner.maxX), "\(tag) moveRight \(mr)")
+                check(mu.size == current.size && near(mu.minY, inner.minY) && near(mu.minX, current.minX), "\(tag) moveUp \(mu)")
+                check(md.size == current.size && near(md.maxY, inner.maxY), "\(tag) moveDown \(md)")
+
+                // Cycling halves: 1/2 → 2/3 → 1/3.
+                var cycle = SnapGeometryOptions.default
+                cycle.cycle = 1
+                let l23 = f(.leftHalf, cycle)
+                check(near(l23.width, (box.width * 2 / 3).rounded() - gaps.inner * 1.5, 2), "\(tag) left 2/3 \(l23.width)")
+                cycle.cycle = 2
+                let r13 = f(.rightHalf, cycle)
+                check(near(r13.maxX, inner.maxX) && r13.width < l.width, "\(tag) right 1/3 \(r13)")
+
+                // A window bigger than the screen still fits after center/move.
+                let huge = CGRect(x: visible.minX - 50, y: visible.minY - 50, width: visible.width + 400, height: visible.height + 400)
+                if let hc = frame(for: .center, in: visible, current: huge, gaps: gaps) {
+                    check(hc.width <= inner.width + 0.5 && hc.height <= inner.height + 0.5, "\(tag) huge center \(hc)")
+                }
+            }
+        }
+
+        // Next/previous display keeps relative geometry, both directions, across mixed sizes.
+        for (i, (nameA, _, a)) in selfTestScreens.enumerated() {
+            let (nameB, _, b) = selfTestScreens[(i + 1) % selfTestScreens.count]
+            let window = CGRect(x: a.minX + a.width * 0.25, y: a.minY + a.height * 0.1, width: a.width * 0.5, height: a.height * 0.6)
+            let there = frame(mapping: window, from: a, to: b)
+            check(b.contains(there.insetBy(dx: 1, dy: 1)), "display \(nameA)→\(nameB) inside \(there)")
+            check(near((there.minX - b.minX) / b.width, 0.25, 0.01) && near(there.width / b.width, 0.5, 0.01),
+                  "display \(nameA)→\(nameB) relative x/w")
+            let back = frame(mapping: there, from: b, to: a)
+            check(approximatelyEqual(back, window, tolerance: 3), "display round trip \(nameA)↔\(nameB) \(back) vs \(window)")
+        }
+        check(adjacentIndex(from: 0, count: 3, forward: false) == 2 && adjacentIndex(from: 2, count: 3, forward: true) == 0,
+              "adjacentIndex wraps")
+
+        // Fixed-size / minimum-size fitting anchors to the tile's side and stays on screen.
+        let v = CGRect(x: -1920, y: -200, width: 1920, height: 1055)
+        let leftTile = CGRect(x: v.minX, y: v.minY, width: v.width / 2, height: v.height)
+        let rightTile = CGRect(x: v.midX, y: v.minY, width: v.width / 2, height: v.height)
+        let big = CGSize(width: 1200, height: 700)
+        let fl = fit(size: big, into: leftTile, within: v), fr = fit(size: big, into: rightTile, within: v)
+        check(near(fl.minX, v.minX) && v.contains(fl), "fit left \(fl)")
+        check(near(fr.maxX, v.maxX) && v.contains(fr), "fit right \(fr)")
+        let fc = fit(size: CGSize(width: 300, height: 200), into: CGRect(x: v.midX - 320, y: v.minY, width: 640, height: v.height), within: v)
+        check(near(fc.midX, v.midX, 1), "fit center \(fc)")
+
+        // Snap areas: edges, corners, compounds, prior-based two thirds.
+        let screen = CGRect(x: -2560, y: -1440, width: 2560, height: 1440)
+        func edge(_ x: CGFloat, _ y: CGFloat) -> SnapEdge? {
+            SnapAreaGeometry.edge(at: CGPoint(x: screen.minX + x, y: screen.minY + y), screenFrame: screen, margin: 5, corner: 20)
+        }
+        check(edge(1, 700) == .left && edge(2558, 700) == .right && edge(1200, 2) == .top && edge(1200, 1438) == .bottom,
+              "edges \(String(describing: edge(1, 700)))")
+        check(edge(2, 10) == .topLeft && edge(2556, 1436) == .bottomRight && edge(10, 1438) == .bottomLeft
+              && edge(2550, 1) == .topRight, "corners")
+        check(edge(500, 500) == nil, "middle is no edge")
+        func act(_ choice: SnapAreaChoice, _ x: CGFloat, _ y: CGFloat, prior: SnapAction? = nil) -> SnapAction? {
+            SnapAreaGeometry.action(for: choice, at: CGPoint(x: screen.minX + x, y: screen.minY + y),
+                                    screenFrame: screen, shortEdge: 145, prior: prior)
+        }
+        check(act(.compound(.thirds), 100, 1439) == .firstThird && act(.compound(.thirds), 1280, 1439) == .centerThird
+              && act(.compound(.thirds), 2500, 1439) == .lastThird, "thirds compound")
+        check(act(.compound(.thirds), 1280, 1439, prior: .firstThird) == .firstTwoThirds
+              && act(.compound(.thirds), 1280, 1439, prior: .lastThird) == .lastTwoThirds, "thirds widen toward center")
+        check(act(.compound(.sideHalfWithCornerQuarters), 0, 50) == .topLeft
+              && act(.compound(.sideHalfWithCornerQuarters), 0, 700) == .leftHalf
+              && act(.compound(.rightHalfWithCornerQuarters), 2559, 1400) == .bottomRight, "side compound")
+        check(act(.compound(.fourths), 700, 1439) == .secondFourth, "fourths compound")
+        check(act(.act(.almostMaximize), 1, 1) == .almostMaximize && act(.none, 1, 1) == nil, "plain choices")
+
+        // Rectangle import with this Mac's kind of preferences.
+        let prefs: [String: Any] = [
+            "alternateDefaultShortcuts": true,
+            "leftHalf": ["keyCode": 123, "modifierFlags": 1572864],
+            "topLeft": ["keyCode": 123, "modifierFlags": 1703936],
+            "bottomLeft": ["keyCode": 123, "modifierFlags": 1966080],
+            "almostMaximize": ["keyCode": 3, "modifierFlags": 1835008],
+            "center": ["keyCode": 125, "modifierFlags": 1966080],
+            "smaller": [String: Any](),
+            "toggleTodo": ["keyCode": 11, "modifierFlags": 786432],
+            "subsequentExecutionMode": 1,
+            "gapSize": 8,
+            "almostMaximizeWidth": 0.8,
+            "landscapeSnapAreas": "[2,{\"action\":2},5,{\"compound\":-3},6,{\"action\":13},4,{\"compound\":-2},7,{\"action\":29},3,{\"action\":16},1,{\"action\":15},8,{\"action\":14}]",
+            "disabledApps": "[\"com.example.ignored\"]",
+        ]
+        var settings = SnapSettingsData()
+        var shortcuts = SnapShortcutStore.defaults
+        let report = SnapRectangleImport.parse(prefs, into: &settings, shortcuts: &shortcuts)
+        func sc(_ a: SnapAction) -> SnapShortcut? { shortcuts.first { $0.action == a } }
+        check(sc(.leftHalf)?.display == "⌥⌘←", "import leftHalf \(sc(.leftHalf)?.display ?? "nil")")
+        check(sc(.topLeft)?.display == "⌥⇧⌘←", "import topLeft \(sc(.topLeft)?.display ?? "nil")")
+        check(sc(.bottomLeft)?.display == "⌃⌥⇧⌘←", "import bottomLeft")
+        check(sc(.almostMaximize)?.display == "⌃⌥⌘F", "import almostMaximize")
+        check(sc(.center)?.display == "⌃⌥⇧⌘↓", "import center")
+        check(sc(.smaller)?.keyCode == nil, "import keeps cleared shortcut cleared")
+        check(sc(.firstThird)?.display == "⌃⌥D" && sc(.centerThird)?.display == "⌃⌥F", "import falls back to Rectangle defaults")
+        check(report.unsupported.contains { $0.hasPrefix("toggleTodo") }, "import lists unsupported \(report.unsupported)")
+        check(settings.repeatMode == .adjacentDisplay && settings.gaps.inner == 8 && settings.almostMaximizeWidth == 0.8,
+              "import settings")
+        check(settings.choice(for: .bottom, portrait: false) == .act(.almostMaximize)
+              && settings.choice(for: .right, portrait: false) == .compound(.rightHalfWithCornerQuarters), "import snap areas")
+        check(settings.ignoredApps == ["com.example.ignored"], "import ignored apps")
+
+        // The shipped defaults equal what importing this Mac's Rectangle gives for the same actions.
+        for action in [SnapAction.leftHalf, .topLeft, .bottomLeft, .almostMaximize, .center, .firstThird, .restore] {
+            let ours = SnapShortcutStore.defaults.first { $0.action == action }
+            check(ours?.display == sc(action)?.display, "default \(action) \(ours?.display ?? "-") vs import \(sc(action)?.display ?? "-")")
+        }
+
+        // Drag module geometry.
+        let start = CGRect(x: 100, y: 100, width: 600, height: 400)
+        check(DragShiftGeometry.anchor(for: CGPoint(x: 110, y: 110), in: start) == .init(horizontal: -1, vertical: -1), "anchor TL")
+        check(DragShiftGeometry.anchor(for: CGPoint(x: 690, y: 300), in: start) == .init(horizontal: 1, vertical: 0), "anchor right edge")
+        let grown = DragShiftGeometry.resized(start, anchor: .init(horizontal: 1, vertical: 1), delta: CGPoint(x: 50, y: 30))
+        check(grown == CGRect(x: 100, y: 100, width: 650, height: 430), "resize BR \(grown)")
+        let shrunk = DragShiftGeometry.resized(start, anchor: .init(horizontal: -1, vertical: 0), delta: CGPoint(x: 900, y: 0))
+        check(shrunk.width == DragShiftGeometry.minimumSize.width && shrunk.maxX == start.maxX, "resize min \(shrunk)")
+        let neighbour = CGRect(x: 720, y: 50, width: 500, height: 600)
+        let snapped = DragShiftGeometry.snap(start.offsetBy(dx: 14, dy: 0), edges: .all, windows: [neighbour], screens: [],
+                                             threshold: 10, moving: true)
+        check(snapped.frame.maxX == neighbour.minX && snapped.guides.count == 1, "snap to neighbour \(snapped.frame)")
+        let far = DragShiftGeometry.snap(start.offsetBy(dx: -40, dy: 0), edges: .all, windows: [neighbour], screens: [],
+                                         threshold: 10, moving: true)
+        check(far.frame == start.offsetBy(dx: -40, dy: 0) && far.guides.isEmpty, "no snap when far")
+        let resizeSnap = DragShiftGeometry.snap(CGRect(x: 100, y: 100, width: 612, height: 400), edges: [.right], windows: [neighbour],
+                                                screens: [], threshold: 10, moving: false)
+        check(resizeSnap.frame.maxX == neighbour.minX && resizeSnap.frame.minX == 100, "resize edge snap \(resizeSnap.frame)")
+
+        return r
+    }
+}

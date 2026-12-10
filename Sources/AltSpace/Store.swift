@@ -26,11 +26,22 @@ final class Store: ObservableObject {
     private init() {
         load()
         migrateGlobalKeysIfNeeded()
+        migrateToSpaceUUIDKeys()
     }
 
     /// Earlier builds keyed metadata by the Space's GLOBAL number, which shifts when a monitor is
     /// connected or removed — names would land on the wrong Space. Rewrite those keys once, using
     /// the topology we can still see, and remember that the migration ran.
+    /// Positional keys move with the position: removing Desktop 2 would hand its name to the
+    /// Space that slides into slot 2. Re-key to each Space's persistent uuid.
+    private func migrateToSpaceUUIDKeys() {
+        let migrated = SpaceKeys.migrate(meta, spaces: CGS.shared.spaces())
+        if migrated != meta {
+            meta = migrated
+            persist()
+        }
+    }
+
     private func migrateGlobalKeysIfNeeded() {
         let flag = "Store.didMigratePerDisplayKeys"
         guard !UserDefaults.standard.bool(forKey: flag) else { return }
@@ -104,6 +115,17 @@ final class Store: ObservableObject {
         var m = meta(for: space)
         m.symbol = symbol
         update(space, m)
+    }
+
+    /// Exchange the names, icons and colours of two Spaces, so a drag can reorder what the
+    /// person sees without fighting the OS order.
+    func swap(_ first: SpaceRef, _ second: SpaceRef) {
+        let a = meta(for: first)
+        let b = meta(for: second)
+        meta[first.key] = b
+        meta[second.key] = a
+        persist()
+        objectWillChange.send()
     }
 
     private func update(_ space: SpaceRef, _ new: SpaceMeta) {

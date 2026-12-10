@@ -20,8 +20,8 @@ struct NativeModeView: View {
     let canvas: (SpaceRef) -> CGRect?
 
     @Environment(\.colorScheme) private var scheme
+    @SurfaceTokens(.overview) private var style
     @State private var hovered: CGSSpaceID?
-    @State private var appeared = false
 
     init(spaces: [SpaceRef],
          windows: @escaping (SpaceRef) -> [WindowInfo],
@@ -45,13 +45,26 @@ struct NativeModeView: View {
         self.canvas = canvas
     }
 
+    /// The selected strip item, or -1 when the selection lives on another display.
     private var selectedIndex: Int {
-        guard !spaces.isEmpty else { return 0 }
-        return min(max(0, selection), spaces.count - 1)
+        guard !spaces.isEmpty, spaces.indices.contains(selection) else { return -1 }
+        return selection
+    }
+
+    /// What the big preview shows: the selection, else this display's current Space.
+    private var previewIndex: Int {
+        if selectedIndex >= 0 { return selectedIndex }
+        return spaces.firstIndex { $0.id == currentID } ?? 0
+    }
+
+    /// Display aspect, so strip thumbnails and the big preview are the shape of the real screen.
+    private var aspect: CGFloat {
+        guard let first = spaces.first, let rect = canvas(first), rect.height > 0 else { return Design.cardAspect }
+        return min(3.6, max(1.2, rect.width / rect.height))
     }
 
     private var selectedSpace: SpaceRef? {
-        spaces.indices.contains(selectedIndex) ? spaces[selectedIndex] : nil
+        spaces.indices.contains(previewIndex) ? spaces[previewIndex] : nil
     }
 
     private var accentColor: Color {
@@ -62,7 +75,7 @@ struct NativeModeView: View {
         GeometryReader { geo in
             let thumbWidth = thumbnailWidth(in: geo.size.width)
             ZStack {
-                PanelSurface(accent: accentColor)
+                PanelSurface(accent: accentColor, scrim: 0.66)
                 topScrim
                 VStack(spacing: 0) {
                     strip(thumbWidth: thumbWidth)
@@ -73,10 +86,8 @@ struct NativeModeView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .opacity(appeared ? 1 : 0)
-        .scaleEffect(appeared ? 1 : 0.992)
-        .animation(.easeOut(duration: 0.22), value: appeared)
-        .onAppear { withAnimation(.easeOut(duration: 0.22)) { appeared = true } }
+        // Embedded in OverviewView: keep the panel's scope if the host set one (with its screen).
+        .appearanceDefaultScope(.overview)
     }
 
     // MARK: - Strip
@@ -84,9 +95,9 @@ struct NativeModeView: View {
     /// A darker band behind the thumbnails, so the strip reads as a bar instead of floating text.
     private var topScrim: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [Color.black.opacity(scheme == .dark ? 0.30 : 0.05), .clear],
+            LinearGradient(colors: [Color.black.opacity(scheme == .dark ? 0.30 * style.translucency.panelOpacity : 0.05), .clear],
                            startPoint: .top, endPoint: .bottom)
-                .frame(height: 220)
+                .frame(height: 220 + style.screen.safeArea.top)
             Spacer(minLength: 0)
         }
         .allowsHitTesting(false)
@@ -94,19 +105,20 @@ struct NativeModeView: View {
 
     private func thumbnailWidth(in totalWidth: CGFloat) -> CGFloat {
         let count = max(1, spaces.count)
-        let usable = max(320, totalWidth - Design.inset * 2)
-        let ideal = (usable - CGFloat(count - 1) * Design.gap) / CGFloat(count)
-        return min(220, max(150, ideal))
+        let usable = max(320, totalWidth - style.inset * 2)
+        let ideal = (usable - CGFloat(count - 1) * style.gap) / CGFloat(count)
+        let scale = style.cardScale
+        return min(260 * scale, max(150 * scale, ideal)).rounded()
     }
 
     private func stripHeight(thumbWidth: CGFloat) -> CGFloat {
-        thumbWidth / Design.cardAspect + 18 + 9 + 40
+        thumbWidth / aspect + style.type.size(13) + 5 + 9 + 40 + style.screen.safeArea.top
     }
 
     private func strip(thumbWidth: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: Design.gap) {
+                HStack(alignment: .top, spacing: style.gap) {
                     if spaces.isEmpty {
                         emptyStrip
                     } else {
@@ -114,6 +126,7 @@ struct NativeModeView: View {
                             SpaceThumbnail(
                                 space: space,
                                 width: thumbWidth,
+                                aspect: aspect,
                                 isSelected: index == selectedIndex,
                                 isCurrent: space.id == currentID,
                                 isHovered: hovered == space.id,
@@ -123,6 +136,7 @@ struct NativeModeView: View {
                                 color: color(space),
                                 symbol: symbol(space)
                             )
+                            .equatable()
                             .id(space.id)
                             // Mission Control's rule: one click on a thumbnail takes you there.
                             .onTapGesture {
@@ -139,22 +153,22 @@ struct NativeModeView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Design.inset)
-                .padding(.top, 20)
+                .padding(.horizontal, style.inset)
+                // Below the notch / menu bar on laptops.
+                .padding(.top, 20 + style.screen.safeArea.top)
                 .padding(.bottom, 20)
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: selection) { _, newValue in
                 guard spaces.indices.contains(newValue) else { return }
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(style.motion.ease(0.18)) {
                     proxy.scrollTo(spaces[newValue].id, anchor: .center)
                 }
             }
             .onAppear {
-                guard spaces.indices.contains(selection) else { return }
-                DispatchQueue.main.async {
-                    proxy.scrollTo(spaces[selection].id, anchor: .center)
-                }
+                guard spaces.indices.contains(previewIndex) else { return }
+                let id = spaces[previewIndex].id
+                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
             }
         }
         .frame(height: stripHeight(thumbWidth: thumbWidth))
@@ -165,9 +179,9 @@ struct NativeModeView: View {
             Image(systemName: "rectangle.on.rectangle")
                 .font(.system(size: 12, weight: .semibold))
             Text("No Spaces to show")
-                .font(Design.Typeface.title)
+                .font(style.type.title)
         }
-        .foregroundStyle(.primary.opacity(0.55))
+        .foregroundStyle(style.secondaryText)
         .frame(maxWidth: .infinity)
         .frame(height: 160)
     }
@@ -178,10 +192,10 @@ struct NativeModeView: View {
     private var preview: some View {
         if let space = selectedSpace {
             let list = windows(space)
-            let reference = PreviewGeometry.reference(canvas: canvas(space), windows: list)
+            let reference = OverviewWindowMosaic.reference(canvas: canvas(space), windows: list)
 
             GeometryReader { geo in
-                let available = CGSize(width: max(120, geo.size.width - Design.inset * 2),
+                let available = CGSize(width: max(120, geo.size.width - style.inset * 2),
                                        height: max(120, geo.size.height - 28))
                 let size = fittedSize(reference: reference, available: available)
 
@@ -196,11 +210,11 @@ struct NativeModeView: View {
                     .font(.system(size: 30, weight: .light))
                     .foregroundStyle(.primary.opacity(0.35))
                 Text("No Spaces")
-                    .font(Design.Typeface.display)
-                    .foregroundStyle(.primary)
+                    .font(style.type.display)
+                    .foregroundStyle(style.primaryText)
                 Text("Create a Space in Mission Control to see it here.")
-                    .font(Design.Typeface.body)
-                    .foregroundStyle(.primary.opacity(0.55))
+                    .font(style.type.body)
+                    .foregroundStyle(style.secondaryText)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -219,37 +233,41 @@ struct NativeModeView: View {
 
     private func desktopCard(space: SpaceRef, windows list: [WindowInfo],
                              reference: CGRect?, size: CGSize) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous)
         let tint = color(space)
         let isEmpty = list.isEmpty || reference == nil
+        let shadow = style.shadow(2)
 
         return ZStack(alignment: .topLeading) {
             DesktopWallpaper(tint: tint)
+                .onTapGesture(count: 2) { onCommit() }
 
             if isEmpty {
                 emptyDesktop(space: space, tint: tint)
+                    .allowsHitTesting(false)
             } else if let reference {
-                WindowMosaic(windows: list, reference: reference, inset: 0,
-                             cornerRadius: 8, minimumSize: CGSize(width: 44, height: 30),
-                             maxIconSize: 34)
+                OverviewWindowMosaic(windows: list, reference: reference, inset: 0,
+                                     cornerRadius: 8, minimumSize: CGSize(width: 44, height: 30),
+                                     maxIconSize: 34)
             }
 
             previewBadge(space: space, windows: list, tint: tint)
                 .padding(18)
+                .allowsHitTesting(false)
         }
         .frame(width: size.width, height: size.height)
         .clipShape(shape)
         .overlay(
-            shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.12 : 0.50), lineWidth: 0.8)
+            shape.strokeBorder(Color.white.opacity(scheme == .dark ? max(0.12, style.shape.borderOpacity) : 0.50),
+                               lineWidth: max(0.8, style.borderWidth))
         )
-        .shadow(color: .black.opacity(scheme == .dark ? 0.48 : 0.20), radius: 26, y: 13)
-        .shadow(color: tint.opacity(scheme == .dark ? 0.26 : 0.18), radius: 38)
+        .shadow(color: shadow.color, radius: shadow.radius * 1.45, y: shadow.y * 1.6)
+        .shadow(color: tint.opacity((scheme == .dark ? 0.26 : 0.18) * min(1, style.shape.shadowStrength)), radius: 38)
         .contentShape(shape)
-        .onTapGesture(count: 2) { onCommit() }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityText(for: space, windows: list))
         .accessibilityAddTraits(.isButton)
-        .animation(.easeOut(duration: 0.22), value: space.id)
+        .animation(style.motion.ease(0.22), value: space.id)
     }
 
     private func emptyDesktop(space: SpaceRef, tint: Color) -> some View {
@@ -262,20 +280,20 @@ struct NativeModeView: View {
                     .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
                     .frame(width: 88, height: 88)
                 Image(systemName: symbol(space))
-                    .font(.system(size: 34, weight: .light))
+                    .font(.system(size: style.scaled(34), weight: .light))
                     .foregroundStyle(tint)
             }
 
             Text(name(space))
-                .font(Design.Typeface.display)
-                .foregroundStyle(.primary)
+                .font(style.type.display)
+                .foregroundStyle(style.primaryText)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: 520)
 
             Text("An empty Space, ready for work.")
-                .font(Design.Typeface.body)
-                .foregroundStyle(.primary.opacity(0.55))
+                .font(style.type.body)
+                .foregroundStyle(style.secondaryText)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -287,7 +305,7 @@ struct NativeModeView: View {
                 .foregroundStyle(tint)
 
             Text(name(space))
-                .font(Design.Typeface.title)
+                .font(style.type.title)
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -298,7 +316,7 @@ struct NativeModeView: View {
                 .frame(width: 3, height: 3)
 
             Text(list.isEmpty ? "Empty" : (list.count == 1 ? "1 window" : "\(list.count) windows"))
-                .font(Design.Typeface.label)
+                .font(style.type.label)
                 .foregroundStyle(.white.opacity(0.72))
                 .lineLimit(1)
 
@@ -310,13 +328,13 @@ struct NativeModeView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.80))
                 Text("Fullscreen")
-                    .font(.system(size: 9.5, weight: .semibold))
+                    .font(style.type.font(9.5, .semibold))
                     .foregroundStyle(.white.opacity(0.80))
                     .lineLimit(1)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 30)
+        .frame(height: style.type.size(15) + 15)
         .background(Capsule().fill(Color.black.opacity(0.36)))
         .glassCapsule(tint: tint.opacity(0.22), interactive: false)
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
@@ -334,23 +352,44 @@ struct NativeModeView: View {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 9, weight: .semibold))
                         Text("Previews hidden")
-                            .font(Design.Typeface.caption)
+                            .font(style.type.caption)
                     }
-                    .foregroundStyle(.primary.opacity(0.55))
+                    .foregroundStyle(style.secondaryText)
                 }
 
                 Text(summary)
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.55))
+                    .font(style.type.caption)
+                    .foregroundStyle(style.secondaryText)
                     .lineLimit(1)
+
+                if !SpacesModel.shared.filter.isEmpty {
+                    HStack(spacing: 5) {
+                        Image(systemName: "line.3.horizontal.decrease")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("“\(SpacesModel.shared.filter)”")
+                            .font(style.type.label)
+                    }
+                    .foregroundStyle(style.primaryText.opacity(0.8))
+                    .padding(.horizontal, 8)
+                    .frame(height: style.type.size(11) + 9)
+                    .background(Capsule().fill(style.controlFill))
+                }
 
                 Spacer(minLength: 16)
 
+                hint(keys: "1…0", text: "jump")
+                hint(keys: "←→", text: "select")
                 hint(keys: "↵", text: "open")
-                hint(keys: "esc", text: "close")
+                hint(keys: "drag", text: "move window")
+                hint(keys: "esc", text: SpacesModel.shared.filter.isEmpty ? "close" : "clear")
             }
-            .padding(.horizontal, Design.inset)
-            .frame(height: 44)
+            .legible(style)
+            .padding(.horizontal, style.inset)
+            .frame(height: max(44, style.type.size(10) + 30))
+            .labelPlate(style, in: Rectangle())
+        }
+        .overlay(alignment: .top) {
+            OverviewFeedbackChip().offset(y: -46)
         }
     }
 
@@ -358,8 +397,8 @@ struct NativeModeView: View {
         HStack(spacing: 6) {
             KeyCap(text: keys)
             Text(text)
-                .font(Design.Typeface.caption)
-                .foregroundStyle(.primary.opacity(0.52))
+                .font(style.type.caption)
+                .foregroundStyle(style.secondaryText)
         }
     }
 
@@ -386,9 +425,10 @@ struct NativeModeView: View {
 
 /// One miniature in the top strip: a 16:10 live thumbnail, a 2 px ring when selected, the Space
 /// number, a fullscreen badge and the name underneath (the current Space marked with a dot).
-private struct SpaceThumbnail: View {
+private struct SpaceThumbnail: View, Equatable {
     let space: SpaceRef
     let width: CGFloat
+    var aspect: CGFloat = Design.cardAspect
     let isSelected: Bool
     let isCurrent: Bool
     let isHovered: Bool
@@ -399,38 +439,49 @@ private struct SpaceThumbnail: View {
     let symbol: String
 
     @Environment(\.colorScheme) private var scheme
+    @SurfaceTokens(.overview) private var style
+    @State private var dropTargeted = false
 
-    private var height: CGFloat { width / Design.cardAspect }
+    static func == (lhs: SpaceThumbnail, rhs: SpaceThumbnail) -> Bool {
+        lhs.space == rhs.space && lhs.width == rhs.width && lhs.aspect == rhs.aspect
+            && lhs.isSelected == rhs.isSelected && lhs.isCurrent == rhs.isCurrent
+            && lhs.isHovered == rhs.isHovered && lhs.windows == rhs.windows && lhs.canvas == rhs.canvas
+            && lhs.name == rhs.name && lhs.color == rhs.color && lhs.symbol == rhs.symbol
+    }
+
+    private var height: CGFloat { width / aspect }
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Design.controlRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: style.controlRadius, style: .continuous)
     }
 
     private var reference: CGRect? {
-        PreviewGeometry.reference(canvas: canvas, windows: windows)
+        OverviewWindowMosaic.reference(canvas: canvas, windows: windows)
     }
 
     private var ringColor: Color {
-        if isSelected { return color }
         if isHovered { return color.opacity(0.62) }
         if isCurrent { return color.opacity(0.46) }
-        return Color.primary.opacity(0.12)
+        return style.foreground.opacity(max(0.12, style.shape.borderOpacity))
     }
 
     private var ringWidth: CGFloat {
         if isSelected { return 2 }
         if isHovered { return 1.5 }
-        return 1
+        return max(style.borderWidth, style.shape.borderOpacity > 0 ? 1 : 0)
     }
 
     var body: some View {
+        let _ = OverviewRenderTrace.hit("strip\(space.number)")
         VStack(spacing: 9) {
             thumbnail
             nameRow
         }
         .frame(width: width)
         .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.18), value: isHovered)
-        .animation(.easeOut(duration: 0.22), value: isSelected)
+        .modifier(OverviewSpaceDrop(space: space, isTargeted: $dropTargeted))
+        .animation(style.motion.ease(0.15), value: dropTargeted)
+        .animation(style.motion.ease(0.18), value: isHovered)
+        .animation(style.motion.spring(response: 0.26) ?? style.motion.ease(0.12), value: isSelected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(.isButton)
@@ -446,9 +497,16 @@ private struct SpaceThumbnail: View {
                     .foregroundStyle(color.opacity(0.90))
                     .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
             } else if let reference {
-                WindowMosaic(windows: windows, reference: reference, inset: 10,
-                             cornerRadius: 5, minimumSize: CGSize(width: 24, height: 15),
-                             maxIconSize: 16)
+                OverviewWindowMosaic(windows: windows, reference: reference, inset: 6,
+                                     cornerRadius: 4, minimumSize: CGSize(width: 18, height: 12),
+                                     maxIconSize: 16, interactive: false)
+            }
+            if dropTargeted {
+                shape.fill(style.accent.opacity(0.25))
+                shape.strokeBorder(style.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                Image(systemName: "arrow.down.to.line")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
             }
         }
         .frame(width: width, height: height)
@@ -460,30 +518,32 @@ private struct SpaceThumbnail: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            Text("\(space.number)")
-                .font(Design.Typeface.number)
-                .foregroundStyle(.white.opacity(0.90))
-                .frame(minWidth: 20, minHeight: 18)
-                .background(Capsule().fill(Color.black.opacity(0.34)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
-                .padding(8)
+            if style.labels.spaceNumbers {
+                SpaceNumberBadge(style: style, number: space.number).padding(8)
+            }
         }
         .overlay(shape.strokeBorder(ringColor, lineWidth: ringWidth))
+        .overlay(
+            RoundedRectangle(cornerRadius: style.controlRadius + 4, style: .continuous)
+                .strokeBorder(style.accent, lineWidth: 3)
+                .padding(-5)
+                .opacity(isSelected ? 1 : 0)
+        )
         .overlay(
             shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.06 : 0.34), lineWidth: 0.5)
                 .padding(0.5)
                 .opacity(isSelected ? 0 : 1)
         )
-        .shadow(color: .black.opacity(scheme == .dark ? (isSelected || isHovered ? 0.40 : 0.24) : 0.16),
-                radius: isSelected ? 16 : 9,
-                y: isSelected ? 8 : 4)
-        .shadow(color: isSelected ? color.opacity(0.40) : .clear, radius: 14)
-        .scaleEffect(isSelected ? 1.03 : (isHovered ? 1.018 : 1))
+        .shadow(color: style.shadow(isSelected || isHovered ? 2 : 1).color,
+                radius: style.shadow(isSelected ? 2 : 1).radius,
+                y: style.shadow(isSelected ? 2 : 1).y)
+        .shadow(color: isSelected ? color.opacity(0.40 * min(1, style.shape.shadowStrength)) : .clear, radius: 14)
+        .scaleEffect(isSelected ? style.motion.scale(1.03) : (isHovered ? style.motion.scale(1.018) : 1))
     }
 
     /// A single soft highlight at the top edge: enough to read as glass, not a fake screenshot.
     private var gloss: some View {
-        RoundedRectangle(cornerRadius: Design.controlRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: style.controlRadius, style: .continuous)
             .fill(
                 LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.11 : 0.22), .clear],
                                startPoint: .top, endPoint: .center)
@@ -496,7 +556,7 @@ private struct SpaceThumbnail: View {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .font(.system(size: 8, weight: .semibold))
             Text("Fullscreen")
-                .font(.system(size: 9, weight: .semibold))
+                .font(style.type.font(9, .semibold))
         }
         .foregroundStyle(.white.opacity(0.90))
         .padding(.horizontal, 7)
@@ -507,7 +567,7 @@ private struct SpaceThumbnail: View {
 
     private var nameRow: some View {
         HStack(spacing: 6) {
-            if isCurrent {
+            if isCurrent && style.labels.currentBadge {
                 Circle()
                     .fill(color)
                     .frame(width: 6, height: 6)
@@ -515,17 +575,20 @@ private struct SpaceThumbnail: View {
             }
 
             Text(name)
-                .font(isSelected || isCurrent ? Design.Typeface.emphasis : Design.Typeface.body)
+                .font(isSelected || isCurrent ? style.type.emphasis : style.type.body)
                 .foregroundStyle(
                     isSelected || isCurrent
-                        ? Color.primary
-                        : Color.primary.opacity(isHovered ? 0.82 : 0.58)
+                        ? style.primaryText
+                        : (isHovered ? style.primaryText.opacity(0.85) : style.secondaryText)
                 )
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .minimumScaleFactor(0.92)
+                .minimumScaleFactor(0.85)
         }
-        .frame(height: 18)
+        .legible(style)
+        .padding(.horizontal, 6)
+        .frame(height: style.type.size(13) + 5)
+        .labelPlate(style, in: Capsule())
         .frame(maxWidth: .infinity)
     }
 
@@ -567,99 +630,5 @@ private struct DesktopWallpaper: View {
                            center: .center, startRadius: 80, endRadius: 900)
         }
         .allowsHitTesting(false)
-    }
-}
-
-/// Draws windows where they really are on the display. Front-most first in the data, so the
-/// drawing order is reversed: the back window is painted first and the front window lands on top.
-private struct WindowMosaic: View {
-    let windows: [WindowInfo]
-    let reference: CGRect
-    let inset: CGFloat
-    let cornerRadius: CGFloat
-    let minimumSize: CGSize
-    let maxIconSize: CGFloat
-
-    @ObservedObject private var thumbs = Thumbnails.shared
-
-    var body: some View {
-        GeometryReader { geo in
-            let area = CGRect(x: inset, y: inset,
-                              width: max(1, geo.size.width - inset * 2),
-                              height: max(1, geo.size.height - inset * 2))
-            let scale = min(area.width / reference.width, area.height / reference.height)
-            let drawnWidth = reference.width * scale
-            let drawnHeight = reference.height * scale
-            let originX = area.midX - drawnWidth / 2
-            let originY = area.midY - drawnHeight / 2
-
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(windows.reversed())) { window in
-                    WindowTile(window: window,
-                               image: thumbs.image(for: window.id),
-                               cornerRadius: cornerRadius,
-                               maxIconSize: maxIconSize)
-                        .frame(width: max(minimumSize.width, window.frame.width * scale),
-                               height: max(minimumSize.height, window.frame.height * scale))
-                        .offset(x: originX + (window.frame.minX - reference.minX) * scale,
-                                y: originY + (window.frame.minY - reference.minY) * scale)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-private struct WindowTile: View {
-    let window: WindowInfo
-    let image: CGImage?
-    let cornerRadius: CGFloat
-    let maxIconSize: CGFloat
-
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        GeometryReader { geo in
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            let iconSide = min(maxIconSize, min(geo.size.width, geo.size.height) * 0.62)
-
-            ZStack {
-                if let image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    shape.fill(Color.black.opacity(scheme == .dark ? 0.38 : 0.30))
-
-                    if let icon = NSRunningApplication(processIdentifier: window.pid)?.icon {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: iconSide, height: iconSide)
-                            .opacity(0.92)
-                    } else {
-                        Image(systemName: "macwindow")
-                            .font(.system(size: max(8, iconSide * 0.8), weight: .light))
-                            .foregroundStyle(.white.opacity(0.38))
-                    }
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.36), radius: max(2, cornerRadius * 0.8), y: 2)
-        }
-    }
-}
-
-private enum PreviewGeometry {
-    /// Prefer the display's own rectangle; the union of windows is the fallback when the caller
-    /// has no canvas. Either way windows keep their real proportions instead of being stretched.
-    static func reference(canvas: CGRect?, windows: [WindowInfo]) -> CGRect? {
-        if let canvas, canvas.width > 2, canvas.height > 2 { return canvas }
-        let union = windows.reduce(CGRect.null) { $0.union($1.frame) }
-        guard !union.isNull, union.width > 2, union.height > 2 else { return nil }
-        return union
     }
 }

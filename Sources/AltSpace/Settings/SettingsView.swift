@@ -6,40 +6,58 @@ import ServiceManagement
 // MARK: - Sections
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, shortcuts, layout, profiles, permissions, diagnostics
+    case general, modules, appearance, windows, environments, shortcuts, layout, profiles, permissions, diagnostics, about
+
+    /// Pages that bring their own scrolling Form instead of living in the shared ScrollView.
+    var ownsScrolling: Bool { false }
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: return "General"
+        case .modules: return "Modules"
+        case .appearance: return "Appearance"
+        case .windows: return "Windows"
+        case .environments: return "Environments"
         case .shortcuts: return "Shortcuts"
         case .layout: return "Layout"
         case .profiles: return "Profiles"
         case .permissions: return "Permissions"
         case .diagnostics: return "Diagnostics"
+        case .about: return "About"
         }
     }
 
     var subtitle: String {
         switch self {
         case .general: return "How AltSpace starts, saves and behaves."
+        case .modules: return "Turn each feature on or off. A module that is off answers none of its shortcuts."
+        case .appearance: return "Theme, translucency, colours, sizes and motion for every surface."
+        case .environments: return "Spaces and window layouts saved per monitor setup, ready at home and at work."
+        case .windows: return "Snap windows with shortcuts and screen edges, move and resize them with modifier drags."
         case .shortcuts: return "Every combination AltSpace answers to."
         case .layout: return "Window snapshots, one per monitor arrangement."
         case .profiles: return "Names, icons and colours for your Spaces."
         case .permissions: return "What macOS must allow, and how AltSpace proves it."
         case .diagnostics: return "The app's own view of itself."
+        case .about: return "Licence, credits and the projects AltSpace learned from."
         }
     }
 
     var icon: Icon {
         switch self {
         case .general: return .rule
+        case .modules: return .modules
+        case .appearance: return .appearance
+        case .windows: return .snap
+        case .environments: return .display
         case .shortcuts: return .jump
         case .layout: return .layout
         case .profiles: return .profile
         case .permissions: return .permission
         case .diagnostics: return .info
+        case .about: return .about
         }
     }
 }
@@ -68,6 +86,9 @@ struct SettingsView: View {
         .frame(minWidth: 700, minHeight: 520)
         .background(PanelSurface())
         .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: SettingsWindow.selectSection)) { note in
+            if let id = note.object as? String, let target = SettingsSection(rawValue: id) { section = target }
+        }
     }
 
     // MARK: Sidebar
@@ -87,8 +108,8 @@ struct SettingsView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary.opacity(0.92))
                     Text("Settings")
-                        .font(Design.Typeface.caption)
-                        .foregroundStyle(.primary.opacity(0.45))
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(.primary.opacity(0.62))
                 }
             }
             .padding(.horizontal, 14)
@@ -105,8 +126,8 @@ struct SettingsView: View {
             Spacer(minLength: 12)
 
             Text("Local-first. No network.")
-                .font(Design.Typeface.caption)
-                .foregroundStyle(.primary.opacity(0.32))
+                .font(Design.Typeface.label)
+                .foregroundStyle(.primary.opacity(0.62))
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)
         }
@@ -162,19 +183,27 @@ struct SettingsView: View {
 
     // MARK: Content
 
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(section.title)
+                .font(Design.Typeface.display)
+                .foregroundStyle(.primary.opacity(0.94))
+            Text(section.subtitle)
+                .font(Design.Typeface.body)
+                .foregroundStyle(.primary.opacity(0.52))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
     private var content: some View {
+        scrolledContent
+    }
+
+    private var scrolledContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(section.title)
-                        .font(Design.Typeface.display)
-                        .foregroundStyle(.primary.opacity(0.94))
-                    Text(section.subtitle)
-                        .font(Design.Typeface.body)
-                        .foregroundStyle(.primary.opacity(0.52))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
+                header
                 sectionContent
             }
             .padding(.horizontal, 28)
@@ -190,6 +219,14 @@ struct SettingsView: View {
         switch section {
         case .general:
             GeneralSettingsView()
+        case .modules:
+            ModulesSettingsView()
+        case .appearance:
+            AppearanceSettingsView()
+        case .windows:
+            WindowsSettingsView()
+        case .environments:
+            EnvironmentsSettingsView()
         case .shortcuts:
             ShortcutsSettingsView(store: shortcuts)
         case .layout:
@@ -200,6 +237,129 @@ struct SettingsView: View {
             PermissionsSettingsView(permissions: permissions)
         case .diagnostics:
             DiagnosticsSettingsView()
+        case .about:
+            AboutSettingsView()
+        }
+    }
+}
+
+// MARK: - Modules
+
+private struct ModulesSettingsView: View {
+    @State private var states: [FeatureModule: Bool] = Dictionary(
+        uniqueKeysWithValues: FeatureModule.allCases.map { ($0, $0.isEnabled) })
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            group("Spaces", [.overview, .quickSwitch, .spaceShortcuts, .transition])
+            group("Apps and windows", [.switcher, .expose])
+            group("Window management", [.snap, .drag, .environments])
+            group("System", [.takeover])
+        }
+    }
+
+    private func group(_ title: String, _ modules: [FeatureModule]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            SettingsGroupLabel(title)
+            SettingsCard {
+                VStack(spacing: 12) {
+                    ForEach(modules) { module in
+                        if module != modules.first { Divider().opacity(0.55) }
+                        SettingsToggleRow(module.title, detail: module.detail, isOn: binding(module))
+                    }
+                }
+            }
+        }
+    }
+
+    private func binding(_ module: FeatureModule) -> Binding<Bool> {
+        Binding(
+            get: { states[module] ?? module.isEnabled },
+            set: { value in
+                module.setEnabled(value)
+                // Read back: Snap/Drag may refuse (for example while Rectangle is running).
+                states[module] = module.isEnabled
+            })
+    }
+}
+
+// MARK: - About
+
+/// Required by GPL-3.0 §5(d) ("Appropriate Legal Notices") and by AltSpace's own §7(b) term.
+private struct AboutSettingsView: View {
+    private struct Credit: Identifiable {
+        let name, licence, use, url: String
+        var id: String { name }
+    }
+
+    private let credits: [Credit] = [
+        .init(name: "AltTab", licence: "GPL-3.0", use: "Behaviour reference for the switcher",
+              url: "https://github.com/lwouis/alt-tab-macos"),
+        .init(name: "Rectangle", licence: "MIT", use: "Behaviour reference for Snap; imports your Rectangle settings",
+              url: "https://github.com/rxhanson/Rectangle"),
+        .init(name: "Swift Shift", licence: "MIT", use: "Behaviour reference for Drag; imports your Swift Shift settings",
+              url: "https://github.com/pablopunk/SwiftShift"),
+        .init(name: "spacepal-mcp", licence: "MIT", use: "MCP tool contract, reimplemented",
+              url: "https://github.com/HalberdLLC/spacepal-mcp"),
+    ]
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = info?["CFBundleVersion"] as? String
+        return build.map { "\(short) (\($0))" } ?? short
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 7) {
+                SettingsGroupLabel("AltSpace \(version)")
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Copyright © 2026 AltSpace contributors.")
+                            .font(Design.Typeface.emphasis)
+                        Text("AltSpace is free software, licensed under the GNU General Public License, version 3 or later. It comes with ABSOLUTELY NO WARRANTY. You may share and change it under the terms of that licence; any work based on AltSpace must stay open under the same terms and credit AltSpace as its basis.")
+                            .font(Design.Typeface.label)
+                            .foregroundStyle(.primary.opacity(0.70))
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 14) {
+                            Link("GNU GPL v3", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
+                        }
+                        .font(Design.Typeface.label)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                SettingsGroupLabel("Credits")
+                SettingsCard {
+                    VStack(spacing: 10) {
+                        ForEach(credits) { credit in
+                            if credit.id != credits.first?.id { Divider().opacity(0.55) }
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Link(credit.name, destination: URL(string: credit.url)!)
+                                        .font(Design.Typeface.emphasis)
+                                    Text(credit.use)
+                                        .font(Design.Typeface.label)
+                                        .foregroundStyle(.primary.opacity(0.52))
+                                }
+                                Spacer(minLength: 8)
+                                Text(credit.licence)
+                                    .font(Design.Typeface.label)
+                                    .foregroundStyle(.primary.opacity(0.60))
+                            }
+                        }
+                        Divider().opacity(0.55)
+                        Text("No code from these projects is included. Mission Control, App Exposé and ⌘Tab are Apple's; AltSpace uses only public symbols and the system's APIs.")
+                            .font(Design.Typeface.label)
+                            .foregroundStyle(.primary.opacity(0.52))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
     }
 }
@@ -215,6 +375,12 @@ private struct GeneralSettingsView: View {
     @State private var replaceNative = MissionControlOverlay.replaceNative
     @State private var overlayEnabled = MissionControlOverlay.enabled
     @State private var loginStatus = LoginItem.status
+    @State private var switcherStyle = SwitcherStyle.current
+    @State private var switcherPreview = SwitcherSettings.preview
+    @State private var switcherScreen = SwitcherSettings.screen
+    @State private var takeoverHotCorners = NativeTakeover.isAreaEnabled(.hotCorners)
+    @State private var takeoverGestures = NativeTakeover.isAreaEnabled(.gestures)
+    @State private var takeoverKeys = NativeTakeover.isAreaEnabled(.keyboardShortcuts)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -237,7 +403,7 @@ private struct GeneralSettingsView: View {
             group("Space switching") {
                 SettingsCard {
                     SettingsToggleRow("Animate Space changes",
-                                      detail: "Slide the desktop frame when AltSpace changes a Space. Turn off for the hard cut.",
+                                      detail: "Scroll through the Spaces to the one you picked. Turn off for the hard cut.",
                                       isOn: $animateSpaceSwitch)
                 }
             }
@@ -246,8 +412,13 @@ private struct GeneralSettingsView: View {
                 SettingsCard {
                     VStack(spacing: 12) {
                         SettingsToggleRow("Disable native Mission Control",
-                                          detail: "Turns off the Dock hot corners and gestures that open Apple's Mission Control, and gives them back when AltSpace quits.",
+                                          detail: "Turns off what opens Apple's Mission Control and App Exposé, and gives every setting back exactly as it was when AltSpace quits.",
                                           isOn: $takeOverNative)
+                        if takeOverNative {
+                            SettingsToggleRow(NativeTakeover.Area.hotCorners.title, isOn: $takeoverHotCorners)
+                            SettingsToggleRow(NativeTakeover.Area.gestures.title, isOn: $takeoverGestures)
+                            SettingsToggleRow(NativeTakeover.Area.keyboardShortcuts.title, isOn: $takeoverKeys)
+                        }
                         Divider().opacity(0.55)
                         SettingsToggleRow("Replace native Mission Control",
                                           detail: "Dismiss Apple's Mission Control and open AltSpace's overview instead.",
@@ -260,12 +431,46 @@ private struct GeneralSettingsView: View {
                 }
             }
 
+            group("Window switcher") {
+                SettingsCard {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("Style").font(Design.Typeface.emphasis)
+                            Spacer()
+                            Picker("Style", selection: $switcherStyle) {
+                                ForEach(SwitcherStyle.allCases) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 320)
+                        }
+                        Divider().opacity(0.55)
+                        SettingsToggleRow("Preview the selected window",
+                                          detail: "Shows the window where it really is while you pick it.",
+                                          isOn: $switcherPreview)
+                        Divider().opacity(0.55)
+                        HStack {
+                            Text("Show on").font(Design.Typeface.emphasis)
+                            Spacer()
+                            Picker("Show on", selection: $switcherScreen) {
+                                ForEach(SwitcherScreenChoice.allCases) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden().frame(maxWidth: 320)
+                        }
+                    }
+                }
+            }
+
             group("Startup") {
                 SettingsCard {
                     loginRow
                 }
             }
         }
+        .onChange(of: switcherStyle) { _, value in SwitcherStyle.current = value }
+        .onChange(of: switcherPreview) { _, value in SwitcherSettings.preview = value }
+        .onChange(of: switcherScreen) { _, value in SwitcherSettings.screen = value }
+        .onChange(of: takeoverHotCorners) { _, value in NativeTakeover.setArea(.hotCorners, enabled: value) }
+        .onChange(of: takeoverGestures) { _, value in NativeTakeover.setArea(.gestures, enabled: value) }
+        .onChange(of: takeoverKeys) { _, value in NativeTakeover.setArea(.keyboardShortcuts, enabled: value) }
         .onChange(of: restoreOnLaunch) { _, value in Preferences.restoreOnLaunch = value }
         .onChange(of: restoreOnDisplayChange) { _, value in Preferences.restoreOnDisplayChange = value }
         .onChange(of: autosave) { _, value in Preferences.autosaveSeconds = value }
@@ -564,9 +769,9 @@ private struct RecordShortcutButton: View {
     var body: some View {
         Button(action: action) {
             Text(recording ? "Listening…" : "Record")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(recording ? Color.accentColor : Color.primary.opacity(0.76))
-                .frame(width: 76, height: 24)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(recording ? Color.accentColor : Color.primary.opacity(0.82))
+                .frame(width: 80, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(recording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
@@ -937,7 +1142,7 @@ private struct PermissionsSettingsView: View {
                         .font(Design.Typeface.emphasis)
                         .foregroundStyle(.primary.opacity(0.90))
                     Text(levelLabel(capability.level))
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
                         .textCase(.uppercase)
                         .kerning(0.4)
                         .foregroundStyle(levelTint(capability.level))
@@ -949,8 +1154,8 @@ private struct PermissionsSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(capability.proof)
-                    .font(.system(size: 9.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.primary.opacity(0.38))
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.52))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -1319,7 +1524,7 @@ private struct SettingsNoticeView: View {
     }
 }
 
-private struct SettingsCard<Content: View>: View {
+struct SettingsCard<Content: View>: View {
     let padding: CGFloat
     let content: Content
     @Environment(\.colorScheme) private var scheme
@@ -1334,11 +1539,11 @@ private struct SettingsCard<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
                     .fill(Color.primary.opacity(scheme == .dark ? 0.055 : 0.04))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
             )
     }
@@ -1380,7 +1585,7 @@ private struct SettingsToggleRow: View {
     }
 }
 
-private struct SettingsGroupLabel: View {
+struct SettingsGroupLabel: View {
     let text: String
 
     init(_ text: String) {
@@ -1389,10 +1594,10 @@ private struct SettingsGroupLabel: View {
 
     var body: some View {
         Text(text)
-            .font(Design.Typeface.caps)
+            .font(.system(size: 11, weight: .semibold))
             .textCase(.uppercase)
-            .kerning(0.6)
-            .foregroundStyle(.primary.opacity(0.42))
+            .kerning(0.8)
+            .foregroundStyle(.primary.opacity(0.66))
             .padding(.leading, 2)
     }
 }
@@ -1432,8 +1637,8 @@ private struct SettingsEmptyState: View {
                 .font(Design.Typeface.emphasis)
                 .foregroundStyle(.primary.opacity(0.68))
             Text(detail)
-                .font(Design.Typeface.caption)
-                .foregroundStyle(.primary.opacity(0.42))
+                .font(Design.Typeface.label)
+                .foregroundStyle(.primary.opacity(0.62))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1441,8 +1646,8 @@ private struct SettingsEmptyState: View {
         .padding(.vertical, 20)
         .padding(.horizontal, 18)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08),
+            RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10),
                               style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
         )
     }

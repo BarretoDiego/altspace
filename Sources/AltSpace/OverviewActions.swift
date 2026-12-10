@@ -1,0 +1,181 @@
+import Foundation
+import AppKit
+import ApplicationServices
+import SwiftUI
+
+/// Window actions started from the overview: move to another Space, close.
+/// Everything that can block (WindowServer round-trips, synthetic drags, AX calls into other apps)
+/// runs on a background queue; the overview keeps drawing meanwhile.
+enum OverviewWindowActions {
+    private static let queue = DispatchQueue(label: "app.altspace.overview.actions", qos: .userInitiated)
+
+    // MARK: - The one call into WindowMover
+
+    /// The only place the overview asks `WindowMover` to move. If its signature changes, adapt
+    /// this function and nothing else. `WindowMover` works on its own queue; `completion` runs on main.
+    private static func performMove(_ window: WindowInfo, to space: SpaceRef,
+                                    completion: @escaping (_ ok: Bool, _ reason: String?) -> Void) {
+        WindowMover.move(window, to: space) { result in
+            switch result {
+            case .success: completion(true, nil)
+            case .failure(let error): completion(false, describe(error))
+            }
+        }
+    }
+
+    /// Error text comes from `WindowMover` itself (it is a `LocalizedError`), so new cases need
+    /// no change here.
+    private static func describe(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "The move didn’t land (\(error))."
+    }
+
+    /// A silent move (process assignment, a hop to a display that stays put) works under our
+    /// panels; anything that drives the cursor or flips a Space needs the real window on top,
+    /// so the overview steps aside while it runs.
+    private static func needsClearScreen(_ window: WindowInfo, _ space: SpaceRef) -> Bool {
+        guard case .success(let plan) = WindowMover.plan(window, to: space) else { return false }
+        return !plan.isSilent
+    }
+
+    // MARK: - Move
+
+    static func move(_ window: WindowInfo, to space: SpaceRef) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !window.spaceIDs.contains(space.id) else { return }
+        guard !space.isFullscreen else {
+            OverviewFeedback.shared.show("Fullscreen Spaces only hold their own app.", isError: true)
+            return
+        }
+        let name = Store.shared.name(for: space)
+        let started = CACurrentMediaTime()
+        OverviewFeedback.shared.show("Moving \(window.app) to \(name)…", isError: false, sticky: true)
+
+        queue.async {
+            // Planning reads the WindowServer topology: keep it off the main thread too.
+            let clearScreen = needsClearScreen(window, space)
+            DispatchQueue.main.async {
+                if clearScreen { Panels.shared.closeAll(animated: false) }
+                performMove(window, to: space) { ok, reason in
+                    let ms = Int((CACurrentMediaTime() - started) * 1000)
+                    HotkeyLog.write("overview move wid=\(window.id) app=\(window.app) to=\(space.number) ok=\(ok) clearScreen=\(clearScreen) \(ms)ms \(reason ?? "")")
+                    let model = SpacesModel.shared
+                    model.refresh()
+                    if clearScreen { Panels.shared.ensureOverview() }
+                    model.prefetchThumbnails()
+                    if ok {
+                        OverviewFeedback.shared.show("Moved \(window.app) to \(name)", isError: false)
+                    } else {
+                        OverviewFeedback.shared.show(reason ?? "The move failed.", isError: true)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Close
+
+    static func close(_ window: WindowInfo) {
+        queue.async {
+            let closed = pressCloseButton(of: window)
+            DispatchQueue.main.async {
+                HotkeyLog.write("overview close wid=\(window.id) app=\(window.app) ok=\(closed)")
+                if !closed {
+                    OverviewFeedback.shared.show("\(window.app) didn’t expose a close button for that window.", isError: true)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    SpacesModel.shared.refresh()
+                    SpacesModel.shared.prefetchThumbnails()
+                }
+            }
+        }
+    }
+
+    private static func pressCloseButton(of window: WindowInfo) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let app = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(app, 0.8)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let list = value as? [AXUIElement]
+        else { return false }
+        for element in list {
+            var id: CGWindowID = 0
+            guard overviewAXWindowID(element, &id) == .success, id == window.id else { continue }
+            var button: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &button) == .success,
+                  let closeButton = button, CFGetTypeID(closeButton) == AXUIElementGetTypeID()
+            else { return false }
+            return AXUIElementPerformAction(closeButton as! AXUIElement, kAXPressAction as CFString) == .success
+        }
+        return false
+    }
+}
+
+@_silgen_name("_AXUIElementGetWindow")
+private func overviewAXWindowID(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+/// The small status chip at the bottom of the overview: "Moving…", "Moved", or why it failed.
+final class OverviewFeedback: ObservableObject {
+    static let shared = OverviewFeedback()
+
+    struct Message: Equatable {
+        let id = UUID()
+        let text: String
+        let isError: Bool
+    }
+
+    @Published private(set) var message: Message?
+    private var dismiss: DispatchWorkItem?
+
+    func show(_ text: String, isError: Bool = true, sticky: Bool = false) {
+        dismiss?.cancel()
+        message = Message(text: text, isError: isError)
+        guard !sticky else { return }
+        let work = DispatchWorkItem { [weak self] in self?.message = nil }
+        dismiss = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isError ? 4 : 2.2), execute: work)
+    }
+
+    func clear() {
+        dismiss?.cancel()
+        message = nil
+    }
+}
+
+/// Drawn as a HUD: it names the `.hud` surface (inheriting the host's screen), so its colours,
+/// border and motion follow the HUD settings rather than the overview's.
+struct OverviewFeedbackChip: View {
+    var body: some View {
+        OverviewFeedbackChipContent()
+            .appearanceScope(.hud)
+    }
+}
+
+private struct OverviewFeedbackChipContent: View {
+    @ObservedObject private var feedback = OverviewFeedback.shared
+    @SurfaceTokens(.hud) private var style
+
+    var body: some View {
+        ZStack {
+            if let message = feedback.message {
+                HStack(spacing: 8) {
+                    Image(systemName: message.isError ? "exclamationmark.triangle.fill" : "arrow.right.square")
+                        .font(.system(size: style.type.size(12), weight: .semibold))
+                        // The warning orange is semantic, not theme colour.
+                        .foregroundStyle(message.isError ? Color(red: 1, green: 0.62, blue: 0.35) : style.secondaryText)
+                    Text(message.text)
+                        .font(style.type.emphasis)
+                        .foregroundStyle(style.primaryText)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: max(34, style.type.size(13) + 20))
+                .hudSurface(style, in: Capsule())
+                .transition(style.motion.reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                .id(message.id)
+            }
+        }
+        .animation(style.motion.ease(0.18), value: feedback.message)
+        .allowsHitTesting(false)
+    }
+}

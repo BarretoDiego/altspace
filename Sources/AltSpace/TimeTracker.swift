@@ -307,7 +307,7 @@ final class TimeTracker {
             try? FileManager.default.moveItem(at: url, to: backup)
             return [:]
         }
-        return decoded.records
+        return SpaceKeys.migrate(decoded.records, spaces: CGS.shared.spaces())
     }
 
     private func persistLocked() {
