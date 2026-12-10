@@ -117,6 +117,21 @@ struct TitleMatch: Codable, Equatable, Hashable {
     var value: String
 
     static let any = TitleMatch(kind: .any, value: "")
+
+    init(kind: Kind, value: String) {
+        self.kind = kind
+        self.value = value
+    }
+
+    private enum CodingKeys: String, CodingKey { case kind, value }
+
+    /// A kind this build does not know matches any window of the app (the bundle still has to
+    /// match), instead of making the whole environment unreadable.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = c.lenient(Kind.self, forKey: .kind, missing: .any, unknown: .any)
+        value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
+    }
 }
 
 /// One window to place on a Space.
@@ -220,7 +235,7 @@ struct EnvironmentSpace: Codable, Equatable, Hashable, Identifiable {
         symbol = try c.decodeIfPresent(String.self, forKey: .symbol)
         color = try c.decodeIfPresent(String.self, forKey: .color)
         note = try c.decodeIfPresent(String.self, forKey: .note)
-        windows = try c.decodeIfPresent([WindowPlacement].self, forKey: .windows) ?? []
+        windows = c.lossyArray(WindowPlacement.self, forKey: .windows)
     }
 }
 
@@ -228,6 +243,19 @@ struct EnvironmentDisplay: Codable, Equatable, Hashable, Identifiable {
     var descriptor: DisplayDescriptor
     var spaces: [EnvironmentSpace]
     var id: String { descriptor.uuid }
+
+    init(descriptor: DisplayDescriptor, spaces: [EnvironmentSpace]) {
+        self.descriptor = descriptor
+        self.spaces = spaces
+    }
+
+    private enum CodingKeys: String, CodingKey { case descriptor, spaces }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        descriptor = try c.decode(DisplayDescriptor.self, forKey: .descriptor)
+        spaces = c.lossyArray(EnvironmentSpace.self, forKey: .spaces)
+    }
 
     var windowCount: Int { spaces.reduce(0) { $0 + $1.windows.count } }
 }
@@ -341,7 +369,8 @@ struct EnforcementSettings: Codable, Equatable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         placeNewWindows = try c.decodeIfPresent(Bool.self, forKey: .placeNewWindows) ?? true
-        userMove = try c.decodeIfPresent(UserMovePolicy.self, forKey: .userMove) ?? .offerUpdate
+        // Unknown (newer) policy: leave the person's moves alone.
+        userMove = c.lenient(UserMovePolicy.self, forKey: .userMove, missing: .offerUpdate, unknown: .ignore)
         maxCorrectionsPerMinute = try c.decodeIfPresent(Int.self, forKey: .maxCorrectionsPerMinute) ?? 3
     }
 }
@@ -425,11 +454,14 @@ struct EnvironmentSetup: Codable, Equatable, Hashable, Identifiable {
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
         lastAppliedAt = try c.decodeIfPresent(Date.self, forKey: .lastAppliedAt)
-        displays = try c.decodeIfPresent([EnvironmentDisplay].self, forKey: .displays) ?? []
-        apps = try c.decodeIfPresent([LaunchApp].self, forKey: .apps) ?? []
-        rules = try c.decodeIfPresent([EnvironmentRule].self, forKey: .rules) ?? []
-        applyMode = try c.decodeIfPresent(AutoApplyMode.self, forKey: .applyMode) ?? .ask
-        enforcement = try c.decodeIfPresent(EnforcementSettings.self, forKey: .enforcement) ?? EnforcementSettings()
+        // One entry this build cannot read is skipped, not the whole environment
+        // (`EnvironmentStore.loadAll` keeps a copy of the original file when that happens).
+        displays = c.lossyArray(EnvironmentDisplay.self, forKey: .displays)
+        apps = c.lossyArray(LaunchApp.self, forKey: .apps)
+        rules = c.lossyArray(EnvironmentRule.self, forKey: .rules)
+        // Unknown (newer) mode: never apply on its own.
+        applyMode = c.lenient(AutoApplyMode.self, forKey: .applyMode, missing: .ask, unknown: .never)
+        enforcement = (try? c.decodeIfPresent(EnforcementSettings.self, forKey: .enforcement)) ?? EnforcementSettings()
         createSpacesAutomatically = try c.decodeIfPresent(Bool.self, forKey: .createSpacesAutomatically) ?? false
         source = try c.decodeIfPresent(String.self, forKey: .source)
     }
@@ -438,4 +470,21 @@ struct EnvironmentSetup: Codable, Equatable, Hashable, Identifiable {
         "display.2", "house", "building.2", "briefcase", "laptopcomputer", "desktopcomputer",
         "cup.and.saucer", "airplane", "graduationcap", "music.note", "gamecontroller", "sparkles",
     ]
+}
+
+// MARK: - Tolerant decoding
+
+extension KeyedDecodingContainer {
+    /// An enum value this build does not know becomes `unknown` instead of failing the file;
+    /// a missing key becomes `missing`.
+    func lenient<T: Decodable>(_ type: T.Type, forKey key: Key, missing: T, unknown: T) -> T {
+        guard contains(key), (try? decodeNil(forKey: key)) != true else { return missing }
+        return (try? decode(T.self, forKey: key)) ?? unknown
+    }
+
+    /// The readable elements of an array (unreadable ones are skipped); empty when absent.
+    func lossyArray<T: Decodable>(_ type: T.Type, forKey key: Key) -> [T] {
+        guard let items = try? decodeIfPresent([LossyElement<T>].self, forKey: key) else { return [] }
+        return items.compactMap(\.value)
+    }
 }

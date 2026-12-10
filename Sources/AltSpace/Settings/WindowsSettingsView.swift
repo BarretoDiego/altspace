@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
@@ -9,45 +10,69 @@ import UniformTypeIdentifiers
 struct WindowsSettingsView: View {
     @ObservedObject private var modules = WindowModules.shared
 
+    /// The two modules and the shared tools, each with its own pages.
+    enum Section: String, CaseIterable, Identifiable {
+        case snap = "Snap"
+        case drag = "Drag"
+        case apps = "Apps & Backup"
+        var id: String { rawValue }
+
+        var pages: [Page] {
+            switch self {
+            case .snap: return [.presets, .snapShortcuts, .snapAreas, .snapBehavior]
+            case .drag: return [.dragShortcuts, .dragPreferences]
+            case .apps: return [.ignoredApps]
+            }
+        }
+    }
+
     enum Page: String, CaseIterable, Identifiable {
         case presets = "Presets"
         case snapShortcuts = "Shortcuts"
         case snapAreas = "Snap Areas"
         case snapBehavior = "Behavior"
-        case dragShortcuts = "Drag Keys"
-        case dragPreferences = "Drag Options"
+        case dragShortcuts = "Keys"
+        case dragPreferences = "Options"
         case ignoredApps = "Ignored Apps"
         var id: String { rawValue }
+
+        var section: Section { Section.allCases.first { $0.pages.contains(self) } ?? .snap }
     }
 
     @State private var page: Page = .presets
-    @State private var competitorPrompt: WindowModules.Module?
     @State private var notice: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            ModulesCard(competitorPrompt: $competitorPrompt, notice: $notice)
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Windows settings", selection: Binding(get: { page.section },
+                                                              set: { page = $0.pages[0] })) {
+                    ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Windows settings section")
+
+                if page.section.pages.count > 1 {
+                    Picker("\(page.section.rawValue) page", selection: $page) {
+                        ForEach(page.section.pages) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("\(page.section.rawValue) page")
+                }
+            }
+
+            switch page.section {
+            case .snap: ModuleStatus(module: .snap)
+            case .drag: ModuleStatus(module: .drag)
+            case .apps: EmptyView()
+            }
 
             if let notice {
                 WSNotice(text: notice) { self.notice = nil }
             }
-
-            // Seven pages do not fit a segmented control at 700 pt; a menu keeps every label
-            // whole instead of truncating the last ones.
-            HStack(spacing: 8) {
-                Text("Page")
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.55))
-                Picker("Page", selection: $page) {
-                    ForEach(Page.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                Spacer(minLength: 8)
-            }
-            .accessibilityLabel("Windows settings page")
 
             Group {
                 switch page {
@@ -57,90 +82,82 @@ struct WindowsSettingsView: View {
                 case .snapBehavior: SnapBehaviorPage()
                 case .dragShortcuts: DragShortcutsPage(notice: $notice)
                 case .dragPreferences: DragPreferencesPage()
-                case .ignoredApps: IgnoredAppsPage()
+                case .ignoredApps:
+                    IgnoredAppsPage()
+                    ToolsCard(notice: $notice)
                 }
             }
-
-            ToolsCard(notice: $notice)
-        }
-        .alert(item: $competitorPrompt) { module in
-            Alert(title: Text("\(module.competitorName) is still running"),
-                  message: Text("\(module.competitorName) and AltSpace would both react to the same \(module == .snap ? "shortcuts and drags" : "modifier drags"). Its settings were imported. Quit \(module.competitorName) now?"),
-                  primaryButton: .destructive(Text("Quit \(module.competitorName)")) {
-                      WindowModules.shared.quitCompetitor(for: module)
-                  },
-                  secondaryButton: .cancel(Text("Keep Both")))
         }
     }
 }
 
-// MARK: - Modules (master toggles)
+// MARK: - Module status
 
-private struct ModulesCard: View {
+/// What stops the module from working right now (off, no Accessibility, the original app still
+/// running). The on/off switches themselves live on the Modules page.
+private struct ModuleStatus: View {
+    let module: WindowModules.Module
     @ObservedObject private var modules = WindowModules.shared
-    @Binding var competitorPrompt: WindowModules.Module?
-    @Binding var notice: String?
 
     var body: some View {
-        WSCard(title: "Modules") {
-            moduleRow(.snap, title: "Snap", symbol: "rectangle.split.2x1",
-                      detail: "Tile windows with shortcuts, the Window menu and by dragging to screen edges (Rectangle-style).",
-                      isOn: Binding(get: { modules.snapEnabled }, set: { toggle(.snap, $0) }))
-            Divider()
-            moduleRow(.drag, title: "Drag", symbol: "cursorarrow.motionlines",
-                      detail: "Hold a modifier combination and move the mouse to move or resize the window under the cursor (Swift Shift-style).",
-                      isOn: Binding(get: { modules.dragEnabled }, set: { toggle(.drag, $0) }))
-            if !WindowAX.isTrusted {
-                Divider()
-                Label("Both modules need Accessibility permission (Settings › Permissions).", systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-            }
-            if let summary = modules.lastImportSummary {
-                Divider()
-                Label(summary, systemImage: "square.and.arrow.down")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func toggle(_ module: WindowModules.Module, _ on: Bool) {
-        if module == .snap { modules.setSnap(on) } else { modules.setDrag(on) }
-        if on, modules.runningCompetitor(for: module) != nil { competitorPrompt = module }
-    }
-
-    private func moduleRow(_ module: WindowModules.Module, title: String, symbol: String, detail: String,
-                           isOn: Binding<Bool>) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 26, height: 26)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let app = modules.runningCompetitor(for: module) {
+        let enabled = module == .snap ? modules.snapEnabled : modules.dragEnabled
+        let competitor = modules.runningCompetitor(for: module)
+        if !enabled || !WindowAX.isTrusted || competitor != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if !enabled {
+                    SettingsNoticeView(message: SettingsMessage(
+                        text: "\(module == .snap ? "Snap" : "Drag") is off. Turn it on in Settings › Modules; these settings apply once it is on."))
+                }
+                if !WindowAX.isTrusted {
+                    SettingsNoticeView(message: SettingsMessage(
+                        text: "\(module == .snap ? "Snap" : "Drag") needs Accessibility permission (Settings › Permissions).", tone: .warning))
+                }
+                if let competitor {
                     HStack(spacing: 8) {
-                        Label("\(module.competitorName) is running", systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Button("Quit \(module.competitorName)") { app.terminate() }
-                            .controlSize(.small)
+                        SettingsNoticeView(message: SettingsMessage(
+                            text: "\(module.competitorName) is still running and reacts to the same \(module == .snap ? "shortcuts and drags" : "modifier drags").",
+                            tone: .warning))
+                        Button("Quit \(module.competitorName)") { competitor.terminate() }
                     }
-                    .padding(.top, 2)
                 }
             }
-            Spacer(minLength: 8)
-            Toggle(title, isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .accessibilityLabel("Enable \(title)")
         }
-        .padding(.vertical, 2)
+    }
+}
+
+/// Imported Rectangle keys that AltSpace also uses, and the choice of who keeps them.
+private struct ImportCollisionsView: View {
+    let collisions: [SnapRectangleImport.Collision]
+    let keepSnap: () -> Void
+    let keepAltSpace: () -> Void
+
+    var body: some View {
+        SettingsGroup("Imported keys AltSpace also uses") {
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("These Rectangle shortcuts use keys AltSpace also uses. While Snap is on, Snap’s key wins.")
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(SettingsPalette.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+                        ForEach(collisions) { collision in
+                            GridRow {
+                                WSKeyCap(text: collision.keys)
+                                Text(collision.action.title)
+                                    .font(Design.Typeface.body)
+                                Text("also AltSpace’s “\(collision.altSpaceTitle)”")
+                                    .font(Design.Typeface.label)
+                                    .foregroundStyle(SettingsPalette.secondaryText)
+                            }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button("Keep Snap’s Keys", action: keepSnap)
+                        Button("Give Them Back to AltSpace", action: keepAltSpace)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -152,29 +169,67 @@ private struct SnapShortcutsPage: View {
     @Binding var notice: String?
     @State private var recording: SnapAction?
     @State private var monitor: Any?
+    @State private var search = ""
+    /// Groups opened (or, for groups with shortcuts, closed) by the person.
+    @State private var toggledGroups: Set<SnapAction.Group> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
+            if !modules.lastImportCollisions.isEmpty {
+                ImportCollisionsView(collisions: modules.lastImportCollisions,
+                                     keepSnap: { modules.lastImportCollisions = [] },
+                                     keepAltSpace: {
+                                         let count = modules.lastImportCollisions.count
+                                         modules.giveCollidingKeysToAltSpace()
+                                         notice = "\(count) Snap shortcut\(count == 1 ? " was" : "s were") left unassigned; AltSpace keeps those keys."
+                                     })
+            }
             let overridden = store.overriddenAltSpaceIDs
             if !overridden.isEmpty {
                 let titles = ShortcutStore.shared.items.filter { overridden.contains($0.id) }.map { "“\($0.title)” (\($0.display))" }
-                Label("While Snap is on, it takes over \(titles.joined(separator: ", ")). Give those AltSpace shortcuts a new combination in Settings › Shortcuts to keep both.",
-                      systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                SettingsNoticeView(message: SettingsMessage(
+                    text: "While Snap is on, it takes over \(titles.joined(separator: ", ")). Give those AltSpace shortcuts a new combination in Settings › Shortcuts to keep both.",
+                    tone: .warning))
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Search actions or keys", text: $search, prompt: Text("Search actions or keys"))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Search Snap actions or keys")
+                SettingsFootnote("Click a key to record a new one; the switch turns an action off without losing its key.")
             }
             ForEach(SnapAction.Group.allCases, id: \.self) { group in
-                WSCard(title: group.rawValue) {
-                    let actions = SnapAction.allCases.filter { $0.group == group }
-                    ForEach(Array(actions.enumerated()), id: \.element) { index, action in
-                        if index > 0 { Divider() }
-                        row(action)
-                    }
+                let actions = SnapAction.allCases.filter { $0.group == group && matches($0) }
+                if !actions.isEmpty {
+                    groupCard(group, actions: actions)
                 }
             }
         }
         .onDisappear { stopRecording() }
+    }
+
+    private func matches(_ action: SnapAction) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return true }
+        let keys = store.item(action)?.display ?? ""
+        return action.title.localizedCaseInsensitiveContains(query) || keys.localizedCaseInsensitiveContains(query)
+    }
+
+    /// Groups with no shortcut at all start folded; searching opens every group that matches.
+    private func groupCard(_ group: SnapAction.Group, actions: [SnapAction]) -> some View {
+        let assigned = actions.filter { store.item($0)?.keyCode != nil }.count
+        let expandedByDefault = assigned > 0
+        let expanded = !search.isEmpty || (expandedByDefault != toggledGroups.contains(group))
+        return WSFoldCard(title: group.rawValue,
+                          summary: assigned == 0 ? "\(actions.count) actions, no shortcuts" : "\(assigned) of \(actions.count) with shortcuts",
+                          isExpanded: expanded,
+                          toggle: {
+                              if toggledGroups.contains(group) { toggledGroups.remove(group) } else { toggledGroups.insert(group) }
+                          }) {
+            ForEach(Array(actions.enumerated()), id: \.element) { index, action in
+                if index > 0 { Divider() }
+                row(action)
+            }
+        }
     }
 
     private func row(_ action: SnapAction) -> some View {
@@ -183,25 +238,35 @@ private struct SnapShortcutsPage: View {
         return HStack(spacing: 10) {
             SnapGlyph(action: action)
             VStack(alignment: .leading, spacing: 1) {
-                Text(action.title).foregroundStyle(item.enabled ? .primary : .secondary)
+                Text(action.title)
+                    .font(Design.Typeface.body)
+                    .foregroundStyle(item.enabled ? SettingsPalette.primaryText : SettingsPalette.secondaryText)
                 if let conflict {
-                    Text(conflict.message).font(.caption).foregroundStyle(.orange)
+                    Text(conflict.message)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(SettingsPalette.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 6)
-            WSKeyCap(text: recording == action ? "Type shortcut…" : item.display, active: recording == action)
-                .opacity(item.enabled ? 1 : 0.5)
-            Button(recording == action ? "Cancel" : "Record") {
+            Button {
                 recording == action ? stopRecording() : beginRecording(action)
+            } label: {
+                WSKeyCap(text: recording == action ? "Type shortcut…" : (item.keyCode == nil ? "Record" : item.display),
+                         active: recording == action, placeholder: item.keyCode == nil && recording != action)
             }
-            .controlSize(.small)
-            .accessibilityLabel(recording == action ? "Cancel recording" : "Record shortcut for \(action.title)")
+            .buttonStyle(.plain)
+            .opacity(item.enabled ? 1 : 0.5)
+            .help(recording == action ? "Press the new combination; Esc cancels, ⌫ clears" : "Click, then press the new combination")
+            .accessibilityLabel(recording == action ? "Recording shortcut for \(action.title). Press the new combination, Escape cancels"
+                                                    : "Shortcut for \(action.title): \(item.keyCode == nil ? "none" : item.display). Record a new one")
             Menu {
                 Button("Clear Shortcut") { store.set(action, keyCode: nil, carbonFlags: 0) }
                     .disabled(item.keyCode == nil)
                 Button("Reset to Default") { store.reset(action) }
             } label: {
                 Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(SettingsPalette.secondaryText)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -211,7 +276,7 @@ private struct SnapShortcutsPage: View {
                                                           set: { store.setEnabled(action, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .controlSize(.mini)
+                .controlSize(.small)
         }
         .frame(minHeight: 28)
     }
@@ -264,43 +329,61 @@ private struct SnapShortcutsPage: View {
 private struct SnapAreasPage: View {
     @ObservedObject private var settings = SnapSettings.shared
     @State private var portrait = false
-
-    private static let edgeOrder: [SnapEdge] = [.topLeft, .top, .topRight, .left, .right, .bottomLeft, .bottom, .bottomRight]
+    @State private var selectedEdge: SnapEdge = .left
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             WSCard(title: "Dragging") {
-                Toggle("Snap windows by dragging them to a screen edge or corner", isOn: $settings.data.dragToSnap)
-                Toggle("Restore the window’s size when it is dragged out of a snap", isOn: $settings.data.restoreSizeOnUnsnap)
-                Toggle("Haptic feedback when a snap area is reached", isOn: $settings.data.hapticFeedback)
-                WSSliderRow(title: "Snap before reaching the edge", value: $settings.data.snapMargin, range: 1...40, unit: "pt")
-                WSSliderRow(title: "Corner size", value: $settings.data.cornerSize, range: 5...120, unit: "pt")
-                WSSliderRow(title: "Quarter zone near corners", value: $settings.data.shortEdgeSize, range: 40...400, unit: "pt")
+                SettingsToggleRow("Snap by dragging to a screen edge or corner", isOn: $settings.data.dragToSnap)
+                SettingsToggleRow("Restore the size when a window leaves a snap", isOn: $settings.data.restoreSizeOnUnsnap)
+                SettingsToggleRow("Haptic feedback when a snap area is reached", isOn: $settings.data.hapticFeedback)
+                SettingsDivider()
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    WSSliderGridRow(title: "Snap before reaching the edge", value: $settings.data.snapMargin, range: 1...40, unit: "pt")
+                    WSSliderGridRow(title: "Corner size", value: $settings.data.cornerSize, range: 5...120, unit: "pt")
+                    WSSliderGridRow(title: "Top/bottom band of side edges", value: $settings.data.shortEdgeSize, range: 40...400, unit: "pt")
+                }
+            }
+
+            WSCard(title: "Layers while dragging") {
+                SettingsFootnote("Hold a modifier while you drag a window: the screen is divided into zones and the footprint shows where the window lands. Change the modifier mid-drag to switch layers.")
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    ForEach(SnapZoneLayer.allCases, id: \.self) { layer in
+                        GridRow {
+                            WSKeyCap(text: layer == .edges ? "none" : layer.modifierSymbol)
+                            Text(Self.title(for: layer)).font(Design.Typeface.body)
+                            HStack(spacing: 3) {
+                                ForEach(Self.glyphs(for: layer), id: \.self) { SnapGlyph(action: $0) }
+                            }
+                        }
+                    }
+                }
             }
 
             WSCard(title: "Footprint") {
-                Toggle("Show where the window will land", isOn: $settings.data.showFootprint)
+                SettingsToggleRow("Show where the window will land",
+                                  detail: "Also flashes for keyboard snaps and shows the Drag module’s snap guides.",
+                                  isOn: $settings.data.showFootprint)
                 Group {
-                    Toggle("Animate the footprint", isOn: $settings.data.animateFootprint)
-                    Toggle("Blur behind the footprint", isOn: $settings.data.blurFootprint)
-                    WSSliderRow(title: "Opacity", value: $settings.data.footprintOpacity, range: 0.05...0.8, unit: "%", scale: 100)
-                    HStack {
-                        Toggle("Use the system accent colour", isOn: Binding(
+                    SettingsToggleRow("Animate the footprint", isOn: $settings.data.animateFootprint)
+                    SettingsToggleRow("Blur behind the footprint", isOn: $settings.data.blurFootprint)
+                    HStack(spacing: 12) {
+                        SettingsToggleRow("Use the system accent colour", isOn: Binding(
                             get: { settings.data.footprintColorHex == nil },
                             set: { settings.data.footprintColorHex = $0 ? nil : "#3B82F6" }))
-                        Spacer()
                         if settings.data.footprintColorHex != nil {
                             ColorPicker("Footprint colour", selection: footprintColor, supportsOpacity: false)
                                 .labelsHidden()
                         }
                     }
+                    Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                        WSSliderGridRow(title: "Opacity", value: $settings.data.footprintOpacity, range: 0.05...0.8, unit: "%", scale: 100)
+                    }
                 }
                 .disabled(!settings.data.showFootprint)
-                Text("The footprint also flashes for keyboard snaps and shows the Drag module’s snap guides.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
 
-            WSCard(title: "What each edge does") {
+            WSCard(title: "What each edge does (no modifier)") {
                 Picker("Orientation", selection: $portrait) {
                     Text("Landscape displays").tag(false)
                     Text("Portrait displays").tag(true)
@@ -308,10 +391,14 @@ private struct SnapAreasPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .accessibilityLabel("Display orientation")
-                ForEach(Self.edgeOrder) { edge in
-                    HStack(spacing: 10) {
-                        SnapEdgeGlyph(edge: edge)
-                        Picker(edge.title, selection: choiceBinding(edge)) {
+                HStack(alignment: .top, spacing: 16) {
+                    SnapEdgeMap(selected: $selectedEdge, portrait: portrait) { edge in
+                        settings.data.choice(for: edge, portrait: portrait).title
+                    }
+                    .frame(width: portrait ? 120 : 220, height: portrait ? 180 : 138)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(selectedEdge.title).font(Design.Typeface.emphasis)
+                        Picker(selectedEdge.title, selection: choiceBinding(selectedEdge)) {
                             Text("Nothing").tag(SnapAreaChoice.none)
                             Section("Behaviours") {
                                 ForEach(SnapCompound.allCases) { Text($0.title).tag(SnapAreaChoice.compound($0)) }
@@ -322,14 +409,34 @@ private struct SnapAreasPage: View {
                                 }
                             }
                         }
+                        .labelsHidden()
+                        .fixedSize()
+                        SettingsFootnote("Click an edge or corner of the screen to choose what dragging a window there does.")
+                        Button("Restore Default Snap Areas") {
+                            settings.data.landscapeAreas = SnapSettingsData.defaultLandscape
+                            settings.data.portraitAreas = SnapSettingsData.defaultPortrait
+                        }
                     }
                 }
-                Button("Restore Default Snap Areas") {
-                    settings.data.landscapeAreas = SnapSettingsData.defaultLandscape
-                    settings.data.portraitAreas = SnapSettingsData.defaultPortrait
-                }
-                .controlSize(.small)
             }
+        }
+    }
+
+    private static func title(for layer: SnapZoneLayer) -> String {
+        switch layer {
+        case .edges: return "Edge areas: halves at the edges, quarters at the corners"
+        case .thirds: return "Thirds, anywhere on the screen"
+        case .sixths: return "Sixths"
+        case .eighths: return "Eighths"
+        }
+    }
+
+    private static func glyphs(for layer: SnapZoneLayer) -> [SnapAction] {
+        switch layer {
+        case .edges: return [.leftHalf, .topLeft]
+        case .thirds: return [.firstThird, .centerThird]
+        case .sixths: return [.topLeftSixth, .bottomCenterSixth]
+        case .eighths: return [.topLeftEighth, .bottomCenterRightEighth]
         }
     }
 
@@ -354,51 +461,119 @@ private struct SnapAreasPage: View {
     }
 }
 
+/// A screen with its eight snap areas as buttons: corners and edges, the selected one filled.
+private struct SnapEdgeMap: View {
+    @Binding var selected: SnapEdge
+    let portrait: Bool
+    let choiceTitle: (SnapEdge) -> String
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(SettingsPalette.cardFill)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(SettingsPalette.tertiary, lineWidth: 1))
+                ForEach(SnapEdge.allCases) { edge in
+                    let rect = Self.rect(for: edge, in: size)
+                    Button {
+                        selected = edge
+                    } label: {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(edge == selected ? Color.accentColor : SettingsPalette.cardStroke)
+                            .frame(width: rect.width, height: rect.height)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: rect.minX, y: rect.minY)
+                    .help("\(edge.title): \(choiceTitle(edge))")
+                    .accessibilityLabel("\(edge.title): \(choiceTitle(edge))")
+                    .accessibilityAddTraits(edge == selected ? .isSelected : [])
+                }
+                Text(choiceTitle(selected))
+                    .font(Design.Typeface.label)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .frame(width: size.width - 40, height: size.height - 40)
+                    .offset(x: 20, y: 20)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    static func rect(for edge: SnapEdge, in size: CGSize) -> CGRect {
+        let t: CGFloat = 10, c: CGFloat = 24, p: CGFloat = 3
+        let w = size.width, h = size.height
+        switch edge {
+        case .topLeft: return CGRect(x: p, y: p, width: c, height: c)
+        case .topRight: return CGRect(x: w - p - c, y: p, width: c, height: c)
+        case .bottomLeft: return CGRect(x: p, y: h - p - c, width: c, height: c)
+        case .bottomRight: return CGRect(x: w - p - c, y: h - p - c, width: c, height: c)
+        case .top: return CGRect(x: p + c + 4, y: p, width: w - 2 * (p + c + 4), height: t)
+        case .bottom: return CGRect(x: p + c + 4, y: h - p - t, width: w - 2 * (p + c + 4), height: t)
+        case .left: return CGRect(x: p, y: p + c + 4, width: t, height: h - 2 * (p + c + 4))
+        case .right: return CGRect(x: w - p - t, y: p + c + 4, width: t, height: h - 2 * (p + c + 4))
+        }
+    }
+}
+
 // MARK: - Snap › Behavior
 
 private struct SnapBehaviorPage: View {
     @ObservedObject private var settings = SnapSettings.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             WSCard(title: "Repeated commands") {
-                Picker("Repeating a half or corner shortcut", selection: $settings.data.repeatMode) {
-                    ForEach(SnapRepeatMode.allCases) { Text($0.title).tag($0) }
+                SettingsRow("Repeating a half or corner shortcut",
+                            detail: "Thirds cycle first → center → last when sizes cycle.") {
+                    Picker("Repeating a half or corner shortcut", selection: $settings.data.repeatMode) {
+                        ForEach(SnapRepeatMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                Text("Thirds cycle first → center → last when sizes cycle.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
 
             WSCard(title: "Gaps") {
-                WSSliderRow(title: "Between windows", value: gap(\.inner), range: 0...60, unit: "pt")
-                WSSliderRow(title: "Screen edge · top", value: gap(\.top), range: 0...120, unit: "pt")
-                WSSliderRow(title: "Screen edge · left", value: gap(\.left), range: 0...120, unit: "pt")
-                WSSliderRow(title: "Screen edge · bottom", value: gap(\.bottom), range: 0...120, unit: "pt")
-                WSSliderRow(title: "Screen edge · right", value: gap(\.right), range: 0...120, unit: "pt")
-                Toggle("Keep the gap around maximized windows", isOn: $settings.data.gapsOnMaximize)
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    WSSliderGridRow(title: "Between windows", value: gap(\.inner), range: 0...60, unit: "pt")
+                    WSSliderGridRow(title: "Screen edge · top", value: gap(\.top), range: 0...120, unit: "pt")
+                    WSSliderGridRow(title: "Screen edge · left", value: gap(\.left), range: 0...120, unit: "pt")
+                    WSSliderGridRow(title: "Screen edge · bottom", value: gap(\.bottom), range: 0...120, unit: "pt")
+                    WSSliderGridRow(title: "Screen edge · right", value: gap(\.right), range: 0...120, unit: "pt")
+                }
+                SettingsDivider()
+                SettingsToggleRow("Keep the gap around maximized windows", isOn: $settings.data.gapsOnMaximize)
             }
 
             WSCard(title: "Sizes") {
-                WSSliderRow(title: "Almost Maximize width", value: $settings.data.almostMaximizeWidth, range: 0.5...1, unit: "%", scale: 100)
-                WSSliderRow(title: "Almost Maximize height", value: $settings.data.almostMaximizeHeight, range: 0.5...1, unit: "%", scale: 100)
-                WSSliderRow(title: "Larger / Smaller step", value: $settings.data.sizeStep, range: 10...200, unit: "pt")
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    WSSliderGridRow(title: "Almost Maximize width", value: $settings.data.almostMaximizeWidth, range: 0.5...1, unit: "%", scale: 100)
+                    WSSliderGridRow(title: "Almost Maximize height", value: $settings.data.almostMaximizeHeight, range: 0.5...1, unit: "%", scale: 100)
+                    WSSliderGridRow(title: "Larger / Smaller step (total)", value: $settings.data.sizeStep, range: 10...200, unit: "pt")
+                }
             }
 
             WSCard(title: "Stage Manager") {
-                Picker("Leave room for the Stage Manager strip", selection: $settings.data.stageMode) {
-                    ForEach(SnapStageMode.allCases) { Text($0.title).tag($0) }
+                SettingsRow("Leave room for the strip",
+                            detail: !WindowAX.stageManagerEnabled ? "Stage Manager is off."
+                                : WindowAX.stageStripShown ? "Stage Manager is on; automatic leaves room only on displays showing the strip."
+                                : "Stage Manager is on with the strip hidden; automatic leaves no room.") {
+                    Picker("Leave room for the Stage Manager strip", selection: $settings.data.stageMode) {
+                        ForEach(SnapStageMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                WSSliderRow(title: "Strip width", value: $settings.data.stageSize, range: 60...400, unit: "pt")
-                    .disabled(settings.data.stageMode == .never)
-                Text(WindowAX.stageManagerEnabled ? "Stage Manager is on." : "Stage Manager is off.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    WSSliderGridRow(title: "Strip width", value: $settings.data.stageSize, range: 60...400, unit: "pt")
+                        .disabled(settings.data.stageMode == .never)
+                }
             }
 
-            WSCard(title: "Not included") {
-                Text("Rectangle’s Todo mode (a pinned sidebar app) is not part of Snap; its shortcuts are listed after an import.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SettingsFootnote("Rectangle’s Todo mode (a pinned sidebar app) is not part of Snap; its shortcuts are listed after an import.")
         }
     }
 
@@ -422,21 +597,27 @@ private struct DragShortcutsPage: View {
             row(.move, title: "Move window", symbol: "arrow.up.and.down.and.arrow.left.and.right", trigger: $settings.data.move)
             Divider()
             row(.resize, title: "Resize window", symbol: "arrow.up.left.and.arrow.down.right", trigger: $settings.data.resize)
-            Text("Hold the combination and move the mouse; the window under the cursor follows. With a mouse button set, hold it too — that click is not passed to the app.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            SettingsFootnote("Hold the combination and move the mouse; the window under the cursor follows. With a mouse button set, press it after the keys — that click is not passed to the app. Typing any key ends the gesture.")
+            ForEach([(DragShiftModule.Kind.move, settings.data.move), (.resize, settings.data.resize)], id: \.0) { kind, trigger in
+                let overlaps = trigger.enabled && trigger.mouseButton == .none
+                    ? DragShiftSettings.overlappingShortcuts(modifiers: trigger.modifiers) : []
+                if !overlaps.isEmpty {
+                    SettingsNoticeView(message: SettingsMessage(
+                        text: "\(kind == .move ? "Move" : "Resize") (\(trigger.display)) shares its modifiers with \(overlaps.prefix(4).joined(separator: ", "))\(overlaps.count > 4 ? " and \(overlaps.count - 4) more" : ""). Moving the mouse while reaching for one of those moves the window; pick other keys or add a mouse button.",
+                        tone: .warning))
+                }
+            }
         }
         .onDisappear { stop() }
     }
 
     private func row(_ kind: DragShiftModule.Kind, title: String, symbol: String, trigger: Binding<DragShiftTrigger>) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).frame(width: 22).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(title)
+            Image(systemName: symbol).frame(width: 22).foregroundStyle(SettingsPalette.secondaryText).accessibilityHidden(true)
+            Text(title).font(Design.Typeface.body)
             Spacer(minLength: 6)
             WSKeyCap(text: recording == kind ? "Hold modifiers…" : trigger.wrappedValue.display, active: recording == kind)
             Button(recording == kind ? "Cancel" : "Record") { recording == kind ? stop() : begin(kind) }
-                .controlSize(.small)
                 .accessibilityLabel(recording == kind ? "Cancel recording" : "Record modifiers for \(title)")
             Picker("Mouse button for \(title)", selection: trigger.mouseButton) {
                 ForEach(DragShiftMouseButton.allCases) { Text($0.title).tag($0) }
@@ -446,7 +627,7 @@ private struct DragShortcutsPage: View {
             Toggle("Enable \(title)", isOn: trigger.enabled)
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .controlSize(.mini)
+                .controlSize(.small)
         }
         .frame(minHeight: 28)
     }
@@ -502,13 +683,18 @@ private struct DragPreferencesPage: View {
 
     var body: some View {
         WSCard(title: "Behaviour") {
-            Toggle("Use quadrants: resize from the edge or corner nearest the cursor", isOn: $settings.data.useQuadrants)
-            Toggle("Snap to nearby windows and screen edges", isOn: $settings.data.snapToWindows)
-            WSSliderRow(title: "Snap distance", value: $settings.data.snapDistance, range: 2...40, unit: "pt")
-                .disabled(!settings.data.snapToWindows)
-            Toggle("Show a guide when an edge snaps", isOn: $settings.data.showSnapGuides)
-                .disabled(!settings.data.snapToWindows)
-            Toggle("Focus the window when a gesture starts", isOn: $settings.data.focusOnWindow)
+            SettingsToggleRow("Use quadrants", detail: "Resize from the edge or corner nearest the cursor.",
+                              isOn: $settings.data.useQuadrants)
+            SettingsToggleRow("Focus the window when a gesture starts", isOn: $settings.data.focusOnWindow)
+            SettingsDivider()
+            SettingsToggleRow("Snap to nearby windows and screen edges", isOn: $settings.data.snapToWindows)
+            Group {
+                SettingsToggleRow("Show a guide when an edge snaps", isOn: $settings.data.showSnapGuides)
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    WSSliderGridRow(title: "Snap distance", value: $settings.data.snapDistance, range: 2...40, unit: "pt")
+                }
+            }
+            .disabled(!settings.data.snapToWindows)
         }
     }
 }
@@ -520,7 +706,7 @@ private struct IgnoredAppsPage: View {
     @ObservedObject private var drag = DragShiftSettings.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             IgnoredAppsCard(title: "Snap ignores", apps: $snap.data.ignoredApps)
             IgnoredAppsCard(title: "Drag ignores", apps: $drag.data.ignoredApps)
         }
@@ -534,14 +720,14 @@ private struct IgnoredAppsCard: View {
     var body: some View {
         WSCard(title: title) {
             if apps.isEmpty {
-                Text("No apps.").foregroundStyle(.secondary)
+                Text("No apps.").font(Design.Typeface.body).foregroundStyle(SettingsPalette.secondaryText)
             }
             ForEach(apps, id: \.self) { bundleID in
                 HStack(spacing: 10) {
                     AppIcon(bundleID: bundleID)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(Self.name(for: bundleID))
-                        Text(bundleID).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.name(for: bundleID)).font(Design.Typeface.body)
+                        Text(bundleID).font(Design.Typeface.label).foregroundStyle(SettingsPalette.secondaryText)
                     }
                     Spacer()
                     Button {
@@ -562,7 +748,6 @@ private struct IgnoredAppsCard: View {
                 }
                 .fixedSize()
             }
-            .controlSize(.small)
         }
     }
 
@@ -608,7 +793,7 @@ private struct AppIcon: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                     .resizable()
             } else {
-                Image(systemName: "app.dashed").resizable().foregroundStyle(.secondary)
+                Image(systemName: "app.dashed").resizable().foregroundStyle(SettingsPalette.tertiary)
             }
         }
         .frame(width: 22, height: 22)
@@ -625,10 +810,16 @@ private struct ToolsCard: View {
 
     var body: some View {
         WSCard(title: "Import, export and defaults") {
+            if let summary = modules.lastImportSummary {
+                Text(summary)
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
                 Button("Import from Rectangle") {
                     let report = SnapRectangleImport.run()
-                    modules.lastImportSummary = report.summary
+                    modules.noteImport(report)
                     notice = report.summary
                 }
                 .disabled(!modules.competitorInstalled(for: .snap) && !SnapRectangleImport.preferencesExist)
@@ -646,7 +837,6 @@ private struct ToolsCard: View {
                 Button("Restore Defaults…", role: .destructive) { confirmReset = true }
             }
         }
-        .controlSize(.small)
         .confirmationDialog("Restore every Snap and Drag setting and shortcut to its default?",
                             isPresented: $confirmReset) {
             Button("Restore Defaults", role: .destructive) {
@@ -686,47 +876,18 @@ private struct ToolsCard: View {
 
 // MARK: - Small components
 
+/// A titled group in the Settings window's style.
 private struct WSCard<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .semibold))
-                .kerning(0.8)
-                .foregroundStyle(.primary.opacity(0.66))
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 10) {
-                content
+        SettingsGroup(title) {
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    content
+                }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
-                .fill(Color.primary.opacity(0.045)))
-            .overlay(RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08)))
-        }
-    }
-}
-
-private struct WSSliderRow: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let unit: String
-    var scale: Double = 1
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(title).frame(minWidth: 170, alignment: .leading)
-            Slider(value: $value, in: range)
-                .accessibilityLabel(title)
-                .accessibilityValue("\(Int((value * scale).rounded())) \(unit)")
-            Text("\(Int((value * scale).rounded()))\(unit == "%" ? "%" : " \(unit)")")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 52, alignment: .trailing)
         }
     }
 }
@@ -734,18 +895,86 @@ private struct WSSliderRow: View {
 private struct WSKeyCap: View {
     let text: String
     var active = false
+    /// No key yet: shown as an invitation ("Record") rather than a key.
+    var placeholder = false
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(active ? Color.accentColor : .primary)
+            .font(.system(size: 12, weight: placeholder ? .regular : .medium, design: .rounded))
+            .foregroundStyle(active ? SettingsPalette.blue : placeholder ? SettingsPalette.secondaryText : SettingsPalette.primaryText)
             .padding(.horizontal, 7)
             .frame(minWidth: 44, minHeight: 22)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07)))
+                .fill(active ? Color.accentColor.opacity(0.14) : SettingsPalette.cardFill))
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(active ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.10)))
+                .strokeBorder(active ? Color.accentColor.opacity(0.5) : SettingsPalette.cardStroke))
             .accessibilityLabel(text == "—" ? "No shortcut" : text)
+    }
+}
+
+/// A slider row for a `Grid`: the labels of every row share one column.
+private struct WSSliderGridRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let unit: String
+    var scale: Double = 1
+
+    var body: some View {
+        GridRow {
+            Text(title).font(Design.Typeface.body)
+            Slider(value: $value, in: range)
+                .controlSize(.small)
+                .accessibilityLabel(title)
+                .accessibilityValue("\(Int((value * scale).rounded())) \(unit)")
+            Text("\(Int((value * scale).rounded()))\(unit == "%" ? "%" : " \(unit)")")
+                .font(Design.Typeface.body)
+                .monospacedDigit()
+                .foregroundStyle(SettingsPalette.secondaryText)
+                .frame(width: 52, alignment: .trailing)
+        }
+    }
+}
+
+/// A card whose body can be folded away; the heading says what is inside.
+private struct WSFoldCard<Content: View>: View {
+    let title: String
+    let summary: String
+    let isExpanded: Bool
+    let toggle: () -> Void
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: toggle) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.secondaryText)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 12)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(summary)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(SettingsPalette.secondaryText)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(summary)")
+            .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+            .accessibilityAddTraits(.isHeader)
+            if isExpanded {
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        content
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -754,16 +983,19 @@ private struct WSNotice: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "info.circle").foregroundStyle(Color.accentColor).accessibilityHidden(true)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Dismiss")
+        HStack(alignment: .top, spacing: 4) {
+            SettingsNoticeView(message: SettingsMessage(text: text))
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.10)))
     }
 }
 
@@ -787,34 +1019,7 @@ struct SnapGlyph: View {
             }
         }
         .frame(width: 22, height: 15)
-        .foregroundStyle(.secondary)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct SnapEdgeGlyph: View {
-    let edge: SnapEdge
-
-    var body: some View {
-        Canvas { context, size in
-            let outer = CGRect(origin: .zero, size: size).insetBy(dx: 0.75, dy: 0.75)
-            context.stroke(Path(roundedRect: outer, cornerRadius: 2.5), with: .foreground, lineWidth: 1.2)
-            let w = outer.width, h = outer.height, t: CGFloat = 3.5
-            let marker: CGRect
-            switch edge {
-            case .topLeft: marker = CGRect(x: outer.minX, y: outer.minY, width: w * 0.3, height: t)
-            case .top: marker = CGRect(x: outer.minX + w * 0.3, y: outer.minY, width: w * 0.4, height: t)
-            case .topRight: marker = CGRect(x: outer.maxX - w * 0.3, y: outer.minY, width: w * 0.3, height: t)
-            case .left: marker = CGRect(x: outer.minX, y: outer.minY + h * 0.25, width: t, height: h * 0.5)
-            case .right: marker = CGRect(x: outer.maxX - t, y: outer.minY + h * 0.25, width: t, height: h * 0.5)
-            case .bottomLeft: marker = CGRect(x: outer.minX, y: outer.maxY - t, width: w * 0.3, height: t)
-            case .bottom: marker = CGRect(x: outer.minX + w * 0.3, y: outer.maxY - t, width: w * 0.4, height: t)
-            case .bottomRight: marker = CGRect(x: outer.maxX - w * 0.3, y: outer.maxY - t, width: w * 0.3, height: t)
-            }
-            context.fill(Path(marker), with: .color(.accentColor))
-        }
-        .frame(width: 26, height: 18)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(SettingsPalette.secondaryText)
         .accessibilityHidden(true)
     }
 }

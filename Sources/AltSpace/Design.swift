@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -60,8 +61,9 @@ enum Design {
 /// across ultrawide overviews).
 ///
 /// Themed: inside an `.appearanceScope(...)` (or with an explicit `style:`) every layer comes from
-/// the appearance settings, live. Outside a scope (Settings, Setup) it keeps the fixed chrome look,
-/// so app windows do not turn into see-through overlays when the person picks a glassy theme.
+/// the appearance settings, live. Outside a scope (Setup) it keeps the fixed dark overlay look.
+/// The Settings window does not use it: it is ordinary app chrome (`SettingsPalette`) and follows
+/// the system's Light/Dark appearance like any other Mac window.
 struct PanelSurface: View {
     /// The contextual colour for a `TintSource.space` wash (the display's / selected Space's colour).
     var accent: Color?
@@ -199,7 +201,7 @@ struct PermissionBanner: View {
 
     private var detail: String {
         needsAccessibility
-            ? "AltSpace can’t answer ⌥Tab or ⌃Space until macOS trusts it."
+            ? "AltSpace can’t answer ⌥Tab or ⌘Tab until macOS trusts it."
             : "Allow Screen Recording to see live previews instead of app icons."
     }
 
@@ -254,12 +256,14 @@ struct PermissionBanner: View {
 struct KeyCap: View {
     let text: String
 
+    @Environment(\.settingsChrome) private var settingsChrome
+
     var body: some View {
         Text(text)
-            .font(Design.Typeface.key)
-            .foregroundStyle(.primary.opacity(0.82))
-            .padding(.horizontal, 5)
-            .frame(minWidth: 18, minHeight: 18)
+            .font(settingsChrome ? .system(size: 12, weight: .medium, design: .rounded) : Design.Typeface.key)
+            .foregroundStyle(.primary.opacity(0.85))
+            .padding(.horizontal, settingsChrome ? 6 : 5)
+            .frame(minWidth: settingsChrome ? 24 : 18, minHeight: settingsChrome ? 22 : 18)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(Color.primary.opacity(0.08))
@@ -271,28 +275,108 @@ struct KeyCap: View {
     }
 }
 
-/// A small, habit-forming button used inside cards and setup rows.
+/// A small, habit-forming button used inside cards and setup rows. Inside the Settings window
+/// (`settingsChrome`) it is the native bordered push button, so every page — including the
+/// ones other modules contribute — shows the same macOS control with 13 pt text.
 struct SoftButton: View {
     let title: String
     var prominent: Bool = false
     let action: () -> Void
 
+    @Environment(\.settingsChrome) private var settingsChrome
+
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(prominent ? Color.white : Color.primary)
-                .padding(.horizontal, prominent ? 14 : 11)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(prominent ? Color.accentColor : Color.primary.opacity(0.08))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(prominent ? 0.0 : 0.12), lineWidth: 1)
-                )
+        if settingsChrome {
+            if prominent {
+                Button(title, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+            } else {
+                Button(title, action: action)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+            }
+        } else {
+            Button(action: action) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(prominent ? Color.white : Color.primary)
+                    .padding(.horizontal, prominent ? 14 : 12)
+                    .frame(minHeight: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(prominent ? Color.accentColor : Color.primary.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(prominent ? 0.0 : 0.12), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Settings chrome
+
+private struct SettingsChromeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside the Settings window: shared controls (`SoftButton`) switch to the native
+    /// AppKit look instead of the overlay look they use on the translucent panels.
+    var settingsChrome: Bool {
+        get { self[SettingsChromeKey.self] }
+        set { self[SettingsChromeKey.self] = newValue }
+    }
+}
+
+/// Colours of the Settings window. It is a normal Mac window, so it follows the system's Light or
+/// Dark appearance (and Increase Contrast) instead of the dark overlay surface the panels use.
+///
+/// Text tokens are measured, not guessed: on a card (`cardFill` over `windowBackgroundColor`)
+/// `secondaryText` is 6.0:1 in Light and 6.4:1 in Dark, where AppKit's `secondaryLabelColor`
+/// is only 3.9:1 in Light. The status tints are the text-safe variants (≥ 4.6:1 on a card) and are
+/// also used for icons. `tertiary` is for decoration and glyphs, never for text.
+enum SettingsPalette {
+    static let background = Color(nsColor: .windowBackgroundColor)
+    static let primaryText = Color(nsColor: .labelColor)
+    static let secondaryText = Color(nsColor: dynamic(light: .init(white: 0, alpha: 0.62),
+                                                      dark: .init(white: 1, alpha: 0.62),
+                                                      lightContrast: .init(white: 0, alpha: 0.80),
+                                                      darkContrast: .init(white: 1, alpha: 0.80)))
+    static let tertiary = Color(nsColor: dynamic(light: .init(white: 0, alpha: 0.42),
+                                                 dark: .init(white: 1, alpha: 0.40)))
+    static let cardFill = Color(nsColor: dynamic(light: .init(white: 0, alpha: 0.035),
+                                                 dark: .init(white: 1, alpha: 0.055)))
+    static let cardStroke = Color(nsColor: dynamic(light: .init(white: 0, alpha: 0.07),
+                                                   dark: .init(white: 1, alpha: 0.08),
+                                                   lightContrast: .init(white: 0, alpha: 0.35),
+                                                   darkContrast: .init(white: 1, alpha: 0.35)))
+    static let green = Color(nsColor: dynamic(light: .init(srgbRed: 0.10, green: 0.50, blue: 0.22, alpha: 1),
+                                              dark: .init(srgbRed: 0.36, green: 0.78, blue: 0.52, alpha: 1)))
+    static let orange = Color(nsColor: dynamic(light: .init(srgbRed: 0.60, green: 0.36, blue: 0.0, alpha: 1),
+                                               dark: .init(srgbRed: 0.95, green: 0.67, blue: 0.30, alpha: 1)))
+    static let blue = Color(nsColor: dynamic(light: .init(srgbRed: 0.04, green: 0.36, blue: 0.84, alpha: 1),
+                                             dark: .init(srgbRed: 0.42, green: 0.66, blue: 1.0, alpha: 1)))
+    static let red = Color(nsColor: dynamic(light: .init(srgbRed: 0.71, green: 0.14, blue: 0.09, alpha: 1),
+                                            dark: .init(srgbRed: 1.0, green: 0.42, blue: 0.42, alpha: 1)))
+
+    static let cardRadius: CGFloat = 10
+
+    private static func dynamic(light: NSColor, dark: NSColor,
+                                lightContrast: NSColor? = nil, darkContrast: NSColor? = nil) -> NSColor {
+        NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua,
+                                               .accessibilityHighContrastAqua,
+                                               .accessibilityHighContrastDarkAqua]) {
+            case .darkAqua?: return dark
+            case .accessibilityHighContrastDarkAqua?: return darkContrast ?? dark
+            case .accessibilityHighContrastAqua?: return lightContrast ?? light
+            default: return light
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -189,14 +190,14 @@ struct SetupView: View {
                 Text("Ready to try it")
                     .font(Design.Typeface.label)
                     .foregroundStyle(.primary.opacity(0.82))
-                Text("⌃⌥1–0 jump straight to a Space. Hold ⌥Tab to browse.")
+                Text("⌃⌥1–0 jump straight to a Space, ⌃⌥Tab shows them all, and ⌥Tab switches windows.")
                     .font(Design.Typeface.caption)
                     .foregroundStyle(.primary.opacity(0.52))
             }
             Spacer(minLength: 10)
             SoftButton(title: "Open Overview", prominent: true, action: openOverview)
             if !(permissions.accessibility && permissions.screenRecording) {
-                SoftButton(title: "Grant everything", prominent: true) {
+                SoftButton(title: "Grant Everything", prominent: true) {
                     PermissionAudit.shared.requestEverything()
                 }
             }

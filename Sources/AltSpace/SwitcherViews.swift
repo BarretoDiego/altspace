@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -43,7 +44,7 @@ private struct SwitcherPanelBody: View {
             SwitcherGrid(session: session, selectionSpace: selectionSpace)
                 .frame(height: layout.viewportHeight)
             SwitcherFooter(trigger: session.trigger, expanded: session.expandedPID != nil,
-                           searching: session.isSearching)
+                           searching: session.isSearching, hasQuery: !session.query.isEmpty)
                 .frame(height: SwitcherLayout.footerHeight)
         }
         .padding(.horizontal, SwitcherLayout.outerPadding)
@@ -143,10 +144,16 @@ private struct SearchPill: View {
     }
 }
 
+/// Only keys that work in the current state (`SwitcherKeyCommand.classify` is the source of truth):
+/// letters always filter, window actions need ⌘ on top of the held key, and ⌘Tab keeps the
+/// system's bare Q (quit) and H (hide).
 private struct SwitcherFooter: View {
     let trigger: SwitcherTrigger
     let expanded: Bool
     let searching: Bool
+    let hasQuery: Bool
+
+    private var appsRow: Bool { trigger == .apps && !expanded }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -160,17 +167,21 @@ private struct SwitcherFooter: View {
         HStack(spacing: 12) {
             Hint(keys: "⇥", text: "next")
             Hint(keys: "↵", text: "open")
-            if trigger == .apps && !expanded { Hint(keys: "↓", text: "windows") }
+            if appsRow { Hint(keys: "↓", text: "windows") }
             if trigger == .apps && expanded { Hint(keys: "↑", text: "apps") }
-            Hint(keys: trigger == .apps ? "⌘⌥↵" : "⌘↵", text: "bring here")
+            if !appsRow { Hint(keys: trigger == .apps ? "⌘⌥↵" : "⌘↵", text: "bring here") }
             if full {
-                Hint(keys: searching ? "⌘W" : "W", text: "close")
-                Hint(keys: searching ? "⌘M" : "M", text: "minimize")
-                Hint(keys: searching ? "⌘H" : "H", text: "hide")
-                Hint(keys: searching ? "⌘Q" : "Q", text: "quit")
-                if !searching { Hint(keys: "S", text: "search") }
+                if appsRow {
+                    Hint(keys: "Q", text: "quit")
+                    Hint(keys: "H", text: "hide")
+                } else if trigger != .apps {
+                    Hint(keys: "⌘W", text: "close")
+                    Hint(keys: "⌘M", text: "minimize")
+                    Hint(keys: "⌘Q", text: "quit")
+                }
+                if !hasQuery { Hint(keys: "a–z", text: "filter") }
             }
-            Hint(keys: "esc", text: "close panel")
+            Hint(keys: "esc", text: hasQuery ? "clear search" : "close panel")
         }
         .fixedSize()
     }
@@ -274,7 +285,13 @@ private struct EmptyState: View {
             Text(query.isEmpty ? "No windows to switch to" : "Nothing matches “\(query)”")
                 .font(style.type.font(14, .medium))
                 .foregroundStyle(style.primaryText)
+            if !query.isEmpty {
+                Text("Delete edits the search; esc clears it.")
+                    .font(style.type.font(12, .regular))
+                    .foregroundStyle(style.secondaryText)
+            }
         }
+        .legible(style)
         .frame(maxWidth: .infinity, minHeight: 80)
     }
 }
@@ -381,11 +398,15 @@ private struct HoverButtons: View {
 /// One vocabulary for where a window is: the Space's own name first (the thing people rename),
 /// then the display by position (never a monitor part number), then the app when the caption
 /// does not already name it, then "window N" when two entries share a title.
+///
+/// Only places that differ from where you are: a window on the Space you are looking at says
+/// nothing, so the line is free for what tells two windows apart.
 private func switcherLocation(_ entry: SwitcherEntry, session: SwitcherSession, ordinal: Int?,
                               repeatsApp: Bool) -> String? {
     guard entry.kind == .window, let window = entry.window else { return nil }
     var parts: [String] = []
-    if let space = session.snapshot.homeSpace(of: window) {
+    if !window.isMinimized, window.spaceIDs.count == 1, !session.snapshot.isOnVisibleSpace(window),
+       let space = session.snapshot.homeSpace(of: window) {
         parts.append(Store.shared.name(for: space))
     }
     if let uuid = window.displayUUID, uuid != session.panelDisplayUUID,
@@ -434,7 +455,7 @@ private struct ThumbnailTileContent: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                if let image = box.entry?.image, entry.window != nil {
+                if let image = box.entry?.image, box.entry?.isTransparent != true, entry.window != nil {
                     Image(decorative: image, scale: 1)
                         .resizable()
                         .interpolation(.medium)
@@ -442,6 +463,13 @@ private struct ThumbnailTileContent: View {
                         .clipShape(RoundedRectangle(cornerRadius: style.radius(6), style: .continuous))
                         .shadow(color: .black.opacity(min(0.8, 0.35 * style.shape.shadowStrength)), radius: 4, y: 2)
                         .opacity(entry.window?.isMinimized == true ? 0.55 : 1)
+                } else if let window = entry.window {
+                    // No readable pixels (a window on another Space captures black): the same
+                    // stand-in Mission Control and Exposé draw, in the window's own proportions.
+                    MissionControlGhostTile(window: window.windowInfo, compact: false)
+                        .aspectRatio(window.frame.height > 0 ? window.frame.width / window.frame.height : 1.6,
+                                     contentMode: .fit)
+                        .opacity(window.isMinimized ? 0.7 : 1)
                 } else {
                     RoundedRectangle(cornerRadius: style.radius(8), style: .continuous)
                         .fill(style.foreground.opacity(0.05))
@@ -552,7 +580,7 @@ private struct AppTileContent: View {
     }
 
     private func windowCard(_ window: SwitcherWindow, width: CGFloat, height: CGFloat) -> some View {
-        AppWindowCard(windowID: window.id, fill: style.controlFill)
+        AppWindowCard(window: window)
             .frame(width: max(10, width), height: max(10, height))
     }
 }
@@ -560,25 +588,30 @@ private struct AppTileContent: View {
 /// One window preview inside an app tile. Observes its own slot, so the frame appears as soon as
 /// the capture lands instead of waiting for a redraw of the whole switcher.
 private struct AppWindowCard: View {
-    let windowID: CGWindowID
-    let fill: Color
+    let window: SwitcherWindow
     @ObservedObject private var box: ThumbBox
 
-    init(windowID: CGWindowID, fill: Color) {
-        self.windowID = windowID
-        self.fill = fill
-        _box = ObservedObject(wrappedValue: Thumbnails.shared.box(for: windowID))
+    init(window: SwitcherWindow) {
+        self.window = window
+        _box = ObservedObject(wrappedValue: Thumbnails.shared.box(for: window.id))
     }
 
     var body: some View {
         Group {
-            if let image = box.entry?.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.medium)
-                    .aspectRatio(contentMode: .fill)
+            if let image = box.entry?.image, box.entry?.isTransparent != true {
+                // Fill the card, cropped to it: a bare `.fill` image reports its own (larger)
+                // size, so the clip below would follow it and the picture spilled onto the
+                // neighbouring tile.
+                Color.clear.overlay {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .interpolation(.medium)
+                        .aspectRatio(contentMode: .fill)
+                }
+                .clipped()
             } else {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
+                MissionControlGhostTile(window: window.windowInfo, compact: true)
+                    .background(Color.black.opacity(0.35))
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -740,5 +773,12 @@ private struct BadgeView: View {
                 .foregroundStyle(.white, Color.black.opacity(0.65))
                 .help(badge.help)
         }
+    }
+}
+
+extension SwitcherWindow {
+    /// The shape `MissionControlGhostTile` and the Space-moving code take.
+    var windowInfo: WindowInfo {
+        WindowInfo(id: id, pid: pid, app: appName, title: title, frame: frame, spaceIDs: spaceIDs)
     }
 }

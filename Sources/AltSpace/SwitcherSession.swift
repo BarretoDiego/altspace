@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import SwiftUI
@@ -28,12 +29,46 @@ struct SwitcherLayout: Equatable {
     static let tilePadding: CGFloat = 8
     /// Two caption lines (title, then Space · app) so a repeated title still reads distinctly.
     static let titleHeight: CGFloat = 38
+    /// Narrower tiles cannot hold a readable caption (portrait windows, small thumbnails).
+    static let minThumbnailTileWidth: CGFloat = 150
+    /// An ultrawide display must not get a 2500 pt switcher you have to turn your head to read.
+    static let maxPanelContentWidth: CGFloat = 1800
+    static let maxThumbnail: CGFloat = 220
+    /// App tiles (⌘Tab) fan up to three windows in a card `metric × 1.9` wide, `metric × 1.25`
+    /// tall, with the name (one 12 pt line) under it.
+    static let appCardWidthFactor: CGFloat = 1.9
+    static let appCardHeightFactor: CGFloat = 1.25
+    static let appNameHeight: CGFloat = 16
+
+    /// The scrolling grid in the panel's top-left coordinates (what the tap may hit-test).
+    var viewportRect: CGRect {
+        CGRect(x: 0, y: Self.headerHeight, width: panelSize.width, height: viewportHeight)
+    }
+
+    /// Tiles in the rows that fit the viewport (plus the row cut by its edge).
+    var visibleTileCount: Int {
+        var height: CGFloat = 0
+        var count = 0
+        for row in rows {
+            count += row.count
+            height += (row.first?.size.height ?? 0) + Self.gap
+            if height >= viewportHeight { break }
+        }
+        return count
+    }
+
+    /// Capture size for the biggest tile on screen, in pixels; never above the 900 px the cache
+    /// used to keep for everything.
+    func captureLongestSide(scale: CGFloat) -> CGFloat {
+        let longest = rows.joined().map { max($0.size.width, $0.size.height) }.max() ?? 300
+        return min(900, max(256, (longest * scale).rounded()))
+    }
 
     /// `thumbnailScale` is the theme's thumbnail size (`SurfaceStyle.thumbnailMultiplier`): it
     /// scales thumbnails and icons; the fit-to-screen fallback still shrinks them when needed.
     static func compute(entries: [SwitcherEntry], style: SwitcherStyle, screen: CGRect, minWidth: CGFloat = 0,
                         thumbnailScale: CGFloat = 1) -> SwitcherLayout {
-        let maxContentWidth = screen.width * 0.8 - outerPadding * 2
+        let maxContentWidth = min(screen.width * 0.8, maxPanelContentWidth) - outerPadding * 2
         let maxViewport = screen.height * 0.8 - headerHeight - footerHeight - outerPadding
         var layout = SwitcherLayout(style: style)
 
@@ -66,12 +101,12 @@ struct SwitcherLayout: Equatable {
             let factors: [CGFloat] = [0.19, 0.165, 0.14, 0.12, 0.10, 0.085]
             var chosen: (rows: [[Tile]], metric: CGFloat)?
             for factor in factors {
-                let thumb = (screen.height * factor * thumbnailScale).rounded()
+                let thumb = (min(screen.height * factor, maxThumbnail) * thumbnailScale).rounded()
                 let sizes = entries.map { entry -> (String, CGSize) in
                     let frame = entry.window?.frame ?? CGRect(x: 0, y: 0, width: 16, height: 10)
                     let aspect = frame.height > 0 ? frame.width / frame.height : 1.6
                     let width = min(max(aspect * thumb, thumb * 0.8), thumb * 1.9).rounded()
-                    return (entry.id, CGSize(width: width + tilePadding * 2,
+                    return (entry.id, CGSize(width: max(width + tilePadding * 2, minThumbnailTileWidth),
                                              height: thumb + tilePadding * 2 + titleHeight))
                 }
                 let rows = pack(sizes, maxWidth: maxContentWidth)
@@ -85,8 +120,12 @@ struct SwitcherLayout: Equatable {
             var chosen: (rows: [[Tile]], metric: CGFloat)?
             for base in options {
                 let icon = (base * thumbnailScale).rounded()
-                let tile = CGSize(width: icon + 46, height: icon + tilePadding * 2 + 40)
-                let rows = pack(entries.map { ($0.id, tile) }, maxWidth: maxContentWidth)
+                // App tiles draw their window cards, which are wider than an icon; sizing them as
+                // icons made neighbours overlap and clipped the cards.
+                let iconTile = CGSize(width: icon + 46, height: icon + tilePadding * 2 + 40)
+                let appTile = CGSize(width: (icon * appCardWidthFactor).rounded() + tilePadding * 2,
+                                     height: (icon * appCardHeightFactor).rounded() + 6 + appNameHeight + tilePadding * 2)
+                let rows = pack(entries.map { ($0.id, $0.kind == .app ? appTile : iconTile) }, maxWidth: maxContentWidth)
                 chosen = (rows, icon)
                 if measure(rows).height <= maxViewport { break }
             }
@@ -237,24 +276,29 @@ final class SwitcherSession {
         selectedID = entries[wrapped].id
     }
 
-    /// An entry you can actually land on: a window, or an app that has at least one. Landing on
-    /// an app with no windows left the person with nothing on screen and no way forward.
+    /// An entry the keyboard lands on: a window, or an app that has at least one. Apps without
+    /// windows stay visible (and clickable) but Tab, arrows, Home/End and the opening selection
+    /// walk past them, so a fast ⌘Tab never strands you on an app with nothing to show.
     private func isSelectable(_ entry: SwitcherEntry) -> Bool {
         entry.kind == .window || !entry.windows.isEmpty
     }
 
+    private var selectable: [Bool] { entries.map(isSelectable) }
+
+    /// Tab, arrows and Home/End reach every tile, windowless apps included (as with the system's
+    /// ⌘Tab: Finder with no window open is still a place to go). Only the tile a session opens
+    /// on, and the replacement for a vanished one, prefer apps that have windows.
+    private var reachable: [Bool] { entries.map { _ in true } }
+
     func step(_ delta: Int) {
-        guard !entries.isEmpty, entries.contains(where: isSelectable) else { return }
-        var index = selectedIndex ?? (delta > 0 ? -1 : 0)
-        for _ in 0...entries.count {
-            index += delta
-            let wrapped = ((index % entries.count) + entries.count) % entries.count
-            if isSelectable(entries[wrapped]) {
-                select(index: wrapped)
-                return
-            }
-            index = wrapped
+        if let index = SwitcherSelection.step(from: selectedIndex, delta: delta, selectable: reachable) {
+            select(index: index)
         }
+    }
+
+    /// Home/End.
+    func selectEdge(last: Bool) {
+        if let index = SwitcherSelection.edge(last: last, selectable: reachable) { select(index: index) }
     }
 
     /// Up/down through the grid: the tile in the next row whose centre is nearest.
@@ -296,6 +340,13 @@ final class SwitcherSession {
     }
 
     // MARK: - Building the list
+
+    /// On-screen windows whose capture came back fully transparent (invisible helper windows).
+    var transparentWindowIDs: Set<CGWindowID> {
+        Set(snapshot.windows.lazy
+            .filter { $0.isOnscreen && Thumbnails.shared.entry(for: $0.id)?.isTransparent == true }
+            .map(\.id))
+    }
 
     /// Windows after AX facts: minimized ones added, invisible helpers removed.
     private func mergedWindows() -> [SwitcherWindow] {
@@ -339,8 +390,10 @@ final class SwitcherSession {
                     displayUUID: CGS.shared.display(containing: frame)?.uuid, zIndex: Int.max / 2))
             }
         }
-        // Windows a capture proved fully transparent are not windows anyone can see.
-        windows.removeAll { Thumbnails.shared.entry(for: $0.id)?.isTransparent == true }
+        // Windows a capture proved fully transparent are not windows anyone can see. Only on-screen
+        // windows count: a window on another Space or a hidden app captures empty while real.
+        let transparent = transparentWindowIDs
+        windows.removeAll { transparent.contains($0.id) }
         let ranks = SwitcherMRU.shared.windowRanks()
         return windows.sorted { lhs, rhs in
             let l = ranks[lhs.id] ?? (100_000 + min(lhs.zIndex, 1_000_000))
@@ -445,26 +498,87 @@ final class SwitcherSession {
             return
         }
         if keepSelection, let previousIndex, !list.isEmpty {
-            selectedID = list[min(previousIndex, list.count - 1)].id
+            let index = SwitcherSelection.replacement(near: previousIndex, selectable: list.map(isSelectable))
+            selectedID = index.map { list[$0].id }
             return
         }
         if !trimmed.isEmpty {
+            // The best match, even an app without windows: typing its name is asking for it.
             selectedID = list.first?.id
             return
         }
-        selectedID = list.first?.id
+        selectedID = SwitcherSelection.edge(last: false, selectable: list.map(isSelectable)).map { list[$0].id }
+            ?? list.first?.id
     }
 
     /// Hold sessions open on the second tile: the window (or app) you were in before.
     func selectDefault(reverse: Bool) {
-        guard !entries.isEmpty else { selectedID = nil; return }
-        if reverse { selectedID = entries.last?.id; return }
-        let first = entries[0]
+        guard let first = entries.first else { selectedID = nil; return }
         let firstIsCurrent: Bool
         switch first.kind {
         case .window: firstIsCurrent = first.window?.id == snapshot.frontWindowID
         case .app: firstIsCurrent = first.pid == snapshot.frontPID
         }
-        selectedID = (firstIsCurrent && entries.count > 1) ? entries[1].id : first.id
+        let index = SwitcherSelection.defaultIndex(selectable: selectable, firstIsCurrent: firstIsCurrent,
+                                                   reverse: reverse)
+        selectedID = index.map { entries[$0].id }
+    }
+}
+
+// MARK: - Self-test (layout)
+
+extension SwitcherSelfTest {
+    /// Tile geometry against what the views draw, with synthetic windows (no WindowServer).
+    static func layoutChecks() -> [(String, Bool)] {
+        var checks: [(String, Bool)] = []
+        let pad = SwitcherLayout.tilePadding
+        func window(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> SwitcherWindow {
+            SwitcherWindow(id: id, pid: 100 + pid_t(id), appName: "App \(id)", bundleID: nil, title: "Window \(id)",
+                           frame: CGRect(x: 0, y: 0, width: width, height: height), spaceIDs: [1],
+                           isMinimized: false, isHidden: false, isFullscreen: false, isOnscreen: true,
+                           displayUUID: nil, zIndex: Int(id))
+        }
+        let apps = (1...20).map { index -> SwitcherEntry in
+            let windows = index % 3 == 0 ? [] : [window(CGWindowID(index), 1200, 800)]
+            return SwitcherEntry(id: "a\(index)", kind: .app, pid: pid_t(index), appName: "App \(index)",
+                                 bundleID: nil, windows: windows, badges: [])
+        }
+        for screen in [CGRect(x: 0, y: 0, width: 1470, height: 956), CGRect(x: 0, y: 0, width: 1280, height: 800)] {
+            let layout = SwitcherLayout.compute(entries: apps, style: .icons, screen: screen)
+            let metric = layout.metric
+            let tiles = layout.rows.joined()
+            // AppTileContent draws a card metric × 1.9 wide and metric × 1.25 tall, the 6 pt gap,
+            // the 12 pt name, inside the vertical padding.
+            let fits = tiles.allSatisfy {
+                $0.size.width >= (metric * SwitcherLayout.appCardWidthFactor).rounded() + 2 * pad
+                    && $0.size.height >= (metric * SwitcherLayout.appCardHeightFactor).rounded() + 6
+                        + SwitcherLayout.appNameHeight + 2 * pad
+            }
+            checks.append(("⌘Tab app tiles hold their window cards at \(Int(screen.width)) pt", fits))
+            let rowWidths = layout.rows.map { row in row.reduce(0) { $0 + $1.size.width } + SwitcherLayout.gap * CGFloat(row.count - 1) }
+            checks.append(("⌘Tab rows fit the panel at \(Int(screen.width)) pt",
+                           rowWidths.allSatisfy { $0 <= layout.contentSize.width + 0.5 }
+                           && layout.panelSize.width <= screen.width))
+        }
+        let ultrawide = CGRect(x: 0, y: 0, width: 3440, height: 1440)
+        let many = (1...12).map { index -> SwitcherEntry in
+            let w = window(CGWindowID(index), 1600, 1000)
+            return SwitcherEntry(id: "w\(index)", kind: .window, pid: w.pid, appName: w.appName, bundleID: nil,
+                                 windows: [w], badges: [])
+        }
+        let wide = SwitcherLayout.compute(entries: many, style: .thumbnails, screen: ultrawide)
+        checks.append(("ultrawide: panel capped", wide.panelSize.width <= SwitcherLayout.maxPanelContentWidth + 1))
+        checks.append(("ultrawide: thumbnails capped", wide.metric <= SwitcherLayout.maxThumbnail))
+        let portrait = [window(1, 600, 1400)].map {
+            SwitcherEntry(id: "w1", kind: .window, pid: $0.pid, appName: $0.appName, bundleID: nil, windows: [$0], badges: [])
+        }
+        let narrow = SwitcherLayout.compute(entries: portrait, style: .thumbnails,
+                                            screen: CGRect(x: 0, y: 0, width: 1280, height: 720))
+        checks.append(("portrait window tile wide enough for a caption",
+                       (narrow.rows.first?.first?.size.width ?? 0) >= SwitcherLayout.minThumbnailTileWidth))
+        checks.append(("hit-test viewport sits between header and footer",
+                       narrow.viewportRect.minY == SwitcherLayout.headerHeight
+                       && narrow.viewportRect.height == narrow.viewportHeight))
+        return checks
     }
 }

@@ -1,4 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
@@ -177,6 +179,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     // MARK: - Menu
 
+    /// Rebuilt every time it opens. Each surface appears only while its module is on, and a
+    /// shortcut is shown (as a real key equivalent, display only — the global hot key does the
+    /// work) only when pressing it would really open that surface right now.
     func menuNeedsUpdate(_ menu: NSMenu) {
         // Live but cheap: the audit is cached for a second, the topology read is a handful of
         // SkyLight calls, and nothing captures thumbnails.
@@ -189,51 +194,50 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let current = model.currentSpace
         if let current, let display = displayInfo(for: current) {
             addHeader(menu, "On \(store.name(for: current))",
-                      font: .systemFont(ofSize: 12, weight: .semibold), color: .labelColor)
+                      font: .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), color: .labelColor)
             addHeader(menu, "Display \(display.index) · \(Design.cleanDisplayName(display.name))",
-                      font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+                      font: .systemFont(ofSize: NSFont.smallSystemFontSize), color: .secondaryLabelColor)
         } else {
             addHeader(menu, "No Space detected",
-                      font: .systemFont(ofSize: 12, weight: .semibold), color: .secondaryLabelColor)
+                      font: .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), color: .secondaryLabelColor)
         }
 
-        // Spacepal/AltTab own ⌥Tab and ⌃⌥1–0 through their own event taps; one of us has to go.
-        if !Permissions.shared.conflicts.isEmpty {
-            menu.addItem(.separator())
-            let names = Permissions.shared.conflicts.compactMap { $0.localizedName }
-            let label = names.isEmpty ? "Another app" : names.joined(separator: " and ")
-            let item = NSMenuItem(title: "Quit \(label)", action: #selector(quitConflicts), keyEquivalent: "")
-            item.target = self
-            item.image = Self.coloredSymbol("exclamationmark.triangle.fill", color: .systemOrange)
-            item.attributedTitle = NSAttributedString(
-                string: "Quit \(label) — it is holding ⌥Tab and ⌃⌥1–0",
-                attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.systemOrange])
-            item.toolTip = "Two apps cannot both answer ⌥Tab. Quit \(label) to give AltSpace the keys."
-            menu.addItem(item)
-        }
+        addWarnings(menu)
 
         menu.addItem(.separator())
         menu.addItem(spacesItem())
         menu.addItem(.separator())
 
-        addAction(menu, "Overview", ShortcutStore.shared.item("overview")?.display, #selector(showOverview))
-        addAction(menu, "Window switcher", ShortcutStore.shared.item("switcher")?.display, #selector(showSwitcher))
-        addAction(menu, "Quick switch", ShortcutStore.shared.item("quickSwitch")?.display, #selector(showQuickSwitch))
+        addSurface(menu, .overview, "Spaces Overview", shortcut: "overview", symbol: "square.grid.2x2",
+                   #selector(showOverview))
+        addSurface(menu, .missionControl, "Mission Control", shortcut: "missionControlSurface",
+                   symbol: "rectangle.3.group", #selector(showMissionControl))
+        addSurface(menu, .expose, "Exposé", shortcut: "exposeSpace", symbol: "macwindow.on.rectangle",
+                   #selector(showExpose))
+        addSurface(menu, .switcher, "Window Switcher", shortcut: "switcher", symbol: "rectangle.stack",
+                   #selector(showSwitcher))
+        addSurface(menu, .quickSwitch, "Quick Switch", shortcut: "quickSwitch", symbol: "magnifyingglass",
+                   #selector(showQuickSwitch))
+        addSurface(menu, .launchpad, "Launchpad", shortcut: "launchpad", symbol: "square.grid.3x3",
+                   #selector(showLaunchpad))
 
         menu.addItem(.separator())
         if SnapModule.isEnabled { menu.addItem(SnapModule.makeMenuItem()) }
-        menu.addItem(EnvironmentMenu.shared.makeItem())
-        menu.addItem(organizeItem())
+        if FeatureModule.environments.isEnabled { menu.addItem(EnvironmentMenu.shared.makeItem()) }
+        menu.addItem(layoutItem())
         menu.addItem(timeItem())
         menu.addItem(.separator())
 
         let missing = PermissionAudit.shared.audit().filter { $0.level != .granted }.count
         let permissions = NSMenuItem(title: "Permissions", action: #selector(openPermissions), keyEquivalent: "")
         permissions.target = self
-        permissions.image = Self.symbol(missing == 0 ? "checkmark.shield" : "exclamationmark.shield")
-        permissions.attributedTitle = Self.titled("Permissions",
-                                                  hint: missing == 0 ? "All granted"
-                                                       : "\(missing) \(missing == 1 ? "needs" : "need") attention")
+        permissions.image = missing == 0
+            ? Self.symbol("checkmark.shield")
+            : Self.coloredSymbol("exclamationmark.shield.fill", color: .systemOrange)
+        permissions.badge = NSMenuItemBadge(string: missing == 0 ? "All granted"
+                                                    : "\(missing) \(missing == 1 ? "needs" : "need") attention")
+        permissions.setAccessibilityLabel(missing == 0 ? "Permissions, all granted"
+                                                       : "Permissions, \(missing) need attention")
         menu.addItem(permissions)
 
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
@@ -249,6 +253,39 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     // MARK: - Menu sections
 
+    /// Apps fighting AltSpace for its keys, and shortcuts macOS refused to register.
+    private func addWarnings(_ menu: NSMenu) {
+        let conflicts = Permissions.shared.conflicts
+        let refused = ShortcutStore.shared.items.filter {
+            $0.enabled && CarbonHotKeys.shared.failedIDs.contains($0.id)
+        }
+        guard !conflicts.isEmpty || !refused.isEmpty else { return }
+        menu.addItem(.separator())
+
+        if !conflicts.isEmpty {
+            let names = conflicts.compactMap { $0.localizedName }
+            let label = names.isEmpty ? "Another app" : names.joined(separator: " and ")
+            let reasons = conflicts.compactMap { Permissions.conflictReason(for: $0) }
+            let item = NSMenuItem(title: "Quit \(label)…", action: #selector(quitConflicts), keyEquivalent: "")
+            item.target = self
+            item.image = Self.coloredSymbol("exclamationmark.triangle.fill", color: .systemOrange)
+            item.toolTip = reasons.isEmpty
+                ? "\(label) answers the same shortcuts as AltSpace. Quit it to give AltSpace the keys."
+                : "\(label) also answers \(reasons.joined(separator: "; ")). Quit it to give AltSpace the keys."
+            menu.addItem(item)
+        }
+
+        if !refused.isEmpty {
+            let title = refused.count == 1 ? "“\(refused[0].title)” Isn’t Working…"
+                                           : "\(refused.count) Shortcuts Aren’t Working…"
+            let item = NSMenuItem(title: title, action: #selector(openShortcuts), keyEquivalent: "")
+            item.target = self
+            item.image = Self.coloredSymbol("exclamationmark.triangle.fill", color: .systemOrange)
+            item.toolTip = "macOS refused \(refused.map(\.title).joined(separator: ", ")): another app already uses the combination. Open Settings › Shortcuts to pick another."
+            menu.addItem(item)
+        }
+    }
+
     private func spacesItem() -> NSMenuItem {
         let root = NSMenuItem(title: "Spaces", action: nil, keyEquivalent: "")
         root.image = Self.symbol("rectangle.on.rectangle")
@@ -257,8 +294,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         for (index, display) in model.displays.enumerated() {
             if model.displays.count > 1 {
-                addHeader(menu, "Display \(index + 1) · \(Design.cleanDisplayName(display.name))",
-                          font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
+                menu.addItem(.sectionHeader(title: "Display \(index + 1) · \(Design.cleanDisplayName(display.name))"))
             }
             for space in model.spaces where space.displayUUID == display.uuid {
                 let item = NSMenuItem(title: "\(space.number)  \(store.name(for: space))",
@@ -267,12 +303,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 item.representedObject = space
                 item.image = Self.symbol(store.symbol(for: space))
                 item.state = space.id == display.currentSpaceID ? .on : .off
+                applyKeyEquivalent(item, shortcutID: Self.jumpShortcutID(for: space.number), module: .spaceShortcuts)
                 menu.addItem(item)
             }
         }
 
         if model.spaces.isEmpty {
-            addHeader(menu, "No Spaces visible", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+            addHeader(menu, "No Spaces visible", font: .menuFont(ofSize: 0), color: .secondaryLabelColor)
         }
 
         menu.addItem(.separator())
@@ -298,50 +335,46 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return root
     }
 
-    private func organizeItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Organize", action: nil, keyEquivalent: "")
+    /// Actions only. The restore switches live in Settings › Environments › Window snapshots, so
+    /// the menu and Settings cannot disagree about them.
+    private func layoutItem() -> NSMenuItem {
+        let root = NSMenuItem(title: "Layout & Profiles", action: nil, keyEquivalent: "")
         root.image = Self.symbol("rectangle.3.group")
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        addAction(menu, "Save layout now", nil, #selector(saveLayout))
-        addAction(menu, "Restore layout now", nil, #selector(restoreLayout))
+        addAction(menu, "Save Window Layout Now", #selector(saveLayout))
+        addAction(menu, "Restore Window Layout Now", #selector(restoreLayout))
         menu.addItem(.separator())
 
-        let profiles = NSMenuItem(title: "Apply profile", action: nil, keyEquivalent: "")
-        profiles.image = Self.symbol("person.crop.square")
+        let profiles = NSMenuItem(title: "Apply Space Profile", action: nil, keyEquivalent: "")
+        profiles.image = Self.symbol("person.crop.rectangle.stack")
         let profileMenu = NSMenu()
         profileMenu.autoenablesItems = false
-        let templates = SpaceProfiles.shared.templates()
-        for profile in templates {
+        let available = SpaceProfiles.shared.templates() + SpaceProfiles.shared.list()
+        for profile in available {
             let item = NSMenuItem(title: profile.name, action: #selector(applyProfile(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = profile
             profileMenu.addItem(item)
         }
-        if templates.isEmpty {
-            let none = NSMenuItem(title: "No profiles yet", action: nil, keyEquivalent: "")
+        if available.isEmpty {
+            let none = NSMenuItem(title: "No Profiles Yet", action: nil, keyEquivalent: "")
             none.isEnabled = false
             profileMenu.addItem(none)
         }
         profiles.submenu = profileMenu
         menu.addItem(profiles)
-        addAction(menu, "Capture current setup as profile…", nil, #selector(captureProfile))
-
+        addAction(menu, "Capture Current Setup as Profile…", #selector(captureProfile))
         menu.addItem(.separator())
-        addToggle(menu, "Names in Mission Control", MissionControlOverlay.shared.isRunning,
-                  #selector(toggleMissionControl))
-        addToggle(menu, "Restore layout on launch", Preferences.restoreOnLaunch,
-                  #selector(toggleRestoreOnLaunch))
-        addToggle(menu, "Restore layout when displays change", Preferences.restoreOnDisplayChange,
-                  #selector(toggleRestoreOnDisplays))
+        addAction(menu, "Layout Settings…", #selector(openEnvironments))
 
         root.submenu = menu
         return root
     }
 
     private func timeItem() -> NSMenuItem {
-        let root = NSMenuItem(title: "Time today", action: nil, keyEquivalent: "")
+        let root = NSMenuItem(title: "Time Today", action: nil, keyEquivalent: "")
         root.image = Self.symbol("clock")
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -350,20 +383,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         for space in model.spaces {
             let seconds = TimeTracker.shared.seconds(onSpace: space.key, today: true)
             total += seconds
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            item.attributedTitle = Self.titled(store.name(for: space), hint: TimeTracker.format(seconds))
-            menu.addItem(item)
+            menu.addItem(Self.valueItem(store.name(for: space), value: TimeTracker.format(seconds)))
         }
 
         if model.spaces.isEmpty {
-            addHeader(menu, "Nothing tracked yet", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+            addHeader(menu, "Nothing tracked yet", font: .menuFont(ofSize: 0), color: .secondaryLabelColor)
         } else {
             menu.addItem(.separator())
-            let sum = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            sum.isEnabled = false
-            sum.attributedTitle = Self.titled("Total", hint: TimeTracker.format(total))
-            menu.addItem(sum)
+            menu.addItem(Self.valueItem("Total", value: TimeTracker.format(total)))
         }
 
         root.submenu = menu
@@ -381,38 +408,100 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @discardableResult
-    private func addAction(_ menu: NSMenu, _ title: String, _ shortcut: String?, _ action: Selector) -> NSMenuItem {
+    private func addAction(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
-        if let shortcut, !shortcut.isEmpty {
-            item.attributedTitle = Self.titled(title, hint: shortcut)
-        }
         menu.addItem(item)
         return item
     }
 
-    private func addToggle(_ menu: NSMenu, _ title: String, _ on: Bool, _ action: Selector) {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        item.state = on ? .on : .off
-        menu.addItem(item)
+    /// One surface entry, present only while its module is on.
+    private func addSurface(_ menu: NSMenu, _ module: FeatureModule, _ title: String, shortcut id: String,
+                            symbol: String, _ action: Selector) {
+        guard module.isEnabled else { return }
+        let item = addAction(menu, title, action)
+        item.image = Self.symbol(symbol)
+        applyKeyEquivalent(item, shortcutID: id, module: module)
     }
 
-    /// Title on the left, shortcut or value right-aligned in secondary colour, like a native menu.
-    private static func titled(_ title: String, hint: String?) -> NSAttributedString {
-        let font = NSFont.menuFont(ofSize: 0)
-        guard let hint, !hint.isEmpty else {
-            return NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+    /// Shows the shortcut the native way (right-aligned, in the menu font, localised modifier
+    /// glyphs) — only when that key will really open this item: enabled, its module on, registered
+    /// by macOS, and not taken by a Snap binding.
+    private func applyKeyEquivalent(_ item: NSMenuItem, shortcutID id: String, module: FeatureModule) {
+        guard module.isEnabled,
+              let shortcut = ShortcutStore.shared.item(id), shortcut.enabled,
+              !CarbonHotKeys.shared.failedIDs.contains(id),
+              ShortcutStore.shared.snapOverride(for: id) == nil,
+              !SnapModule.overriddenAltSpaceShortcutIDs().contains(id),
+              let key = Self.keyEquivalent(forKeyCode: shortcut.keyCode)
+        else { return }
+        item.keyEquivalent = key
+        item.keyEquivalentModifierMask = Self.modifierMask(shortcut.carbonFlags)
+    }
+
+    /// A row with a right-aligned value (time on a Space) — a native badge instead of a tab stop.
+    private static func valueItem(_ title: String, value: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.badge = NSMenuItemBadge(string: value)
+        item.setAccessibilityLabel("\(title), \(value)")
+        return item
+    }
+
+    /// "jump3" for Space 3, "jump0" for Space 10, like `ShortcutStore`.
+    private static func jumpShortcutID(for number: Int) -> String {
+        "jump\(number == 10 ? 0 : number)"
+    }
+
+    static func modifierMask(_ carbonFlags: UInt32) -> NSEvent.ModifierFlags {
+        var mask: NSEvent.ModifierFlags = []
+        if carbonFlags & UInt32(controlKey) != 0 { mask.insert(.control) }
+        if carbonFlags & UInt32(optionKey) != 0 { mask.insert(.option) }
+        if carbonFlags & UInt32(shiftKey) != 0 { mask.insert(.shift) }
+        if carbonFlags & UInt32(cmdKey) != 0 { mask.insert(.command) }
+        return mask
+    }
+
+    /// The key-equivalent string NSMenu expects for a virtual key code: function-key characters
+    /// for arrows and F-keys, and the current keyboard layout's own character for the rest, so a
+    /// non-US layout shows the key the person actually presses.
+    static func keyEquivalent(forKeyCode code: UInt32) -> String? {
+        let special: [UInt32: Int] = [
+            UInt32(kVK_LeftArrow): NSLeftArrowFunctionKey, UInt32(kVK_RightArrow): NSRightArrowFunctionKey,
+            UInt32(kVK_DownArrow): NSDownArrowFunctionKey, UInt32(kVK_UpArrow): NSUpArrowFunctionKey,
+            UInt32(kVK_F1): NSF1FunctionKey, UInt32(kVK_F2): NSF2FunctionKey, UInt32(kVK_F3): NSF3FunctionKey,
+            UInt32(kVK_F4): NSF4FunctionKey, UInt32(kVK_F5): NSF5FunctionKey, UInt32(kVK_F6): NSF6FunctionKey,
+            UInt32(kVK_F7): NSF7FunctionKey, UInt32(kVK_F8): NSF8FunctionKey, UInt32(kVK_F9): NSF9FunctionKey,
+            UInt32(kVK_F10): NSF10FunctionKey, UInt32(kVK_F11): NSF11FunctionKey, UInt32(kVK_F12): NSF12FunctionKey,
+        ]
+        if let function = special[code], let scalar = UnicodeScalar(function) { return String(Character(scalar)) }
+        switch Int(code) {
+        case kVK_Tab: return "\t"
+        case kVK_Space: return " "
+        case kVK_Return: return "\r"
+        case kVK_Escape: return "\u{1b}"
+        case kVK_Delete: return "\u{8}"
+        default: break
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = [NSTextTab(textAlignment: .right, location: 196)]
-        let text = NSMutableAttributedString(
-            string: "\(title)\t\(hint)",
-            attributes: [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
-        text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
-                          range: NSRange(location: (title as NSString).length + 1,
-                                         length: (hint as NSString).length))
-        return text
+        if let typed = layoutCharacter(forKeyCode: code) { return typed }
+        let name = Shortcut.keyName(code)
+        return name.count == 1 ? name.lowercased() : nil
+    }
+
+    private static func layoutCharacter(forKeyCode code: UInt32) -> String? {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        var deadKeys: UInt32 = 0
+        var length = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        let status = data.withUnsafeBytes { buffer -> OSStatus in
+            guard let layout = buffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return -1 }
+            return UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                                  OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeys, chars.count, &length, &chars)
+        }
+        guard status == noErr, length > 0 else { return nil }
+        let text = String(utf16CodeUnits: chars, count: length).lowercased()
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
     private static func symbol(_ name: String) -> NSImage? {
@@ -447,6 +536,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
     @objc private func showSwitcher() { SwitcherController.shared.toggle(.windows) }
     @objc private func showQuickSwitch() { Panels.shared.toggleQuickSwitch() }
+    @objc private func showMissionControl() { MissionControlSurface.shared.show() }
+    @objc private func showExpose() { ExposeController.shared.toggle(.currentSpace) }
+    @objc private func showLaunchpad() { LaunchpadSurface.shared.show() }
 
     @objc private func openSettings() {
         if let onOpenSettings {
@@ -457,9 +549,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         Panels.shared.showSetup()
     }
 
-    @objc private func openPermissions() {
-        Panels.shared.showSetup()
-    }
+    @objc private func openPermissions() { SettingsWindow.shared.show(section: SettingsSection.permissions.rawValue) }
+    @objc private func openShortcuts() { SettingsWindow.shared.show(section: SettingsSection.shortcuts.rawValue) }
+    @objc private func openEnvironments() { SettingsWindow.shared.show(section: SettingsSection.environments.rawValue) }
 
     @objc private func quit() { NSApp.terminate(nil) }
 
@@ -471,7 +563,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func renameCurrent() {
         guard let current = model.currentSpace else { return }
         let alert = NSAlert()
-        alert.messageText = "Rename this Space"
+        alert.messageText = "Rename This Space"
         alert.informativeText = "The name shows in the menu bar, the overview and the switcher."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = store.name(for: current)
@@ -486,28 +578,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func saveLayout() {
-        DisplayLayoutKeeper.shared.saveNow(reason: "menu")
         DisplayLayoutKeeper.shared.saveManual()
+        DisplayLayoutKeeper.shared.saveNow(reason: "menu")
     }
 
     @objc private func restoreLayout() {
         DisplayLayoutKeeper.shared.restoreCurrentArrangement(reason: "menu")
-    }
-
-    @objc private func toggleRestoreOnLaunch() {
-        Preferences.restoreOnLaunch.toggle()
-    }
-
-    @objc private func toggleRestoreOnDisplays() {
-        Preferences.restoreOnDisplayChange.toggle()
-    }
-
-    @objc private func toggleMissionControl() {
-        if MissionControlOverlay.shared.isRunning {
-            MissionControlOverlay.shared.stop()
-        } else {
-            MissionControlOverlay.shared.start()
-        }
     }
 
     @objc private func applyProfile(_ sender: NSMenuItem) {
@@ -518,7 +594,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // silently applying half of it.
         if !report.unmatchedEntries.isEmpty || !report.leftoverSpaces.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "Profile “\(profile.name)”"
+            alert.messageText = "Space Profile “\(profile.name)”"
             alert.informativeText = report.summary
             alert.addButton(withTitle: "OK")
             NSApp.activate(ignoringOtherApps: true)
@@ -528,8 +604,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func captureProfile() {
         let alert = NSAlert()
-        alert.messageText = "Capture this setup as a profile"
-        alert.informativeText = "Names, icons and colours of every Space are saved under this name."
+        alert.messageText = "Capture This Setup as a Profile"
+        alert.informativeText = "The name, icon and color of every Space are saved under this name."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.placeholderString = "Profile name"
         alert.accessoryView = field

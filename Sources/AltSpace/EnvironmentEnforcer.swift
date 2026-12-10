@@ -31,7 +31,7 @@ final class EnvironmentEnforcer {
     private var freshWindows: [CGWindowID: Date] = [:]
     private var freshPIDs: [pid_t: Date] = [:]
 
-    /// Shared with the apply queue and `AppRules`' queue.
+    /// Shared with the apply queue and the layout keeper's restore queue.
     private let lock = NSLock()
     private var ownWrites: [CGWindowID: Date] = [:]
     private var claimed: Set<String> = []
@@ -40,9 +40,7 @@ final class EnvironmentEnforcer {
 
     var isActive: Bool { environment?.enforcement.enabled == true && !suspended }
 
-    private init() {
-        AppRules.isClaimedByEnvironment = { [weak self] bundle in self?.isClaimed(bundle) ?? false }
-    }
+    private init() {}
 
     // MARK: - Activation (main thread)
 
@@ -78,7 +76,9 @@ final class EnvironmentEnforcer {
     /// Any thread: AltSpace is about to move/resize this window; ignore its notifications.
     func noteOwnWrite(_ windowID: CGWindowID) {
         lock.lock()
-        ownWrites[windowID] = Date().addingTimeInterval(2.5)
+        let now = Date()
+        if ownWrites.count > 200 { ownWrites = ownWrites.filter { $0.value > now } }
+        ownWrites[windowID] = now.addingTimeInterval(2.5)
         lock.unlock()
     }
 
@@ -90,7 +90,7 @@ final class EnvironmentEnforcer {
         return true
     }
 
-    /// Any thread (called from `AppRules`' queue).
+    /// Any thread.
     func isClaimed(_ bundleID: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -268,6 +268,7 @@ final class EnvironmentEnforcer {
         guard let environment else { return false }
         let now = Date()
         globalCorrections = globalCorrections.filter { now.timeIntervalSince($0) < 60 }
+        pruneHistory(now: now)
         var recent = (corrections[windowID] ?? []).filter { now.timeIntervalSince($0) < 60 }
         if recent.count >= max(1, environment.enforcement.maxCorrectionsPerMinute) || globalCorrections.count >= Self.globalCapPerMinute {
             if !gaveUp.contains(windowID) {
@@ -281,6 +282,13 @@ final class EnvironmentEnforcer {
         corrections[windowID] = recent
         globalCorrections.append(now)
         return true
+    }
+
+    /// Windows that closed and apps that quit leave entries behind; drop the expired ones so the
+    /// tables stay as small as what is on screen (they were never pruned before).
+    private func pruneHistory(now: Date) {
+        corrections = corrections.filter { $0.value.contains { now.timeIntervalSince($0) < 60 } }
+        freshPIDs = freshPIDs.filter { $0.value > now }
     }
 
     /// Silent only: a move that would need a drag is left alone (and logged).

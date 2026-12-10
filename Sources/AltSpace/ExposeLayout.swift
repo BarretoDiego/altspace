@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import CoreGraphics
 
@@ -162,6 +163,153 @@ enum ExposeLayout {
         return starts
     }
 
+    // MARK: - Chrome (title, Space chips, hints, shelf, spread area)
+
+    /// Where everything around the window spread goes on one display. Panel coordinates, top-left
+    /// origin. The title sits top-left, the Space chips share its row (centred on the screen when
+    /// they fit there), the key hints sit in a slim bar at the bottom, the minimized/hidden shelf
+    /// just above them, and the spread takes everything in between.
+    struct Chrome: Equatable {
+        enum ChipStyle: String { case full, compact }
+        var title: CGRect
+        var chips: [CGRect]
+        var chipStyle: ChipStyle
+        var chipRows: Int
+        var area: CGRect
+        var shelf: CGRect?
+        var hints: CGRect
+    }
+
+    static let chromeMargin: CGFloat = 32
+    static let chipGap: CGFloat = 8
+
+    /// Widest chip worth showing number + name + count; below it chips go compact (number + count).
+    static func fullChipMinWidth(_ typeScale: CGFloat) -> CGFloat { (132 * typeScale).rounded() }
+    static func fullChipMaxWidth(_ typeScale: CGFloat) -> CGFloat { (172 * typeScale).rounded() }
+    static func compactChipWidth(_ typeScale: CGFloat) -> CGFloat { (58 * typeScale).rounded() }
+    static func chipHeight(_ typeScale: CGFloat) -> CGFloat { max(34, (38 * typeScale).rounded()) }
+
+    /// - Parameters:
+    ///   - safeTop: the camera-housing inset of a notched display (0 elsewhere).
+    ///   - spaces: how many Space chips this display shows (0…16).
+    ///   - typeScale: the theme's type scale; chips and the title grow with it.
+    static func chrome(size: CGSize, safeTop: CGFloat, spaces: Int, typeScale: CGFloat, hasShelf: Bool) -> Chrome {
+        let ts = max(0.7, typeScale)
+        let margin = chromeMargin
+        let top = safeTop + 18
+        let titleWidth = min(380 * ts, max(220 * ts, size.width * 0.17)).rounded()
+        let titleHeight = (44 * ts).rounded()
+        let title = CGRect(x: margin, y: top, width: titleWidth, height: titleHeight)
+
+        // Chips: in the row's free part, to the right of the title.
+        let regionMin = title.maxX + 24
+        let regionMax = size.width - margin
+        let regionWidth = max(0, regionMax - regionMin)
+        let gap = chipGap
+        let chipH = chipHeight(ts)
+        var chips: [CGRect] = []
+        var style = Chrome.ChipStyle.full
+        var rows = 0
+        if spaces > 0 {
+            let n = CGFloat(spaces)
+            let fullMin = fullChipMinWidth(ts)
+            let compact = compactChipWidth(ts)
+            var perRow = spaces
+            var width: CGFloat
+            if n * fullMin + (n - 1) * gap <= regionWidth {
+                width = min(fullChipMaxWidth(ts), ((regionWidth - (n - 1) * gap) / n).rounded(.down))
+            } else {
+                style = .compact
+                width = compact
+                if n * compact + (n - 1) * gap > regionWidth {
+                    // Wrap: as many rows as needed, balanced so the last row is not a lone chip.
+                    let fit = max(1, Int(((regionWidth + gap) / (compact + gap)).rounded(.down)))
+                    let rowCount = Int((Double(spaces) / Double(fit)).rounded(.up))
+                    perRow = Int((Double(spaces) / Double(rowCount)).rounded(.up))
+                }
+            }
+            width = max(1, width)
+            rows = Int((Double(spaces) / Double(perRow)).rounded(.up))
+            let rowWidth = CGFloat(perRow) * width + CGFloat(perRow - 1) * gap
+            // Centred on the screen when that clears the title, else as far left as the title allows.
+            let startX = min(max((size.width - rowWidth) / 2, regionMin), max(regionMin, regionMax - rowWidth))
+            let firstY = rows == 1 ? (title.midY - chipH / 2).rounded() : top
+            for i in 0..<spaces {
+                let row = i / perRow, column = i % perRow
+                chips.append(CGRect(x: startX + CGFloat(column) * (width + gap),
+                                    y: firstY + CGFloat(row) * (chipH + gap), width: width, height: chipH))
+            }
+        }
+
+        let headerBottom = max(title.maxY, chips.map(\.maxY).max() ?? 0)
+        let hintHeight: CGFloat = (26 * ts).rounded()
+        let hints = CGRect(x: margin, y: size.height - 14 - hintHeight, width: size.width - 2 * margin, height: hintHeight)
+        let shelfHeight: CGFloat = 100
+        let shelf: CGRect? = hasShelf
+            ? CGRect(x: 72, y: hints.minY - 10 - shelfHeight, width: size.width - 144, height: shelfHeight)
+            : nil
+        let areaTop = headerBottom + 28
+        let areaBottom = (shelf?.minY ?? hints.minY) - 20
+        let area = CGRect(x: 64, y: areaTop, width: size.width - 128, height: max(1, areaBottom - areaTop))
+        return Chrome(title: title, chips: chips, chipStyle: style, chipRows: rows, area: area, shelf: shelf, hints: hints)
+    }
+
+    /// The three screens AltSpace must be perfect on, plus a small one, × 1–16 Spaces × type
+    /// scales × shelf: chips never overlap each other or the title, stay on screen and below the
+    /// notch, keep their minimum width, and the spread area stays clear of all chrome.
+    static func chromeSelfTest() -> (passed: Bool, report: String) {
+        let screens: [(CGSize, CGFloat)] = [(CGSize(width: 3440, height: 1440), 0), (CGSize(width: 1920, height: 1080), 0),
+                                            (CGSize(width: 1470, height: 956), 32), (CGSize(width: 1280, height: 800), 0)]
+        var failures: [String] = []
+        var cases = 0
+        var summary: [String] = []
+        for (size, safeTop) in screens {
+            for ts in [CGFloat(1), 1.15, 1.3] {
+                var modes: [String] = []
+                for n in 1...16 {
+                    for shelf in [false, true] {
+                        cases += 1
+                        let c = chrome(size: size, safeTop: safeTop, spaces: n, typeScale: ts, hasShelf: shelf)
+                        let tag = "\(Int(size.width))x\(Int(size.height)) ts=\(ts) n=\(n) shelf=\(shelf)"
+                        func fail(_ m: String) { failures.append("\(tag): \(m)") }
+                        let screen = CGRect(origin: .zero, size: size)
+                        if c.chips.count != n { fail("chips \(c.chips.count)") }
+                        let minWidth = c.chipStyle == .full ? fullChipMinWidth(ts) : compactChipWidth(ts)
+                        for (i, r) in c.chips.enumerated() {
+                            if !screen.contains(r) { fail("chip \(i) off screen \(r)") }
+                            if r.minY < safeTop + 4 { fail("chip \(i) under the notch") }
+                            if r.width + 0.5 < minWidth { fail("chip \(i) narrower than \(minWidth)") }
+                            if r.intersects(c.title.insetBy(dx: -8, dy: 0)) { fail("chip \(i) hits the title") }
+                            for j in (i + 1)..<c.chips.count where r.insetBy(dx: -3, dy: -3).intersects(c.chips[j]) {
+                                fail("chips \(i)/\(j) overlap")
+                            }
+                        }
+                        let headerBottom = max(c.title.maxY, c.chips.map(\.maxY).max() ?? 0)
+                        if c.area.minY < headerBottom + 8 { fail("area under the header") }
+                        if c.area.height < 240 { fail("area only \(Int(c.area.height)) tall") }
+                        if let s = c.shelf {
+                            if s.intersects(c.hints) { fail("shelf hits hints") }
+                            if c.area.maxY > s.minY { fail("area runs into shelf") }
+                        } else if c.area.maxY > c.hints.minY { fail("area runs into hints") }
+                        if !screen.contains(c.hints) || !screen.contains(c.title) { fail("chrome off screen") }
+                        if !shelf { modes.append("\(n):\(c.chipStyle == .full ? "F" : "C")\(c.chipRows > 1 ? "\(c.chipRows)r" : "")") }
+                    }
+                }
+                if ts == 1 { summary.append("\(Int(size.width))x\(Int(size.height)) [\(modes.joined(separator: " "))]") }
+            }
+        }
+        // Regression from council-switch SW-14: 8 Spaces on the 1470 pt notched screen were truncated.
+        let notch8 = chrome(size: CGSize(width: 1470, height: 956), safeTop: 32, spaces: 8, typeScale: 1, hasShelf: false)
+        if notch8.chipStyle != .full { failures.append("1470 n=8 should show full chips") }
+        let notch16 = chrome(size: CGSize(width: 1470, height: 956), safeTop: 32, spaces: 16, typeScale: 1, hasShelf: false)
+        if notch16.chipRows != 1 { failures.append("1470 n=16 should fit one compact row") }
+        let passed = failures.isEmpty
+        let report = passed
+            ? "ExposeLayout chrome selftest PASS cases=\(cases)\n  " + summary.joined(separator: "\n  ")
+            : "ExposeLayout chrome selftest FAIL (\(failures.count)):\n" + failures.prefix(12).joined(separator: "\n")
+        return (passed, report)
+    }
+
     // MARK: - Self-check
 
     /// Random inputs, hard assertions: every slot inside the bounds, no overlaps, aspect ratio
@@ -219,11 +367,12 @@ enum ExposeLayout {
             }
             if failures.count > 10 { break }
         }
-        let passed = failures.isEmpty
-        let report = passed
+        let chrome = chromeSelfTest()
+        let passed = failures.isEmpty && chrome.passed
+        let spread = failures.isEmpty
             ? "ExposeLayout selftest PASS iterations=\(iterations) worstAspectDrift=\(worstAspect) minScale=\(String(format: "%.3f", minScale))"
             : "ExposeLayout selftest FAIL (\(failures.count)):\n" + failures.prefix(10).joined(separator: "\n")
-        return (passed, report)
+        return (passed, spread + "\n" + chrome.report)
     }
 
     private struct SplitMix {

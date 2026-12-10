@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import SwiftUI
@@ -32,6 +33,8 @@ struct ExposeChipModel: Identifiable, Equatable {
     let isCurrent: Bool
     let count: Int
     let rect: CGRect
+    /// Number + count only (too many Spaces for names on this screen); the name is in the tooltip.
+    let compact: Bool
     var id: CGSSpaceID { space.id }
 }
 
@@ -53,6 +56,10 @@ struct ExposeDisplayModel: Equatable {
     var headers: [ExposeHeaderModel] = []
     var chips: [ExposeChipModel] = []
     var empty: ExposeEmptyModel?
+    /// Title block, key-hint bar and spread area (`ExposeLayout.chrome`).
+    var titleRect: CGRect = .zero
+    var hintsRect: CGRect = .zero
+    var area: CGRect = .zero
 }
 
 struct ExposePreview: Equatable {
@@ -76,6 +83,11 @@ final class ExposeState {
     /// The tile that was chosen; during `.exiting` it flies back to its window.
     var commitID: CGWindowID?
     var selectedID: CGWindowID?
+    /// The tile under the pointer (close/minimize buttons, lift). Hovering also selects.
+    var hoveredID: CGWindowID?
+    /// The person picked the selection (arrows, Tab, pointer), so ⌘W/⌘M may act on it. The
+    /// selection Exposé seeds on open is only a suggestion and never closes anything.
+    var selectionIsDeliberate = false
     var query = ""
     var preview: ExposePreview?
     var dropTarget: CGSSpaceID?
@@ -90,8 +102,12 @@ final class ExposeState {
 @Observable
 final class ExposeDragState {
     var id: CGWindowID?
-    /// Pointer position in panel coordinates while dragging.
+    /// Pointer position in the source panel's coordinates while dragging.
     var location: CGPoint = .zero
+    /// The display the drag started on, and the pointer in global Quartz coordinates, so the
+    /// display under the pointer can draw the window and offer its Space chips as drop targets.
+    var sourceUUID: String?
+    var global: CGPoint = .zero
 
     /// While dragged, a tile shrinks to at most this width and hangs just below the pointer,
     /// so the Space chip under the pointer (and its drop highlight) stays visible.
@@ -223,8 +239,9 @@ final class ExposeController {
 
     private func open(_ mode: ExposeMode) {
         let t0 = CACurrentMediaTime()
-        // One overlay at a time: two key monitors fighting over Esc/Return is a trap.
-        if Panels.shared.isVisible { Panels.shared.closeAll(animated: false) }
+        // One overlay at a time: two key monitors fighting over Esc/Return is a trap. This also
+        // cancels an open window switcher, which would otherwise sit under the overlay.
+        Panels.shared.closeAllSurfaces(keeping: .expose)
         generation += 1
         let gen = generation
 
@@ -243,8 +260,10 @@ final class ExposeController {
             panel.setFrame(screen.frame, display: false)
             // Themed per screen (size factor, notch); the store is observable, so the open
             // overlay re-renders when a setting changes (layout follows via `observeTheme`).
+            // The frost lives on the window (`Panels.frosted`); the view must not add a second one.
             let root = ExposeDisplayView(uuid: uuid, state: state, drag: drag, controller: self)
                 .appearanceScope(.expose, nsScreen: screen)
+                .environment(\.appearanceHostFrosts, true)
             let hosting = ExposeHostingView(rootView: root)
             hosting.sizingOptions = []
             hosting.frame = NSRect(origin: .zero, size: screen.frame.size)
@@ -271,14 +290,16 @@ final class ExposeController {
                                    (tShown - t0) * 1000, (tFrame - t0) * 1000))
         }
 
-        prefetchThumbnails(maxAge: 1.0)
+        prefetchThumbnails()
         ExposeAX.refreshMinimized { [weak self] changed in
             guard let self, changed, self.generation == gen, !self.isClosing else { return }
             self.rebuild(animated: true)
         }
+        // Keep what is on screen fresh. Windows on hidden Spaces are never re-captured (they would
+        // come back black): their last real picture, or a ghost tile, stays.
         liveTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             guard let self, self.generation == gen, !self.isClosing else { return }
-            self.prefetchThumbnails(maxAge: 1.8)
+            self.prefetchThumbnails(onScreenOnly: true)
         }
     }
 
@@ -296,6 +317,9 @@ final class ExposeController {
         state.phase = .entering
         state.commitID = nil
         state.selectedID = nil
+        state.hoveredID = nil
+        state.selectionIsDeliberate = false
+        pointerAnchor = NSEvent.mouseLocation
         state.query = ""
         state.preview = nil
         state.dropTarget = nil
@@ -303,6 +327,7 @@ final class ExposeController {
         state.moving = []
         state.errors = [:]
         drag.id = nil
+        drag.sourceUUID = nil
     }
 
     private func switchMode(_ mode: ExposeMode) {
@@ -313,7 +338,7 @@ final class ExposeController {
             state.phase = phase == .entering ? .entering : .shown
             rebuild(animated: false)
         }
-        prefetchThumbnails(maxAge: 1.0)
+        prefetchThumbnails()
     }
 
     private func makePanel() -> ExposePanel {
@@ -352,7 +377,7 @@ final class ExposeController {
         state.leaving = [:]
         state.moving = []
         drag.id = nil
-        ExposeThumbnails.shared.prune(keeping: Set(SpacesModel.shared.windows.map(\.id)))
+        drag.sourceUUID = nil
         if count > 0 { HotkeyLog.write("expose closed panels=\(count)") }
     }
 
@@ -410,8 +435,6 @@ final class ExposeController {
             guard let uuid = screen.displayUUID else { continue }
             let size = screen.frame.size
             let style = AppearanceStore.shared.surface(.expose, screen: AppearanceScreen(screen))
-            // The Space strip and the spread start below the camera housing on a notched display.
-            let top = style.screen.safeArea.top
             // Quartz is top-left of the PRIMARY screen, y down.
             let origin = CGPoint(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY)
             var display = ExposeDisplayModel(uuid: uuid, name: Design.cleanDisplayName(screen.localizedName),
@@ -420,21 +443,22 @@ final class ExposeController {
             let main = mine.filter { $0.shelf == nil }
             let shelved = mine.filter { $0.shelf != nil }
 
-            // Space chips.
             let displaySpaces = model.spaces.filter { $0.displayUUID == uuid }
             let currentID = model.displays.first { $0.uuid == uuid }?.currentSpaceID
-            display.chips = chips(for: displaySpaces, current: currentID, width: size.width, top: top)
-
-            // Shelf at the bottom.
-            let shelfHeight: CGFloat = shelved.isEmpty ? 0 : 118
-            if !shelved.isEmpty {
-                let rect = CGRect(x: 72, y: size.height - 26 - shelfHeight + 18, width: size.width - 144, height: shelfHeight - 18)
+            // Title, Space chips, hints, shelf and spread area; below the camera housing on a notch.
+            let chrome = ExposeLayout.chrome(size: size, safeTop: style.screen.safeArea.top,
+                                             spaces: displaySpaces.count, typeScale: style.type.scale,
+                                             hasShelf: !shelved.isEmpty)
+            display.titleRect = chrome.title
+            display.hintsRect = chrome.hints
+            display.area = chrome.area
+            display.chips = chips(for: displaySpaces, current: currentID, chrome: chrome)
+            if let rect = chrome.shelf {
                 display.shelfRect = rect
                 display.shelf = shelfTiles(shelved, in: rect)
             }
 
-            let area = CGRect(x: 64, y: 112 + top, width: size.width - 128,
-                              height: size.height - 112 - top - (shelved.isEmpty ? 56 : shelfHeight + 44))
+            let area = chrome.area
             let (tiles, headers) = layoutMain(main, in: area, origin: origin, spaces: displaySpaces, current: currentID,
                                               style: style)
             display.tiles = tiles
@@ -450,12 +474,34 @@ final class ExposeController {
         }
         state.displays = result
 
-        // Keep the selection valid; default to the front-most visible window.
+        // Keep the selection valid. Otherwise suggest the window under the pointer (the real window
+        // while entering, the tile once shown), then the front-most one on the pointer's display.
         let ids = result.values.flatMap { $0.tiles.map(\.id) + $0.shelf.map(\.id) }
+        if let hovered = state.hoveredID, !ids.contains(hovered) { state.hoveredID = nil }
         if let selected = state.selectedID, ids.contains(selected) { return }
-        let preferred = visible.first { $0.isOnScreen && $0.displayUUID == mouseUUID }
+        state.selectionIsDeliberate = false
+        let pointer = Self.quartzMouse()
+        let underPointer: CGWindowID? = {
+            if state.phase == .entering {
+                return visible.first { $0.isOnScreen && $0.info.frame.contains(pointer) }?.id
+            }
+            for display in result.values {
+                let local = CGPoint(x: pointer.x - display.quartzOrigin.x, y: pointer.y - display.quartzOrigin.y)
+                if let tile = (display.tiles + display.shelf).first(where: { $0.slot.contains(local) }) { return tile.id }
+            }
+            return nil
+        }()
+        let preferred = underPointer.flatMap { id in visible.first { $0.id == id } }
+            ?? visible.first { $0.isOnScreen && $0.displayUUID == mouseUUID }
             ?? visible.first { $0.isOnScreen } ?? visible.first { $0.shelf == nil } ?? visible.first
         state.selectedID = preferred?.id
+    }
+
+    /// The pointer in global Quartz coordinates (top-left of the primary screen, y down).
+    private static func quartzMouse() -> CGPoint {
+        let p = NSEvent.mouseLocation
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return CGPoint(x: p.x, y: primaryHeight - p.y)
     }
 
     private func emptyModel(query: String) -> ExposeEmptyModel {
@@ -474,20 +520,13 @@ final class ExposeController {
         }
     }
 
-    private func chips(for spaces: [SpaceRef], current: CGSSpaceID?, width: CGFloat, top: CGFloat = 0) -> [ExposeChipModel] {
-        guard !spaces.isEmpty else { return [] }
-        let gap: CGFloat = 8
-        let available = max(300, width - 2 * 360)
-        let chipWidth = min(156, max(92, (available - gap * CGFloat(spaces.count - 1)) / CGFloat(spaces.count)))
-        let total = chipWidth * CGFloat(spaces.count) + gap * CGFloat(spaces.count - 1)
-        var x = (width - total) / 2
+    private func chips(for spaces: [SpaceRef], current: CGSSpaceID?, chrome: ExposeLayout.Chrome) -> [ExposeChipModel] {
         let all = SpacesModel.shared
-        return spaces.map { space in
-            let rect = CGRect(x: x, y: 26 + top, width: chipWidth, height: 40)
-            x += chipWidth + gap
-            return ExposeChipModel(space: space, title: Store.shared.name(for: space),
-                                   isCurrent: space.id == current,
-                                   count: all.windows(on: space).count, rect: rect)
+        return zip(spaces, chrome.chips).map { space, rect in
+            ExposeChipModel(space: space, title: Store.shared.name(for: space),
+                            isCurrent: space.id == current,
+                            count: all.windows(on: space).count, rect: rect,
+                            compact: chrome.chipStyle == .compact)
         }
     }
 
@@ -588,10 +627,17 @@ final class ExposeController {
         return (tiles, headers)
     }
 
-    private func prefetchThumbnails(maxAge: TimeInterval) {
+    /// One cache for every surface (`Thumbnails.shared`): it only ever captures windows that are on
+    /// screen right now, at 1×, off the main thread, and never replaces a real picture with the
+    /// black slab a hidden Space returns. Tiles without a picture draw a ghost.
+    private func prefetchThumbnails(onScreenOnly: Bool = false) {
         // On-screen windows first: those are the ones the entrance animation starts from.
-        let ordered = windows.filter(\.isOnScreen).map(\.id) + windows.filter { !$0.isOnScreen }.map(\.id)
-        ExposeThumbnails.shared.refresh(ordered, maxAge: maxAge)
+        let onScreen = windows.filter(\.isOnScreen).map(\.id)
+        let ordered = onScreenOnly ? onScreen : onScreen + windows.filter { !$0.isOnScreen }.map(\.id)
+        guard !ordered.isEmpty else { return }
+        // Big enough for the largest tile at 1 px/pt, never more than a 1× capture gives.
+        let largest = state.displays.values.flatMap(\.tiles).map { max($0.slot.width, $0.slot.height) }.max() ?? 900
+        Thumbnails.shared.refresh(ordered, maxPixels: min(1600, max(900, largest.rounded(.up)))) {}
     }
 
     // MARK: - Lookup
@@ -654,16 +700,29 @@ final class ExposeController {
         }
         guard let id = state.selectedID, let (_, uuid) = tile(id) else { return }
         withAnimation(spring(0.28)) {
-            state.preview = ExposePreview(id: id, displayUUID: uuid, image: ExposeThumbnails.shared.box(for: id).image)
+            state.preview = ExposePreview(id: id, displayUUID: uuid, image: Thumbnails.shared.image(for: id))
         }
-        ExposeThumbnails.shared.captureFull(id) { [weak self] image in
+        ExposeCapture.full(id) { [weak self] image in
             guard let self, let image, self.state.preview?.id == id else { return }
             self.state.preview?.image = image
         }
     }
 
+    /// ⌘W / ⌘M act on the selection only when the person chose it; the suggestion Exposé opens
+    /// with never closes a window by accident.
     func closeSelectedWindow() {
-        guard let id = state.selectedID, let window = windows.first(where: { $0.id == id }) else { return }
+        guard let id = state.selectedID, state.selectionIsDeliberate else { NSSound.beep(); return }
+        closeWindow(id)
+    }
+
+    func minimizeSelectedWindow() {
+        guard let id = state.selectedID, state.selectionIsDeliberate else { NSSound.beep(); return }
+        minimizeWindow(id)
+    }
+
+    /// The tile's close button, or ⌘W on a chosen selection.
+    func closeWindow(_ id: CGWindowID) {
+        guard !isClosing, let window = windows.first(where: { $0.id == id }) else { return }
         let gen = generation
         ExposeAX.close(window.info) { [weak self] ok in
             guard let self, self.generation == gen else { return }
@@ -681,8 +740,9 @@ final class ExposeController {
         }
     }
 
-    func minimizeSelectedWindow() {
-        guard let id = state.selectedID, let window = windows.first(where: { $0.id == id }), window.shelf == nil else { return }
+    /// The tile's minimize button, or ⌘M on a chosen selection.
+    func minimizeWindow(_ id: CGWindowID) {
+        guard !isClosing, let window = windows.first(where: { $0.id == id }), window.shelf == nil else { return }
         let gen = generation
         ExposeAX.setMinimized(window.info, true) { [weak self] ok in
             guard let self, self.generation == gen else { return }
@@ -716,11 +776,13 @@ final class ExposeController {
             state.appName = NSRunningApplication(processIdentifier: next)?.localizedName ?? "App"
             state.query = ""
             state.selectedID = nil
+            state.hoveredID = nil
+            state.selectionIsDeliberate = false
             state.preview = nil
             state.phase = .shown
             rebuild(animated: false)
         }
-        prefetchThumbnails(maxAge: 1.0)
+        prefetchThumbnails()
     }
 
     /// Arrow keys: nearest tile in that direction, across displays (global coordinates).
@@ -731,6 +793,7 @@ final class ExposeController {
             all += (display.tiles + display.shelf).map { ($0.id, $0.slot.offsetBy(dx: o.x, dy: o.y)) }
         }
         guard !all.isEmpty else { return }
+        keyboardChoseSelection()
         guard let current = all.first(where: { $0.0 == state.selectedID }) else {
             state.selectedID = all[0].0
             return
@@ -749,6 +812,65 @@ final class ExposeController {
             state.selectedID = best.0
             if state.preview != nil { state.preview = nil; togglePreview() }
         }
+    }
+
+    /// Tab / ⇧Tab outside App Exposé: next tile in reading order (display, row, left to right), wrapping.
+    func cycleSelection(_ delta: Int) {
+        var ordered: [CGWindowID] = []
+        let screens = NSScreen.screens.compactMap(\.displayUUID)
+        let uuids = state.displays.keys.sorted { (screens.firstIndex(of: $0) ?? .max) < (screens.firstIndex(of: $1) ?? .max) }
+        for uuid in uuids {
+            guard let display = state.displays[uuid] else { continue }
+            ordered += Self.readingOrder(display.tiles) + Self.readingOrder(display.shelf)
+        }
+        guard !ordered.isEmpty else { return }
+        keyboardChoseSelection()
+        let index = state.selectedID.flatMap { ordered.firstIndex(of: $0) }
+        let next = index.map { (($0 + delta) % ordered.count + ordered.count) % ordered.count } ?? (delta >= 0 ? 0 : ordered.count - 1)
+        state.selectedID = ordered[next]
+        if state.preview != nil { state.preview = nil; togglePreview() }
+    }
+
+    /// Rows (tiles whose vertical centres fall inside the first tile's span), each left to right.
+    static func readingOrder(_ tiles: [ExposeTileModel]) -> [CGWindowID] {
+        var rest = tiles.sorted { $0.slot.minY < $1.slot.minY }
+        var out: [CGWindowID] = []
+        while let first = rest.first {
+            let row = rest.filter { $0.slot.midY <= first.slot.maxY }
+            rest.removeAll { t in row.contains { $0.id == t.id } }
+            out += row.sorted { $0.slot.minX < $1.slot.minX }.map(\.id)
+        }
+        return out
+    }
+
+    // MARK: - Pointer
+
+    /// Where the pointer was when the keyboard last moved the selection (or Exposé opened). Hover
+    /// only takes the selection back once the pointer has really moved: tiles re-laid out under a
+    /// still pointer (typing a filter) must not steal what the arrows chose.
+    private var pointerAnchor: CGPoint?
+
+    private func keyboardChoseSelection() {
+        state.selectionIsDeliberate = true
+        pointerAnchor = NSEvent.mouseLocation
+    }
+
+    /// Continuous hover over a tile (nil = the pointer left `id`). Hovering selects, like the
+    /// window switcher and Mission Control: one highlighted tile, whatever moved it.
+    func hover(_ id: CGWindowID, inside: Bool) {
+        guard !inside else {
+            if state.hoveredID != id { state.hoveredID = id }
+            guard state.phase == .shown, !isClosing, drag.id == nil, state.preview == nil else { return }
+            if let anchor = pointerAnchor {
+                let p = NSEvent.mouseLocation
+                guard hypot(p.x - anchor.x, p.y - anchor.y) > 4 else { return }
+                pointerAnchor = nil
+            }
+            if state.selectedID != id { state.selectedID = id }
+            if !state.selectionIsDeliberate { state.selectionIsDeliberate = true }
+            return
+        }
+        if state.hoveredID == id { state.hoveredID = nil }
     }
 
     func setQuery(_ query: String) {
@@ -770,16 +892,36 @@ final class ExposeController {
 
     // MARK: - Drag to a Space chip
 
+    /// The Space chip under a point given in the source panel's coordinates, on any display: a
+    /// drag keeps reporting to the panel it started on even when the pointer is over another one.
+    private func chipHit(at location: CGPoint, from uuid: String) -> (chip: ExposeChipModel, uuid: String)? {
+        guard let source = state.displays[uuid] else { return nil }
+        let global = CGPoint(x: location.x + source.quartzOrigin.x, y: location.y + source.quartzOrigin.y)
+        for (key, display) in state.displays {
+            let local = CGPoint(x: global.x - display.quartzOrigin.x, y: global.y - display.quartzOrigin.y)
+            guard CGRect(origin: .zero, size: display.size).contains(local) else { continue }
+            if let chip = display.chips.first(where: { $0.rect.insetBy(dx: -6, dy: -10).contains(local) }) {
+                return (chip, key)
+            }
+        }
+        return nil
+    }
+
     func dragChanged(_ id: CGWindowID, uuid: String, location: CGPoint) {
+        let origin = state.displays[uuid]?.quartzOrigin ?? .zero
+        let global = CGPoint(x: location.x + origin.x, y: location.y + origin.y)
         if drag.id != id {
             withAnimation(spring(0.25)) {
                 drag.id = id
+                drag.sourceUUID = uuid
                 drag.location = location
+                drag.global = global
             }
         } else {
             drag.location = location
+            drag.global = global
         }
-        let target = state.displays[uuid]?.chips.first { $0.rect.insetBy(dx: -6, dy: -10).contains(location) }?.id
+        let target = chipHit(at: location, from: uuid)?.chip.id
         if state.dropTarget != target {
             withAnimation(spring(0.2)) { state.dropTarget = target }
         }
@@ -787,16 +929,16 @@ final class ExposeController {
 
     func dragEnded(_ id: CGWindowID, uuid: String, location: CGPoint) {
         state.dropTarget = nil
-        guard let display = state.displays[uuid],
-              let chip = display.chips.first(where: { $0.rect.insetBy(dx: -6, dy: -10).contains(location) }),
+        guard let (chip, chipUUID) = chipHit(at: location, from: uuid),
+              let source = state.displays[uuid], let target = state.displays[chipUUID],
               let (tile, _) = tile(id), !tile.isShelf,
               let window = windows.first(where: { $0.id == id })
         else {
-            withAnimation(spring(0.3)) { drag.id = nil }
+            withAnimation(spring(0.3)) { drag.id = nil; drag.sourceUUID = nil }
             return
         }
         if window.space?.id == chip.id {
-            withAnimation(spring(0.3)) { drag.id = nil }
+            withAnimation(spring(0.3)) { drag.id = nil; drag.sourceUUID = nil }
             return
         }
         // Hand the dragged position over to `leaving` in the same transaction, then fly into the chip.
@@ -805,12 +947,16 @@ final class ExposeController {
         withTransaction(transaction) {
             state.leaving[id] = ExposeDragState.draggedRect(for: tile.slot, at: location)
             drag.id = nil
+            drag.sourceUUID = nil
         }
-        let target = CGRect(x: chip.rect.midX - 28, y: chip.rect.midY - 16, width: 56, height: 32)
+        // The chip in the source panel's coordinates: on another display the tile flies off this
+        // screen's edge towards it.
+        let dx = target.quartzOrigin.x - source.quartzOrigin.x, dy = target.quartzOrigin.y - source.quartzOrigin.y
+        let landing = CGRect(x: chip.rect.midX + dx - 28, y: chip.rect.midY + dy - 16, width: 56, height: 32)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             withAnimation(self.spring(0.32)) {
-                self.state.leaving[id] = target
+                self.state.leaving[id] = landing
                 self.state.moving.insert(id)
             }
         }
@@ -824,7 +970,7 @@ final class ExposeController {
                     self.state.leaving[id] = nil
                     self.state.moving.remove(id)
                 }
-                self.showError(error, on: uuid)
+                self.showError(error, on: chipUUID)
                 return
             }
             HotkeyLog.write("expose move ok wid=\(id)")
@@ -889,9 +1035,9 @@ final class ExposeController {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) {
             switch event.keyCode {
-            // ⌘W closes the overlay, never the person's window: an accidental click on a tile
-            // plus ⌘W was closing a real document behind the overlay.
-            case 13: close(animated: true)
+            // ⌘W / ⌘M act on the selected window only once the person chose it (arrows, Tab,
+            // pointer); on the suggestion Exposé opens with they beep instead.
+            case 13: closeSelectedWindow()            // ⌘W
             case 46: minimizeSelectedWindow()         // ⌘M
             case 12: close(animated: true)            // ⌘Q closes Exposé, never quits apps
             default: break
@@ -909,7 +1055,7 @@ final class ExposeController {
             if case .application = state.mode {
                 cycleApp(flags.contains(.shift) ? -1 : 1)
             } else {
-                moveSelection(dx: flags.contains(.shift) ? -1 : 1, dy: 0)
+                cycleSelection(flags.contains(.shift) ? -1 : 1)
             }
         case 123: moveSelection(dx: -1, dy: 0)
         case 124: moveSelection(dx: 1, dy: 0)

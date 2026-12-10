@@ -16,12 +16,32 @@ enum SingleInstance {
     }
 
     /// Command-line modes allowed to run beside the app: short-lived tools and the watchdog.
+    /// Every flag here must be handled in `main.swift` and exit; a listed flag that nothing
+    /// handles would start a full second app.
     static func isCompanionMode(_ arguments: [String]) -> Bool {
         let companions = [
             "--doctor", "--selftest", "--windows-selftest", "--environments-selftest",
-            "--expose-selftest", "--native-takeover-watchdog", "--verify",
+            "--expose-selftest", "--takeover-selftest", "--switcher-selftest", "--appearance-snapshots",
+            "--mission-control-selftest", "--mission-control-snapshots",
+            "--native-takeover-watchdog",
         ]
         return arguments.contains { companions.contains($0) }
+    }
+
+    // MARK: - Second launch
+
+    private static let showSettingsNotification = Notification.Name("app.altspace.AltSpace.showSettings")
+
+    /// Asks the running instance (same user) to show its Settings window.
+    static func notifyRunningInstance() {
+        DistributedNotificationCenter.default().postNotificationName(
+            showSettingsNotification, object: String(getuid()), userInfo: nil, deliverImmediately: true)
+    }
+
+    /// Installed by the running app: a refused second launch brings Settings forward.
+    static func observeSecondLaunch(_ handler: @escaping () -> Void) -> NSObjectProtocol {
+        DistributedNotificationCenter.default().addObserver(
+            forName: showSettingsNotification, object: String(getuid()), queue: .main) { _ in handler() }
     }
 
     /// True when this process owns the machine. Called once, first thing in `main`.
@@ -62,11 +82,14 @@ enum SingleInstance {
     /// harness removed it and started a second copy.
     static func otherInstance() -> pid_t? {
         let mine = ProcessInfo.processInfo.processIdentifier
+        let myUID = getuid()
         let myName = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
             .lastPathComponent
         guard !myName.isEmpty else { return nil }
 
         for pid in allPIDs() where pid != mine {
+            // Another user's AltSpace (fast user switching) owns *their* session, not ours.
+            guard owner(of: pid) == myUID else { continue }
             guard let path = executablePath(of: pid) else { continue }
             guard (path as NSString).lastPathComponent == myName else { continue }
             // The watchdog is spawned by us and must be able to start; it never takes the lock.
@@ -83,6 +106,13 @@ enum SingleInstance {
         let bytes = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, Int32(estimated * MemoryLayout<pid_t>.size))
         guard bytes > 0 else { return [] }
         return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.size).filter { $0 > 0 }
+    }
+
+    private static func owner(of pid: pid_t) -> uid_t? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info.pbi_uid
     }
 
     private static func executablePath(of pid: pid_t) -> String? {
@@ -109,9 +139,11 @@ enum SingleInstance {
             defer { index = end + 1 }
             return String(decoding: bytes[index..<end], as: UTF8.self)
         }
-        _ = nextString()   // executable path
+        let argc = bytes.withUnsafeBytes { Int($0.load(as: Int32.self)) }
+        _ = nextString()   // executable path, then NUL padding up to argv[0]
+        while index < bytes.count && bytes[index] == 0 { index += 1 }
         var arguments: [String] = []
-        while let value = nextString(), !value.isEmpty { arguments.append(value) }
+        while arguments.count < argc, let value = nextString() { arguments.append(value) }
         return arguments
     }
 }

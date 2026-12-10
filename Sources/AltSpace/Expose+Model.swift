@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import ApplicationServices
@@ -276,93 +277,17 @@ private func ExposeAXGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutable
 
 // MARK: - Thumbnails
 
-/// One tile's picture. Observable on its own so an arriving capture redraws one tile only.
-@Observable
-final class ExposeThumb {
-    var image: CGImage?
-    init(image: CGImage? = nil) { self.image = image }
-}
+/// Tiles read `Thumbnails.shared` (one cache for every surface: only real pictures of windows that
+/// were on screen, nil otherwise → ghost tile). This is only the Space-bar preview's full-size
+/// picture, captured while the window is on screen; a window on a hidden Space would come back as
+/// a black slab, so it gets nil and the preview keeps the cached picture or the ghost.
+enum ExposeCapture {
+    private static let queue = DispatchQueue(label: "app.altspace.expose.preview", qos: .userInitiated)
 
-/// Exposé's own capture cache: captures and downscales on a background queue (never on main),
-/// keeps the last picture across opens so a warm open shows real content on the first frame.
-final class ExposeThumbnails {
-    static let shared = ExposeThumbnails()
-
-    private var boxes: [CGWindowID: ExposeThumb] = [:]
-    private var capturedAt: [CGWindowID: Date] = [:]
-    private var inFlight: Set<CGWindowID> = []
-    private let queue = DispatchQueue(label: "app.altspace.expose.thumbs", qos: .userInitiated)
-    private let maxPixels: CGFloat = 960
-
-    private init() {}
-
-    /// Main thread. Seeds from the app-wide cache when we have nothing yet.
-    func box(for id: CGWindowID) -> ExposeThumb {
-        if let box = boxes[id] { return box }
-        let box = ExposeThumb(image: Thumbnails.shared.image(for: id))
-        boxes[id] = box
-        return box
-    }
-
-    /// Captures `ids` (in order: put the on-screen ones first) unless captured in the last
-    /// `maxAge` seconds. Each image is delivered on main as soon as it is ready.
-    func refresh(_ ids: [CGWindowID], maxAge: TimeInterval = 1.0) {
-        let now = Date()
-        let wanted = ids.filter { id in
-            !inFlight.contains(id) && (capturedAt[id].map { now.timeIntervalSince($0) > maxAge } ?? true)
-        }
-        guard !wanted.isEmpty else { return }
-        wanted.forEach { inFlight.insert($0) }
-        let limit = maxPixels
-        queue.async { [weak self] in
-            for id in wanted {
-                let image = CGS.shared.captureLegacy(windowID: id).flatMap { Self.downscale($0, maxPixels: limit) }
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.inFlight.remove(id)
-                    self.capturedAt[id] = Date()
-                    guard let image else { return }
-                    let box = self.box(for: id)
-                    let first = box.image == nil
-                    if first {
-                        withAnimation(AppearanceStore.shared.motion.ease(0.18)) { box.image = image }
-                    } else {
-                        box.image = image
-                    }
-                }
-            }
-        }
-    }
-
-    /// Full-resolution capture for the Space-bar preview. Off main; result on main.
-    func captureFull(_ id: CGWindowID, completion: @escaping (CGImage?) -> Void) {
+    static func full(_ id: CGWindowID, completion: @escaping (CGImage?) -> Void) {
         queue.async {
-            let image = CGS.shared.captureLegacy(windowID: id)
+            let image = Thumbnails.onScreenWindowIDs().contains(id) ? CGS.shared.captureLegacy(windowID: id) : nil
             DispatchQueue.main.async { completion(image) }
         }
-    }
-
-    /// Drop pictures of windows that no longer exist.
-    func prune(keeping ids: Set<CGWindowID>) {
-        for id in boxes.keys where !ids.contains(id) && !inFlight.contains(id) {
-            boxes[id] = nil
-            capturedAt[id] = nil
-        }
-    }
-
-    private static func downscale(_ image: CGImage, maxPixels: CGFloat) -> CGImage? {
-        let w = CGFloat(image.width), h = CGFloat(image.height)
-        guard w > 2, h > 2 else { return nil }
-        let scale = min(1, maxPixels / max(w, h))
-        if scale >= 0.999 { return image }
-        let size = CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
-        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
-                                      bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return image }
-        context.interpolationQuality = .medium
-        context.draw(image, in: CGRect(origin: .zero, size: size))
-        return context.makeImage() ?? image
     }
 }

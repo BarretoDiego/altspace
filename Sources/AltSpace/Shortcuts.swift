@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import CoreGraphics
@@ -83,6 +84,9 @@ final class ShortcutStore: ObservableObject {
         var list: [Shortcut] = [
             .init(id: "switcher", title: "Window switcher", group: "Windows",
                   keyCode: 48, carbonFlags: UInt32(optionKey), requiresTap: true, enabled: true),
+            // ⌥⇧Tab is the conventional reverse of ⌥Tab (AltTab, Windows); it opens on the last window.
+            .init(id: "switcherReverse", title: "Window switcher, backwards (⌥⇧Tab)", group: "Windows",
+                  keyCode: 48, carbonFlags: UInt32(optionKey) | UInt32(shiftKey), requiresTap: true, enabled: true),
             // ⌘Tab replaces the system app switcher with ours (AltTab's whole point).
             .init(id: "switcherCommand", title: "App switcher (replaces ⌘Tab)", group: "Windows",
                   keyCode: 48, carbonFlags: UInt32(cmdKey), requiresTap: true, enabled: true),
@@ -90,12 +94,20 @@ final class ShortcutStore: ObservableObject {
                   keyCode: 48, carbonFlags: UInt32(cmdKey) | UInt32(shiftKey), requiresTap: true, enabled: true),
             .init(id: "switcherSameApp", title: "Windows of the front app (⌥`)", group: "Windows",
                   keyCode: 50, carbonFlags: UInt32(optionKey), requiresTap: true, enabled: true),
+            // ⌃Tab is "next tab" in every browser and IDE; off by default (⌃↑ and ⌃⌥Tab cover it).
             .init(id: "overviewControl", title: "Spaces overview (⌃Tab)", group: "Spaces",
-                  keyCode: 48, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
+                  keyCode: 48, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: false),
             .init(id: "overview", title: "Spaces overview", group: "Spaces",
-                  keyCode: 48, carbonFlags: UInt32(optionKey) | UInt32(shiftKey), requiresTap: true, enabled: true),
+                  keyCode: 48, carbonFlags: ctrlOpt, requiresTap: true, enabled: true),
+            // ⌃Space is the system's input-source switch; ⌃⌥Space is free.
             .init(id: "quickSwitch", title: "Quick switch by name", group: "Spaces",
-                  keyCode: 49, carbonFlags: UInt32(controlKey), requiresTap: true, enabled: true),
+                  keyCode: 49, carbonFlags: ctrlOpt, requiresTap: true, enabled: true),
+            .init(id: "launchpad", title: "Launchpad", group: "Apps",
+                  keyCode: 37, carbonFlags: UInt32(controlKey) | UInt32(optionKey),
+                  requiresTap: false, enabled: true),
+            .init(id: "missionControlSurface", title: "Spaces and windows (Mission Control)", group: "Mission Control",
+                  keyCode: 46, carbonFlags: UInt32(controlKey) | UInt32(optionKey),
+                  requiresTap: false, enabled: true),
             .init(id: "overviewO", title: "Spaces overview (no tap)", group: "Spaces",
                   keyCode: 31, carbonFlags: ctrlOpt, requiresTap: false, enabled: true),
             .init(id: "findWindow", title: "Find any window", group: "Windows",
@@ -245,6 +257,16 @@ final class ShortcutStore: ObservableObject {
                 merged[index].keyCode = item.keyCode
                 merged[index].carbonFlags = item.carbonFlags
                 merged[index].enabled = item.enabled
+            }
+        }
+        // A shortcut added after the file was written (⌥⇧Tab reverse) must not take a combination
+        // the person's saved table still gives to something else: theirs wins, ours starts off.
+        let savedIDs = Set(saved.map(\.id))
+        for index in merged.indices where !savedIDs.contains(merged[index].id) && merged[index].enabled {
+            let item = merged[index]
+            if merged.contains(where: { savedIDs.contains($0.id) && $0.enabled
+                                        && $0.keyCode == item.keyCode && $0.carbonFlags == item.carbonFlags }) {
+                merged[index].enabled = false
             }
         }
         items = merged

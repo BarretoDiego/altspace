@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import CoreGraphics
 import Foundation
 
@@ -132,6 +133,10 @@ extension SnapGeometry {
                       "\(tag) maximizeHeight \(mh)")
                 let larger = f(.larger), smaller = f(.smaller)
                 check(larger.width > current.width && larger.height > current.height, "\(tag) larger \(larger)")
+                // Rectangle parity (WN-21): the size step is the total change, half on each side.
+                check(near(larger.width, current.width + 30) && near(larger.height, current.height + 30)
+                      && near(larger.midX, current.midX, 1) && near(smaller.width, current.width - 30),
+                      "\(tag) size step is total \(larger) \(smaller)")
                 check(smaller.width < current.width && smaller.height < current.height, "\(tag) smaller \(smaller)")
                 check(near(smaller.midX, current.midX, 1) && near(smaller.midY, current.midY, 1), "\(tag) smaller stays centered")
                 let c = f(.center)
@@ -139,9 +144,10 @@ extension SnapGeometry {
 
                 // Move to edge keeps size.
                 let ml = f(.moveLeft), mr = f(.moveRight), mu = f(.moveUp), md = f(.moveDown)
-                check(ml.size == current.size && near(ml.minX, inner.minX) && near(ml.minY, current.minY), "\(tag) moveLeft \(ml)")
-                check(mr.size == current.size && near(mr.maxX, inner.maxX), "\(tag) moveRight \(mr)")
-                check(mu.size == current.size && near(mu.minY, inner.minY) && near(mu.minX, current.minX), "\(tag) moveUp \(mu)")
+                // Rectangle parity (WN-21): the window is centred on the other axis.
+                check(ml.size == current.size && near(ml.minX, inner.minX) && near(ml.midY, inner.midY, 1), "\(tag) moveLeft \(ml)")
+                check(mr.size == current.size && near(mr.maxX, inner.maxX) && near(mr.midY, inner.midY, 1), "\(tag) moveRight \(mr)")
+                check(mu.size == current.size && near(mu.minY, inner.minY) && near(mu.midX, inner.midX, 1), "\(tag) moveUp \(mu)")
                 check(md.size == current.size && near(md.maxY, inner.maxY), "\(tag) moveDown \(md)")
 
                 // Cycling halves: 1/2 → 2/3 → 1/3.
@@ -152,6 +158,23 @@ extension SnapGeometry {
                 cycle.cycle = 2
                 let r13 = f(.rightHalf, cycle)
                 check(near(r13.maxX, inner.maxX) && r13.width < l.width, "\(tag) right 1/3 \(r13)")
+
+                // Eighths (WN-23): eight tiles, no overlap, one inner gap between neighbours.
+                let eight = SnapAction.eighthsOrder.map { f($0) }
+                var eightOverlap = false
+                for i in 0..<eight.count { for j in (i + 1)..<eight.count {
+                    let x = eight[i].intersection(eight[j])
+                    if !x.isNull, x.width > 0.5, x.height > 0.5 { eightOverlap = true }
+                } }
+                check(eight.count == 8 && !eightOverlap, "\(tag) eighths overlap")
+
+                // WN-01: a drawn preset is top-left based, like the screen (y down), and keeps gaps.
+                let topShare = frame(unit: CGRect(x: 0, y: 0, width: 1, height: 0.6), in: visible)
+                check(near(topShare.minY, visible.minY) && near(topShare.height, visible.height * 0.6),
+                      "\(tag) asymmetric preset \(topShare)")
+                let tiled = frame(unit: CGRect(x: 0, y: 0, width: 1, height: 0.6), in: visible, gaps: gaps)
+                check(near(tiled.minY, inner.minY) && near(tiled.minX, inner.minX) && tiled.maxY < visible.midY + visible.height * 0.11,
+                      "\(tag) asymmetric preset with gaps \(tiled)")
 
                 // A window bigger than the screen still fits after center/move.
                 let huge = CGRect(x: visible.minX - 50, y: visible.minY - 50, width: visible.width + 400, height: visible.height + 400)
@@ -172,7 +195,15 @@ extension SnapGeometry {
             let back = frame(mapping: there, from: b, to: a)
             check(approximatelyEqual(back, window, tolerance: 3), "display round trip \(nameA)↔\(nameB) \(back) vs \(window)")
         }
-        check(adjacentIndex(from: 0, count: 3, forward: false) == 2 && adjacentIndex(from: 2, count: 3, forward: true) == 0,
+        // WN-21: Next display centres a window Snap did not place, keeping its size.
+        for (i, (nameA, _, a)) in selfTestScreens.enumerated() {
+            let (_, _, b) = selfTestScreens[(i + 1) % selfTestScreens.count]
+            let window = CGRect(x: a.minX + 40, y: a.minY + 30, width: 700, height: 500)
+            let there = frame(centering: window, on: b)
+            check(there.size == window.size && near(there.midX, b.midX, 1) && near(there.midY, b.midY, 1),
+                  "next display centres \(nameA) \(there)")
+        }
+                check(adjacentIndex(from: 0, count: 3, forward: false) == 2 && adjacentIndex(from: 2, count: 3, forward: true) == 0,
               "adjacentIndex wraps")
 
         // Fixed-size / minimum-size fitting anchors to the tile's side and stays on screen.
@@ -204,9 +235,76 @@ extension SnapGeometry {
               && act(.compound(.thirds), 2500, 1439) == .lastThird, "thirds compound")
         check(act(.compound(.thirds), 1280, 1439, prior: .firstThird) == .firstTwoThirds
               && act(.compound(.thirds), 1280, 1439, prior: .lastThird) == .lastTwoThirds, "thirds widen toward center")
-        check(act(.compound(.sideHalfWithCornerQuarters), 0, 50) == .topLeft
-              && act(.compound(.sideHalfWithCornerQuarters), 0, 700) == .leftHalf
-              && act(.compound(.rightHalfWithCornerQuarters), 2559, 1400) == .bottomRight, "side compound")
+        // WN-13: Rectangle's −2/−3 give the top/bottom half near the corners; the quarters
+        // variant is AltSpace's own compound.
+        check(act(.compound(.leftTopBottomHalf), 0, 50) == .topHalf
+              && act(.compound(.leftTopBottomHalf), 0, 700) == .leftHalf
+              && act(.compound(.rightTopBottomHalf), 2559, 1400) == .bottomHalf, "side compound (Rectangle −2/−3)")
+        check(act(.compound(.leftHalfCornerQuarters), 0, 50) == .topLeft
+              && act(.compound(.rightHalfCornerQuarters), 2559, 1400) == .bottomRight
+              && act(.compound(.leftHalfCornerQuarters), 0, 700) == .leftHalf, "side compound with quarters")
+        check(SnapCompound.allCases.filter(\.isRectangleCompound).map(\.rawValue).sorted() == Array(-12 ... -2),
+              "Rectangle compounds −2…−12")
+        // WN-14: sixths and eighths reached by entering from a corner and sliding along the edge.
+        check(act(.compound(.bottomSixths), 100, 1439) == .firstThird
+              && act(.compound(.bottomSixths), 100, 1439, prior: .bottomLeft) == .bottomLeftSixth
+              && act(.compound(.bottomSixths), 1280, 1439, prior: .bottomLeftSixth) == .bottomCenterSixth
+              && act(.compound(.bottomSixths), 2500, 1439, prior: .bottomCenterSixth) == .bottomRightSixth,
+              "bottom sixths incl. centre")
+        check(act(.compound(.topSixths), 1280, 0) == .maximize
+              && act(.compound(.topSixths), 100, 0, prior: .topLeft) == .topLeftSixth
+              && act(.compound(.topSixths), 1280, 0, prior: .topLeftSixth) == .topCenterSixth
+              && act(.compound(.topSixths), 2500, 0, prior: .topCenterSixth) == .topRightSixth, "top sixths incl. centre")
+        check(act(.compound(.topEighths), 100, 0, prior: .topLeft) == .topLeftEighth
+              && act(.compound(.topEighths), 900, 0, prior: .topLeftEighth) == .topCenterLeftEighth
+              && act(.compound(.topEighths), 1500, 0, prior: .topCenterLeftEighth) == .topCenterRightEighth
+              && act(.compound(.topEighths), 2500, 0, prior: .topCenterRightEighth) == .topRightEighth
+              && act(.compound(.topEighths), 1280, 0) == .maximize, "top eighths")
+        check(act(.compound(.bottomEighths), 100, 1439, prior: .bottomLeft) == .bottomLeftEighth
+              && act(.compound(.bottomEighths), 2500, 1439, prior: .bottomCenterRightEighth) == .bottomRightEighth,
+              "bottom eighths")
+
+        // WN-19: where another display continues past an edge, that part is not a snap edge.
+        let wide = CGRect(x: 0, y: 0, width: 3440, height: 1440)
+        let side = CGRect(x: 3440, y: 206, width: 1920, height: 1080)
+        func sharedEdge(_ p: CGPoint, _ f: CGRect) -> SnapEdge? {
+            SnapAreaGeometry.edge(at: p, screenFrame: f, margin: 5, corner: 20, screens: [wide, side])
+        }
+        check(sharedEdge(CGPoint(x: 3439, y: 700), wide) == nil, "shared edge (wide→side) is not a snap area")
+        check(sharedEdge(CGPoint(x: 3439, y: 100), wide) == .right, "unshared part of the same edge still snaps")
+        check(sharedEdge(CGPoint(x: 3440, y: 700), side) == nil, "shared edge (side→wide) is not a snap area")
+        check(sharedEdge(CGPoint(x: 5359, y: 700), side) == .right, "outer edge of the side display snaps")
+
+        // WN-26: hysteresis keeps the area shown while the pointer rests on a boundary.
+        func edgeAfter(_ previous: SnapEdge?, _ x: CGFloat, _ y: CGFloat) -> SnapEdge? {
+            SnapAreaGeometry.edge(at: CGPoint(x: screen.minX + x, y: screen.minY + y), screenFrame: screen,
+                                  margin: 5, corner: 20, previous: previous)
+        }
+        check(edgeAfter(nil, 1, 24) == .left && edgeAfter(.topLeft, 1, 24) == .topLeft
+              && edgeAfter(.topLeft, 1, 30) == .left, "corner → edge hysteresis")
+        check(edgeAfter(nil, 1, 17) == .topLeft && edgeAfter(.left, 1, 17) == .left
+              && edgeAfter(.left, 1, 10) == .topLeft, "edge → corner hysteresis")
+        let thirdZones = SnapAreaGeometry.zones(for: .thirds, visible: screen, current: .zero, gaps: .none, options: .default)
+        let boundary = thirdZones[0].rect.maxX
+        check(SnapAreaGeometry.zoneIndex(at: CGPoint(x: boundary + 3, y: screen.midY), in: thirdZones, previous: 0) == 0
+              && SnapAreaGeometry.zoneIndex(at: CGPoint(x: boundary + 3, y: screen.midY), in: thirdZones, previous: nil) == 1
+              && SnapAreaGeometry.zoneIndex(at: CGPoint(x: boundary + 9, y: screen.midY), in: thirdZones, previous: 0) == 1,
+              "zone hysteresis")
+
+        // Modifier layers: none = edges, ⌥ thirds, ⌃ sixths, ⌥⌃ eighths, with gaps.
+        check(SnapZoneLayer.layer(option: false, control: false) == .edges
+              && SnapZoneLayer.layer(option: true, control: false) == .thirds
+              && SnapZoneLayer.layer(option: false, control: true) == .sixths
+              && SnapZoneLayer.layer(option: true, control: true) == .eighths, "zone layers")
+        let gapped = SnapGaps(inner: 10, top: 0, left: 0, bottom: 0, right: 0)
+        let eighthZones = SnapAreaGeometry.zones(for: .eighths, visible: screen, current: .zero, gaps: gapped, options: .default)
+        check(eighthZones.count == 8 && near(eighthZones[1].rect.minX - eighthZones[0].rect.maxX, 10),
+              "eighth zones with gaps \(eighthZones.map(\.rect))")
+        check(SnapAreaGeometry.zoneIndex(at: CGPoint(x: eighthZones[0].rect.maxX + 4, y: eighthZones[0].rect.midY),
+                                         in: eighthZones, previous: nil) != nil, "a point in a gap still picks a zone")
+        let portraitSixths = SnapZoneLayer.sixths.actions.map { $0.displayTitle(portrait: true) }
+        check(Set(portraitSixths).count == 6 && SnapAction.topCenterSixth.displayTitle(portrait: false) == "Top Center Sixth",
+              "portrait titles \(portraitSixths)")
         check(act(.compound(.fourths), 700, 1439) == .secondFourth, "fourths compound")
         check(act(.act(.almostMaximize), 1, 1) == .almostMaximize && act(.none, 1, 1) == nil, "plain choices")
 
@@ -221,6 +319,7 @@ extension SnapGeometry {
             "smaller": [String: Any](),
             "toggleTodo": ["keyCode": 11, "modifierFlags": 786432],
             "subsequentExecutionMode": 1,
+            "topLeftEighth": ["keyCode": 18, "modifierFlags": 1835008],
             "gapSize": 8,
             "almostMaximizeWidth": 0.8,
             "landscapeSnapAreas": "[2,{\"action\":2},5,{\"compound\":-3},6,{\"action\":13},4,{\"compound\":-2},7,{\"action\":29},3,{\"action\":16},1,{\"action\":15},8,{\"action\":14}]",
@@ -241,7 +340,35 @@ extension SnapGeometry {
         check(settings.repeatMode == .adjacentDisplay && settings.gaps.inner == 8 && settings.almostMaximizeWidth == 0.8,
               "import settings")
         check(settings.choice(for: .bottom, portrait: false) == .act(.almostMaximize)
-              && settings.choice(for: .right, portrait: false) == .compound(.rightHalfWithCornerQuarters), "import snap areas")
+              && settings.choice(for: .right, portrait: false) == .compound(.rightTopBottomHalf)
+              && settings.choice(for: .left, portrait: false) == .compound(.leftTopBottomHalf), "import snap areas")
+        check(sc(.topLeftEighth)?.display == "⌃⌥⌘1" && !report.unsupported.contains { $0.hasPrefix("topLeftEighth") },
+              "import eighth shortcut")
+
+        // WN-14: eighths compounds/actions import; anything without a counterpart is reported.
+        var areaSettings = SnapSettingsData()
+        var areaShortcuts = SnapShortcutStore.defaults
+        let areaReport = SnapRectangleImport.parse([
+            "landscapeSnapAreas": "[2,{\"compound\":-11},7,{\"compound\":-12},1,{\"action\":58},3,{\"action\":45},8,{\"compound\":-99}]",
+            "subsequentExecutionMode": 3,
+        ], into: &areaSettings, shortcuts: &areaShortcuts)
+        check(areaSettings.choice(for: .top, portrait: false) == .compound(.topEighths)
+              && areaSettings.choice(for: .bottom, portrait: false) == .compound(.bottomEighths)
+              && areaSettings.choice(for: .topLeft, portrait: false) == .act(.topLeftEighth), "import eighths areas")
+        check(areaReport.unsupported.contains { $0.contains("action 45") }
+              && areaReport.unsupported.contains { $0.contains("compound -99") }, "import reports dropped areas \(areaReport.unsupported)")
+        check(areaSettings.repeatMode == .adjacentDisplayOrCycle, "import repeat mode 3")
+        var mode5 = SnapSettingsData()
+        let mode5Report = SnapRectangleImport.parse(["subsequentExecutionMode": 5], into: &mode5, shortcuts: &areaShortcuts)
+        check(mode5.repeatMode == .cycleSizes && mode5Report.unsupported.contains { $0.contains("mode 5") },
+              "import reports degraded repeat mode")
+
+        // WN-15: stock Rectangle ⌃⌥ arrows collide with AltSpace's own Space keys; reported, not hidden.
+        let stock = SnapRectangleImport.stockDefaults(recommended: true)
+        let stockItems = stock.map { SnapShortcut(action: $0.key, keyCode: $0.value.0, carbonFlags: $0.value.1, enabled: true) }
+        let collisions = SnapRectangleImport.collisions(in: stockItems, against: ShortcutStore.defaults)
+        check(collisions.contains { $0.action == .leftHalf } && collisions.contains { $0.action == .rightHalf },
+              "import collisions \(collisions.map(\.action))")
         check(settings.ignoredApps == ["com.example.ignored"], "import ignored apps")
 
         // The shipped defaults equal what importing this Mac's Rectangle gives for the same actions.
@@ -249,6 +376,47 @@ extension SnapGeometry {
             let ours = SnapShortcutStore.defaults.first { $0.action == action }
             check(ours?.display == sc(action)?.display, "default \(action) \(ours?.display ?? "-") vs import \(sc(action)?.display ?? "-")")
         }
+
+        // WN-02: Drag's default combinations are not the modifiers of any stock Snap shortcut
+        // (either Rectangle set) or of AltSpace's own table.
+        let dragDefaults = DragShiftSettingsData()
+        var usedModifiers = Set(SnapRectangleImport.stockDefaults(recommended: true).values.map(\.1))
+        usedModifiers.formUnion(SnapRectangleImport.stockDefaults(recommended: false).values.map(\.1))
+        usedModifiers.formUnion(SnapShortcutStore.defaults.map(\.carbonFlags))
+        usedModifiers.formUnion(ShortcutStore.defaults.map(\.carbonFlags))
+        check(!usedModifiers.contains(dragDefaults.move.modifiers) && !usedModifiers.contains(dragDefaults.resize.modifiers)
+              && dragDefaults.move.mouseButton == .none && dragDefaults.resize.mouseButton != .none,
+              "drag defaults free of shortcut modifiers")
+        check(DragShiftModule.wantedKind(flags: dragDefaults.move.cgFlags, ownedLeft: true, ownedRight: false, keyBlocked: false,
+                                         move: dragDefaults.move, resize: dragDefaults.resize) == .resize
+              && DragShiftModule.wantedKind(flags: dragDefaults.move.cgFlags, ownedLeft: false, ownedRight: false, keyBlocked: false,
+                                            move: dragDefaults.move, resize: dragDefaults.resize) == .move,
+              "default drag: keys move, keys + button resize")
+
+        // WN-03/04: a button trigger counts only for a press the tap took with the modifiers held,
+        // and a typed key blocks the gesture until the modifiers change.
+        let clickMove = DragShiftTrigger(enabled: true, modifiers: dragDefaults.move.modifiers, mouseButton: .left)
+        let held = clickMove.cgFlags
+        let noResize = DragShiftTrigger(modifiers: 0)
+        check(DragShiftModule.wantedKind(flags: held, ownedLeft: false, ownedRight: false, keyBlocked: false,
+                                         move: clickMove, resize: noResize) == nil
+              && DragShiftModule.wantedKind(flags: held, ownedLeft: true, ownedRight: false, keyBlocked: false,
+                                            move: clickMove, resize: noResize) == .move
+              && DragShiftModule.wantedKind(flags: held, ownedLeft: true, ownedRight: false, keyBlocked: true,
+                                            move: clickMove, resize: noResize) == nil
+              && DragShiftModule.wantedKind(flags: held, ownedLeft: true, ownedRight: false,
+                                            keyBlocked: false, move: clickMove, resize: DragShiftTrigger(modifiers: 0)) == .move
+              && DragShiftModule.wantedKind(flags: [], ownedLeft: false, ownedRight: false, keyBlocked: false,
+                                            move: dragDefaults.move, resize: dragDefaults.resize) == nil,
+              "drag trigger state")
+
+        // WN-25: when an app refuses the size, the edges not being dragged stay put.
+        let wantedFrame = CGRect(x: 100, y: 100, width: 300, height: 200)
+        check(DragShiftGeometry.origin(for: wantedFrame, actualSize: CGSize(width: 400, height: 250),
+                                       anchor: .init(horizontal: -1, vertical: -1)) == CGPoint(x: 0, y: 50)
+              && DragShiftGeometry.origin(for: wantedFrame, actualSize: CGSize(width: 400, height: 250),
+                                          anchor: .init(horizontal: 1, vertical: 1)) == CGPoint(x: 100, y: 100),
+              "resize anchor read-back")
 
         // Drag module geometry.
         let start = CGRect(x: 100, y: 100, width: 600, height: 400)

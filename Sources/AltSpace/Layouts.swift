@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import CoreGraphics
@@ -26,8 +27,8 @@ struct WindowLayout: Codable, Equatable {
     var entries: [WindowLayoutEntry]
 }
 
-/// Implemented by `WindowMover` when it lands. Keeping the protocol here means `Layouts` and
-/// `AppRules` can move windows across Spaces without depending on a file another agent owns.
+/// Implemented by `WindowMover`. Keeping the protocol here means `Layouts` can move windows
+/// across Spaces without depending on `WindowMover` directly (and tests can pass a fake).
 protocol SpaceMoving {
     /// Returns true when the WindowServer accepted the move.
     @discardableResult
@@ -233,6 +234,9 @@ final class Layouts {
             }
             let live = serverWindows[serverIndex]
             claimedServer.insert(live.id)
+            // These moves are AltSpace's, not the person's: an active environment must not read
+            // them as "the person moved this window" (offer to update, or put it back).
+            if !dryRun { EnvironmentEnforcer.shared.noteOwnWrite(live.id) }
 
             var element: AXUIElement?
             for (index, candidate) in elements.enumerated() where !claimedAX.contains("\(pid):\(index)") {
@@ -268,6 +272,7 @@ final class Layouts {
                 issue(entry, "would move to its Space via \(plan.map { "\($0)" } ?? "nothing (refused)")", expected: true)
                 continue
             }
+            EnvironmentEnforcer.shared.noteOwnWrite(live.id)
             if mover.move(windowID: live.id, to: target.id, displayUUID: target.displayUUID) {
                 report.movedToSpace += 1
             } else {

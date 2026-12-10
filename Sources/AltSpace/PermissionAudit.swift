@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import ApplicationServices
@@ -29,7 +30,9 @@ final class PermissionAudit {
 
     /// The code-signing requirement is what macOS keys a grant to. If it changes on every
     /// build (ad-hoc signing), the user has to grant everything again after each build.
-    static var designatedRequirement: String {
+    /// Read once per process: the signature cannot change under a running binary, and
+    /// `codesign` is a subprocess (health.json used to spawn it every 10 s).
+    static let designatedRequirement: String = {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
         process.arguments = ["-d", "-r-", Bundle.main.bundlePath]
@@ -41,7 +44,7 @@ final class PermissionAudit {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         let text = String(data: data, encoding: .utf8) ?? ""
         return text.replacingOccurrences(of: "\n", with: " ")
-    }
+    }()
 
     /// A certificate-based requirement survives rebuilds; an ad-hoc one is pinned to the cdhash
     /// and therefore resets every TCC grant on the next build.
@@ -80,7 +83,7 @@ final class PermissionAudit {
             }
         }
         return Capability(id: "accessibility", title: "Accessibility",
-                          detail: "Global shortcuts that the system owns (⌥Tab, ⌥⇧Tab, ⌃Space) and, later, moving windows.",
+                          detail: "Global shortcuts that the system owns (⌥Tab, ⌘Tab, ⌥⇧Tab) and, later, moving windows.",
                           level: trusted ? .granted : .missing, proof: proof)
     }
 

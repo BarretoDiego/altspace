@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import SwiftUI
@@ -13,15 +14,19 @@ final class SwitcherPanel: NSPanel {
 
 /// AltTab-grade app and window switching.
 ///
-/// State machine (hold sessions):
-///   idle --begin--> armed (list built, panel built but not on screen, selection on the 2nd tile)
-///   armed --showDelay--> visible
+/// State machine (hold sessions, see `SwitcherHold`):
+///   idle --begin(key press flags)--> armed (list built, panel built but not on screen, selection on
+///                                    the previous window/app, windowless apps skipped)
+///   armed --showDelay, still held--> visible
 ///   armed|visible --advance/arrows/hover--> same state, selection moves (by id, never by index)
 ///   armed|visible --hold modifier up--> commit (a release while armed switches with no panel flash)
 ///   armed|visible --Esc/click outside--> idle, nothing changes
 ///   typing a letter --> searching: releasing the modifier no longer commits; Return does
 ///
-/// Toggle sessions (menu, deep links, App Exposé) skip the hold part: visible at once, Return commits.
+/// Toggle sessions (menu, deep links) skip the hold part: visible at once, Return commits.
+///
+/// Threading: the event tap runs on `EventTapThread`. It decides pass/swallow from `TapState`
+/// (lock-protected, written here on main) and hops to main for everything else.
 final class SwitcherController: NSObject {
     static let shared = SwitcherController()
 
@@ -32,20 +37,34 @@ final class SwitcherController: NSObject {
     private var hosting: NSView?
     private var panelShown = false
     private var showWork: DispatchWorkItem?
-    private var isHold = false
-    private var holdFlags: CGEventFlags = []
-    private var sawHoldDown = false
+    private var hold: SwitcherHold?
     private var releaseTimer: Timer?
     private var beganAt: CFTimeInterval = 0
     private let preview = SwitcherPreview()
     private var thumbsObserver: AnyCancellable?
     private var lastPreviewID: CGWindowID?
-    private var mouseDownSwallowed = false
+    private var hoverGate: SwitcherHoverGate?
+    /// Windows a capture proved fully transparent, as last applied to the list.
+    private var transparentIDs: Set<CGWindowID> = []
 
-    // Event tap
+    // Event tap (runs on EventTapThread)
     private var tap: CFMachPort?
-    private var tapSource: CFRunLoopSource?
-    private var swallowedKeys: Set<CGKeyCode> = []
+    private let tapState = TapState()
+
+    /// What the tap thread needs to decide synchronously. Everything else stays on main.
+    private final class TapState {
+        let lock = NSLock()
+        var active = false
+        /// Panel frame in Quartz coordinates while it is on screen.
+        var panelFrame: CGRect?
+        /// Keys whose keyDown we swallowed, so their keyUp is swallowed too.
+        var swallowed: Set<CGKeyCode> = []
+        var mouseDownSwallowed = false
+        /// Latest pointer location not yet handled on main (moves are coalesced).
+        var pendingMove: CGPoint?
+    }
+
+    private var isHolding: Bool { hold?.isHolding == true }
 
     private override init() {
         super.init()
@@ -73,10 +92,20 @@ final class SwitcherController: NSObject {
 
     // MARK: - Public API
 
-    /// A hold shortcut fired (⌥Tab, ⌘Tab, ⌥`). Opens the switcher on the second tile, or steps it
-    /// if a session of the same trigger is already open. `holdModifiers` is the modifier set to
-    /// wait for; when nil it is read from the keyboard (falling back to the trigger's default).
-    func begin(_ trigger: SwitcherTrigger, reverse: Bool = false, holdModifiers: CGEventFlags? = nil) {
+    /// Thread-safe: true while a session owns the keyboard. The shortcut tap reads it on the tap
+    /// thread to step aside.
+    var ownsKeyboard: Bool { tapState.lock.withLock { tapState.active } }
+
+    /// A hold shortcut fired (⌥Tab, ⌘Tab, ⌥`). Opens the switcher on the previous window/app, or
+    /// steps it if a session of the same trigger is already open.
+    ///
+    /// - Parameters:
+    ///   - holdModifiers: the modifiers to wait for. Pass the flags of the key press itself: by the
+    ///     time main runs this, a fast tap has already released them. nil reads the keyboard.
+    ///   - modifiersDown: true when the caller saw the modifiers down (a key press carried them),
+    ///     so a release already in the past commits at once instead of leaving the panel up.
+    func begin(_ trigger: SwitcherTrigger, reverse: Bool = false, holdModifiers: CGEventFlags? = nil,
+               modifiersDown: Bool = false) {
         if let session {
             if session.trigger == trigger || (trigger == .apps && session.expandedPID != nil) {
                 advance(reverse: reverse)
@@ -84,33 +113,31 @@ final class SwitcherController: NSObject {
             }
             teardown()
         }
-        let current = Self.currentModifiers()
-        var flags = holdModifiers ?? current.subtracting(.maskShift)
-        if flags.isEmpty { flags = trigger.defaultHoldFlags }
+        let current = SwitcherHold.currentModifiers()
+        let wanted = holdModifiers ?? current.subtracting(.maskShift)
         start(trigger, appFilter: nil, hold: true, reverse: reverse)
-        holdFlags = flags
-        sawHoldDown = current.isSuperset(of: flags)
+        let state = SwitcherHold(holdFlags: wanted, fallback: trigger.defaultHoldFlags,
+                                 modifiersDown: modifiersDown, now: beganAt,
+                                 showDelay: SwitcherSettings.showDelay)
+        hold = state
         startReleaseWatch()
+        // The release may already have happened (fast tap): commit now, no panel.
+        checkModifiers(current)
     }
 
-    /// Next (or previous) tile. Wraps around.
+    /// Next (or previous) tile. Wraps around; windowless apps are walked past.
     func advance(reverse: Bool = false) {
         guard let session else { return }
         session.step(reverse ? -1 : 1)
         selectionChanged()
     }
 
-    /// The hold modifier went up. Commits, unless the person started typing a search.
+    /// The hold modifier went up (debug hook). Commits, unless the person started typing a search.
     func modifierReleased() {
-        guard let session, isHold else { return }
-        if session.isSearching {
-            // Search sessions stay open after release; Return commits, Esc closes.
-            isHold = false
-            stopReleaseWatch()
-            showNow()
-            return
-        }
-        commit()
+        guard let session, isHolding else { return }
+        hold = nil
+        stopReleaseWatch()
+        if session.isSearching { showNow() } else { commit() }
     }
 
     /// Close without switching.
@@ -120,7 +147,7 @@ final class SwitcherController: NSObject {
         teardown()
     }
 
-    /// Non-hold open (menu, deep link, App Exposé): visible at once, typing filters, Return commits.
+    /// Non-hold open (menu, deep link): visible at once, typing filters, Return commits.
     /// Calling it again while open closes it.
     func toggle(_ trigger: SwitcherTrigger, appFilter: pid_t? = nil) {
         if isActive { cancel(); return }
@@ -134,15 +161,22 @@ final class SwitcherController: NSObject {
         guard let session, let entry = session.selectedEntry else { cancel(); return }
         let snapshot = session.snapshot
         let elapsed = Int((CACurrentMediaTime() - beganAt) * 1000)
-        HotkeyLog.write("switcher commit \(entry.id) \(entry.appName) after \(elapsed)ms shown=\(panelShown)")
+        HotkeyLog.write("switcher commit \(entry.id) after \(elapsed)ms shown=\(panelShown)")
         teardown()
         DispatchQueue.main.async { Self.activate(entry, snapshot: snapshot) }
     }
 
     // MARK: - Session lifecycle
 
+    /// One surface at a time: the switcher opened under Exposé / the overview / Mission Control /
+    /// Launchpad, and committing left them up. Their own `show` closes an open switcher in turn.
+    private func closeOtherSurfaces() {
+        Panels.shared.closeAllSurfaces(keeping: .switcher)
+    }
+
     private func start(_ trigger: SwitcherTrigger, appFilter: pid_t?, hold: Bool, reverse: Bool) {
         beganAt = CACurrentMediaTime()
+        closeOtherSurfaces()
         installTapIfPossible()
         var snapshot = SwitcherSnapshot.capture()
         let snapshotMs = Int((CACurrentMediaTime() - beganAt) * 1000)
@@ -157,30 +191,58 @@ final class SwitcherController: NSObject {
         session.selectDefault(reverse: reverse)
         let sessionMs = Int((CACurrentMediaTime() - beganAt) * 1000)
         self.session = session
-        isHold = hold
+        self.hold = nil
         panelShown = false
         lastPreviewID = nil
+        hoverGate = nil
+        transparentIDs = session.transparentWindowIDs
         buildPanel(for: session)
         let built = Int((CACurrentMediaTime() - beganAt) * 1000)
         HotkeyLog.write("switcher begin \(trigger.rawValue) hold=\(hold) entries=\(session.entries.count) snapshot=\(snapshotMs)ms session=\(sessionMs)ms built=\(built)ms")
 
+        tapState.lock.withLock {
+            tapState.active = true
+            tapState.panelFrame = nil
+            // A keyUp lost while no session ran (tap disabled) must not survive into this one.
+            tapState.swallowed.removeAll()
+            tapState.mouseDownSwallowed = false
+            tapState.pendingMove = nil
+        }
         enableTap(true)
         requestThumbnails(prioritised: true)
-        SwitcherAX.shared.enrich(pids: Array(Set(snapshot.windows.map(\.pid)))) { [weak self, weak session] info in
-            guard let self, let session, self.session === session else { return }
-            session.applyAX(info)
-            self.listChanged()
-        }
+        enrich(session)
+        // Captures land in batches; coalesce them so the list is rebuilt a few times per open,
+        // not once per batch (the panel jumped while it filled in).
         thumbsObserver = Thumbnails.shared.$revision
-            .receive(on: RunLoop.main)
+            .dropFirst()
+            .throttle(for: .milliseconds(60), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] _ in self?.thumbnailsLanded() }
 
         if hold {
-            let work = DispatchWorkItem { [weak self] in self?.showNow() }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let hold = self.hold, hold.shouldShow(now: CACurrentMediaTime()) else { return }
+                self.showNow()
+            }
             showWork = work
             // The delay counts from the key press, not from when the list was ready.
             let remaining = max(0, SwitcherSettings.showDelay - (CACurrentMediaTime() - beganAt))
             DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+        }
+    }
+
+    /// AX facts (minimized windows, real titles, helper windows). The apps with windows first so
+    /// the common case lands fast; then every other running app, whose windows may all be
+    /// minimized (they looked windowless in ⌘Tab).
+    private func enrich(_ session: SwitcherSession) {
+        let withWindows = Set(session.snapshot.windows.map(\.pid))
+        let others = Set(session.snapshot.regularApps.map(\.processIdentifier)).subtracting(withWindows)
+        for pids in [withWindows, others] where !pids.isEmpty {
+            SwitcherAX.shared.enrich(pids: Array(pids)) { [weak self, weak session] info in
+                guard let self, let session, self.session === session else { return }
+                session.applyAX(info)
+                self.listChanged()
+                self.requestThumbnails(prioritised: false)
+            }
         }
     }
 
@@ -202,11 +264,24 @@ final class SwitcherController: NSObject {
         hosting = nil
         panelShown = false
         session = nil
-        isHold = false
-        holdFlags = []
-        sawHoldDown = false
-        mouseDownSwallowed = false
+        hold = nil
+        hoverGate = nil
+        tapState.lock.withLock {
+            tapState.active = false
+            tapState.panelFrame = nil
+            tapState.pendingMove = nil
+        }
         enableTap(false)
+        // The tap stays on only while a swallowed key is still down. If its keyUp never arrives
+        // (tap disabled meanwhile), stop waiting for it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, !self.isActive else { return }
+            self.tapState.lock.withLock {
+                self.tapState.swallowed.removeAll()
+                self.tapState.mouseDownSwallowed = false
+            }
+            self.enableTap(false)
+        }
     }
 
     // MARK: - Panel
@@ -252,6 +327,18 @@ final class SwitcherController: NSObject {
             panel.setFrame(frame, display: panelShown)
             hosting?.frame = NSRect(origin: .zero, size: size)
         }
+        publishPanelFrame()
+    }
+
+    /// The tap thread hit-tests clicks against this; it cannot ask AppKit.
+    private func publishPanelFrame() {
+        let quartz: CGRect? = {
+            guard panelShown, let panel else { return nil }
+            let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+            let frame = panel.frame
+            return CGRect(x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height)
+        }()
+        tapState.lock.withLock { tapState.panelFrame = quartz }
     }
 
     private func showNow() {
@@ -261,6 +348,8 @@ final class SwitcherController: NSObject {
         panelShown = true
         panel.orderFrontRegardless()
         panel.displayIfNeeded()
+        publishPanelFrame()
+        hoverGate = SwitcherHoverGate(origin: Self.quartzPoint(NSEvent.mouseLocation), shownAt: CACurrentMediaTime())
         let elapsed = Int((CACurrentMediaTime() - beganAt) * 1000)
         HotkeyLog.write("switcher shown after \(elapsed)ms")
         updatePreview()
@@ -297,12 +386,17 @@ final class SwitcherController: NSObject {
         updatePreview()
     }
 
+    /// Throttled. Rebuilds the list only when a capture changed which windows are invisible
+    /// (fully transparent windows drop out); otherwise the tiles update themselves.
     private func thumbnailsLanded() {
-        guard session != nil else { return }
-        // A window that turned out to be fully transparent drops out of the list.
-        let before = session?.entries.count
-        session?.rebuild(keepSelection: true)
-        if session?.entries.count != before { layoutPanel() }
+        guard let session else { return }
+        let transparent = session.transparentWindowIDs
+        if transparent != transparentIDs {
+            transparentIDs = transparent
+            let before = session.entries.count
+            session.rebuild(keepSelection: true)
+            if session.entries.count != before { layoutPanel() }
+        }
         updatePreview()
     }
 
@@ -330,6 +424,8 @@ final class SwitcherController: NSObject {
             preview.hide()
             lastPreviewID = nil
         }
+        // A window on another Space captures as black; its real pixels are not reachable.
+        guard session.snapshot.isOnVisibleSpace(window) else { return }
         preview.captureFullResolution(window.id) { [weak self] id in
             guard let self, self.session?.selectedWindow?.id == id else { return }
             self.updatePreview()
@@ -338,6 +434,10 @@ final class SwitcherController: NSObject {
 
     /// Thumbnails for what is (about to be) on screen, nearest the selection first, in small
     /// batches so the first tiles land before the last ones are captured. Captures run off main.
+    ///
+    /// Only windows whose pixels can be read: on a Space that is on screen, or minimized. A
+    /// window on another Space captures as a black rectangle; its tile keeps the last good image
+    /// (captured while it was visible) or draws the ghost tile.
     private func requestThumbnails(prioritised: Bool) {
         // App tiles draw their windows even in the icon style, so they need captures too.
         guard let session else { return }
@@ -349,15 +449,19 @@ final class SwitcherController: NSObject {
         guard !entries.isEmpty else { return }
         let center = session.selectedIndex ?? 0
         let ordered = entries.indices.sorted { abs($0 - center) < abs($1 - center) }
-        let limit = prioritised ? 6 : 60
+        let limit = prioritised ? 6 : max(6, session.layout.visibleTileCount)
+        let snapshot = session.snapshot
         // App tiles show up to three windows each, so warm all of them, not just the front one.
-        let ids = ordered.prefix(limit).flatMap { entries[$0].windows.prefix(3).map(\.id) }
-        SwitcherThumbs.shared.request(ids)
+        let ids = ordered.prefix(limit).flatMap { index in
+            entries[index].windows.prefix(3).filter { $0.isMinimized || snapshot.isOnVisibleSpace($0) }.map(\.id)
+        }
+        let scale = NSScreen.screens.first { $0.displayUUID == session.panelDisplayUUID }?.backingScaleFactor ?? 2
+        SwitcherThumbs.shared.request(ids, maxPixels: session.layout.captureLongestSide(scale: scale))
     }
 
     // MARK: - Actions on the selection
 
-    enum TileAction { case close, minimize, hide, quit, fullscreen }
+    typealias TileAction = SwitcherKeyCommand.Action
 
     func perform(_ action: TileAction, on entryID: String? = nil) {
         guard let session else { return }
@@ -406,11 +510,7 @@ final class SwitcherController: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, let session = self.session else { return }
                 session.replaceSnapshot(SwitcherSnapshot.capture())
-                SwitcherAX.shared.enrich(pids: Array(Set(session.snapshot.windows.map(\.pid)))) { [weak self, weak session] info in
-                    guard let self, let session, self.session === session else { return }
-                    session.applyAX(info)
-                    self.listChanged()
-                }
+                self.enrich(session)
                 if session.entries.isEmpty { self.cancel(); return }
                 self.listChanged()
             }
@@ -462,14 +562,9 @@ final class SwitcherController: NSObject {
         SwitcherMRU.shared.touch(app: entry.pid)
 
         guard let window = entry.windows.first(where: { !$0.isMinimized }) ?? entry.windows.first else {
-            // An app without windows: ask it to reopen, which is what the Dock and ⌘Tab do.
-            if let url = app?.bundleURL {
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = true
-                NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-            } else {
-                app?.activate()
-            }
+            // An app without windows: bring it forward, like the system ⌘Tab. Asking it to reopen
+            // (what a Dock click does) made apps open a new window nobody asked for.
+            app?.activate()
             return
         }
         SwitcherMRU.shared.touch(window: window.id)
@@ -497,16 +592,11 @@ final class SwitcherController: NSObject {
 
     // MARK: - Hold modifier watch
 
-    private static func currentModifiers() -> CGEventFlags {
-        CGEventSource.flagsState(.combinedSessionState)
-            .intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
-    }
-
     /// Safety net for a lost flagsChanged event: poll the real modifier state while holding.
     private func startReleaseWatch() {
         stopReleaseWatch()
         let timer = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
-            self?.checkModifiers(Self.currentModifiers())
+            self?.checkModifiers(SwitcherHold.currentModifiers())
         }
         RunLoop.main.add(timer, forMode: .common)
         releaseTimer = timer
@@ -518,11 +608,19 @@ final class SwitcherController: NSObject {
     }
 
     private func checkModifiers(_ flags: CGEventFlags) {
-        guard isActive, isHold, !holdFlags.isEmpty else { return }
-        if flags.isSuperset(of: holdFlags) {
-            sawHoldDown = true
-        } else if sawHoldDown {
-            modifierReleased()
+        guard let session, var state = hold, state.isHolding else { return }
+        let effect = state.modifiersChanged(flags, searching: session.isSearching)
+        hold = state
+        switch effect {
+        case .none:
+            return
+        case .commit:
+            stopReleaseWatch()
+            commit()
+        case .keepOpen:
+            // Search sessions stay open after release; Return commits, Esc closes.
+            stopReleaseWatch()
+            showNow()
         }
     }
 
@@ -541,84 +639,119 @@ final class SwitcherController: NSObject {
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         guard let created = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                               options: .defaultTap, eventsOfInterest: mask,
-                                              callback: callback, userInfo: userInfo)
+                                              callback: callback, userInfo: userInfo),
+              let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
         else {
             HotkeyLog.write("switcher: event tap could not be created")
             return
         }
-        tap = created
-        tapSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), tapSource, .commonModes)
         CGEvent.tapEnable(tap: created, enable: false)
+        tap = created
+        EventTapThread.shared.add(source)
     }
 
+    /// Any thread.
     private func enableTap(_ on: Bool) {
         guard let tap else { return }
         // Stay on while keys we swallowed are still down, so their keyUp does not leak.
-        CGEvent.tapEnable(tap: tap, enable: on || !swallowedKeys.isEmpty)
+        let pending = tapState.lock.withLock { !tapState.swallowed.isEmpty || tapState.mouseDownSwallowed }
+        CGEvent.tapEnable(tap: tap, enable: on || pending)
     }
 
-    /// Runs on the main thread (the tap's source is on the main run loop). Decides synchronously
-    /// whether to swallow; anything heavy is deferred so the tap never times out.
+    private static let modifierMask: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+
+    /// Tap thread. Decides pass/swallow from `tapState` alone and never blocks: no AppKit, no
+    /// logging, no waiting on main. The work itself is posted to main.
     private func handleTap(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        let pass = Unmanaged.passUnretained(event)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap, isActive { CGEvent.tapEnable(tap: tap, enable: true) }
-            return Unmanaged.passUnretained(event)
+            if let tap, ownsKeyboard { CGEvent.tapEnable(tap: tap, enable: true) }
+            return pass
         }
-        let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        let state = tapState
         switch type {
         case .keyUp:
-            if swallowedKeys.remove(code) != nil {
-                if !isActive, swallowedKeys.isEmpty { enableTap(false) }
-                return nil
+            let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            let (removed, idle) = state.lock.withLock {
+                (state.swallowed.remove(code) != nil, !state.active && state.swallowed.isEmpty && !state.mouseDownSwallowed)
             }
-            return Unmanaged.passUnretained(event)
+            guard removed else { return pass }
+            if idle, let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+            return nil
         case .flagsChanged:
-            checkModifiers(event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand]))
-            return Unmanaged.passUnretained(event)
+            let flags = event.flags.intersection(Self.modifierMask)
+            DispatchQueue.main.async { [weak self] in self?.checkModifiers(flags) }
+            return pass
         case .keyDown:
-            guard isActive else { return Unmanaged.passUnretained(event) }
-            swallowedKeys.insert(code)
-            let flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
-            let characters = NSEvent(cgEvent: event)?.charactersIgnoringModifiers ?? ""
-            handleKey(code: code, flags: flags, characters: characters)
+            let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            let owned = state.lock.withLock { () -> Bool in
+                guard state.active else { return false }
+                state.swallowed.insert(code)
+                return true
+            }
+            guard owned, let copy = event.copy() else { return pass }
+            DispatchQueue.main.async { [weak self] in self?.keyDown(copy) }
             return nil
         case .mouseMoved, .leftMouseDragged:
-            guard isActive, panelShown else { return Unmanaged.passUnretained(event) }
-            if let id = hitTest(event.location), id.hasPrefix("w") || id.hasPrefix("a") {
-                if session?.hoveredID != id { session?.hoveredID = id }
-                if session?.selectedID != id {
-                    session?.selectedID = id
-                    selectionChanged()
-                }
-            } else if session?.hoveredID != nil, hitTest(event.location) == nil {
-                session?.hoveredID = nil
+            let location = event.location
+            let schedule = state.lock.withLock { () -> Bool in
+                guard state.active, state.panelFrame != nil else { return false }
+                let idle = state.pendingMove == nil
+                state.pendingMove = location
+                return idle
             }
-            return Unmanaged.passUnretained(event)
+            if schedule { DispatchQueue.main.async { [weak self] in self?.pointerMoved() } }
+            return pass
         case .leftMouseDown, .rightMouseDown:
-            guard isActive else { return Unmanaged.passUnretained(event) }
-            guard panelShown, let panel, panel.frame.contains(Self.cocoaPoint(event.location)) else {
+            let location = event.location
+            let (active, inside) = state.lock.withLock { () -> (Bool, Bool) in
+                let inside = state.panelFrame?.contains(location) == true
+                if state.active && inside { state.mouseDownSwallowed = true }
+                return (state.active, inside)
+            }
+            guard active else { return pass }
+            guard inside else {
                 // A click anywhere else closes the switcher and goes through to its target.
                 DispatchQueue.main.async { [weak self] in self?.cancel() }
-                return Unmanaged.passUnretained(event)
+                return pass
             }
-            mouseDownSwallowed = true
-            if type == .leftMouseDown, let id = hitTest(event.location) {
-                DispatchQueue.main.async { [weak self] in self?.click(id) }
+            if type == .leftMouseDown {
+                DispatchQueue.main.async { [weak self] in self?.click(at: location) }
             }
             return nil
         case .leftMouseUp:
-            if mouseDownSwallowed {
-                mouseDownSwallowed = false
-                return nil
+            let swallowed = state.lock.withLock { () -> Bool in
+                defer { state.mouseDownSwallowed = false }
+                return state.mouseDownSwallowed
             }
-            return Unmanaged.passUnretained(event)
+            return swallowed ? nil : pass
         default:
-            return Unmanaged.passUnretained(event)
+            return pass
         }
     }
 
-    private func click(_ id: String) {
+    // MARK: - Pointer (main)
+
+    private func pointerMoved() {
+        guard let location = tapState.lock.withLock({ () -> CGPoint? in
+            defer { tapState.pendingMove = nil }
+            return tapState.pendingMove
+        }), let session, panelShown else { return }
+        guard hoverGate?.accepts(location, now: CACurrentMediaTime()) == true else { return }
+        let hit = hitTest(location)
+        if let id = hit, id.hasPrefix("w") || id.hasPrefix("a") {
+            if session.hoveredID != id { session.hoveredID = id }
+            if session.selectedID != id {
+                session.selectedID = id
+                selectionChanged()
+            }
+        } else if hit == nil, session.hoveredID != nil {
+            session.hoveredID = nil
+        }
+    }
+
+    private func click(at location: CGPoint) {
+        guard let id = hitTest(location) else { return }
         if id.hasPrefix("close:") {
             perform(.close, on: String(id.dropFirst(6)))
         } else if id.hasPrefix("min:") {
@@ -629,18 +762,22 @@ final class SwitcherController: NSObject {
         }
     }
 
-    /// Quartz (top-left, primary display) → Cocoa (bottom-left), using the PRIMARY screen height.
-    private static func cocoaPoint(_ quartz: CGPoint) -> CGPoint {
+    /// Cocoa (bottom-left) → Quartz (top-left, primary display).
+    private static func quartzPoint(_ cocoa: CGPoint) -> CGPoint {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        return CGPoint(x: quartz.x, y: primaryHeight - quartz.y)
+        return CGPoint(x: cocoa.x, y: primaryHeight - cocoa.y)
     }
 
     /// Which tile or tile button is under a global Quartz point. Buttons win over their tile.
+    /// Only the visible part of the scrolling grid counts: a tile scrolled out of view keeps its
+    /// recorded frame, which used to sit under the header or footer.
     private func hitTest(_ quartz: CGPoint) -> String? {
         guard let panel, let session else { return nil }
-        let cocoa = Self.cocoaPoint(quartz)
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let cocoa = CGPoint(x: quartz.x, y: primaryHeight - quartz.y)
         guard panel.frame.contains(cocoa) else { return nil }
         let local = CGPoint(x: cocoa.x - panel.frame.minX, y: panel.frame.maxY - cocoa.y)
+        guard session.layout.viewportRect.contains(local) else { return nil }
         let frames = session.hitFrames
         if let hovered = session.hoveredID {
             for key in ["close:\(hovered)", "min:\(hovered)"] where frames[key]?.contains(local) == true {
@@ -651,33 +788,34 @@ final class SwitcherController: NSObject {
         return frames.first { ids.contains($0.key) && $0.value.contains(local) }?.key
     }
 
-    // MARK: - Keys
+    // MARK: - Keys (main)
 
-    private enum Key {
-        static let tab: CGKeyCode = 48, grave: CGKeyCode = 50, escape: CGKeyCode = 53
-        static let returnKey: CGKeyCode = 36, enter: CGKeyCode = 76, delete: CGKeyCode = 51
-        static let left: CGKeyCode = 123, right: CGKeyCode = 124, down: CGKeyCode = 125, up: CGKeyCode = 126
-        static let home: CGKeyCode = 115, end: CGKeyCode = 119, space: CGKeyCode = 49
-        static let w: CGKeyCode = 13, m: CGKeyCode = 46, h: CGKeyCode = 4, q: CGKeyCode = 12
-        static let f: CGKeyCode = 3, s: CGKeyCode = 1
+    private func keyDown(_ event: CGEvent) {
+        let code = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+        let flags = event.flags.intersection(Self.modifierMask)
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        let characters = NSEvent(cgEvent: event)?.charactersIgnoringModifiers ?? ""
+        handleKey(code: code, flags: flags, characters: characters, isRepeat: isRepeat)
     }
 
-    private func handleKey(code: CGKeyCode, flags: CGEventFlags, characters: String) {
+    private func handleKey(code: CGKeyCode, flags: CGEventFlags, characters: String, isRepeat: Bool = false) {
         guard let session else { return }
-        let shift = flags.contains(.maskShift)
-        // Modifiers beyond the held one (⌘W while holding ⌥) mark an explicit action.
-        let extra = flags.subtracting(holdFlags).subtracting(.maskShift)
-        switch code {
-        case Key.tab:
-            advance(reverse: shift)
-        case Key.grave:
+        let command = SwitcherKeyCommand.classify(
+            code: code, flags: flags, holdFlags: hold?.holdFlags ?? [], characters: characters,
+            isRepeat: isRepeat, appsSession: session.trigger == .apps && session.expandedPID == nil)
+        switch command {
+        case .ignore:
+            return
+        case .next(let reverse):
+            advance(reverse: reverse)
+        case .grave(let reverse):
             // ⌘` / ⌘~ in ⌘Tab: open the selected app's windows, then cycle them.
             if session.trigger == .apps, session.expandedPID == nil, let entry = session.selectedEntry {
-                expand(entry.pid, reverse: shift)
+                expand(entry.pid, reverse: reverse)
             } else {
-                advance(reverse: shift)
+                advance(reverse: reverse)
             }
-        case Key.escape:
+        case .escape:
             if !session.query.isEmpty {
                 session.setQuery("")
                 listChanged()
@@ -685,79 +823,60 @@ final class SwitcherController: NSObject {
             } else {
                 cancel()
             }
-        case Key.returnKey, Key.enter:
-            // ⌘↵ brings the window here; with ⌘ as the hold key (⌘Tab) that is ⌘⌥↵.
-            if extra.contains(.maskCommand) || (holdFlags.contains(.maskCommand) && extra.contains(.maskAlternate)) {
-                bringHere()
-            } else {
-                commit()
-            }
-        case Key.left:
+        case .commit:
+            commit()
+        case .bringHere:
+            bringHere()
+        case .left:
             session.step(-1); selectionChanged()
-        case Key.right:
+        case .right:
             session.step(1); selectionChanged()
-        case Key.down, Key.up:
+        case .up, .down:
+            let down = command == .down
             if session.trigger == .apps, session.expandedPID == nil, let entry = session.selectedEntry {
                 // Native ⌘Tab: ↑ or ↓ shows the selected app's windows.
                 expand(entry.pid, reverse: false)
-            } else if code == Key.up, session.expandedPID != nil,
+            } else if !down, session.expandedPID != nil,
                       session.layout.rows.first?.contains(where: { $0.id == session.selectedID }) == true {
                 session.collapse()
                 listChanged()
                 selectionChanged()
             } else {
-                session.stepRow(code == Key.down ? 1 : -1)
+                session.stepRow(down ? 1 : -1)
                 selectionChanged()
             }
-        case Key.home:
-            session.select(index: 0); selectionChanged()
-        case Key.end:
-            session.select(index: session.entries.count - 1); selectionChanged()
-        case Key.delete:
+        case .home:
+            session.selectEdge(last: false); selectionChanged()
+        case .end:
+            session.selectEdge(last: true); selectionChanged()
+        case .deleteBackward:
             if !session.query.isEmpty {
                 session.setQuery(String(session.query.dropLast()))
                 listChanged()
                 selectionChanged()
             }
-        default:
-            handleCharacter(code: code, characters: characters, extra: extra)
+        case .action(let action):
+            perform(action)
+        case .filter(let text):
+            typeFilter(text)
         }
+    }
+
+    private func typeFilter(_ text: String) {
+        guard let session else { return }
+        session.setQuery(session.query + text)
+        showNow()
+        listChanged()
+        selectionChanged()
     }
 
     private func expand(_ pid: pid_t, reverse: Bool) {
         guard let session else { return }
         session.expand(pid)
-        if reverse { session.select(index: session.entries.count - 1) }
+        if reverse { session.selectEdge(last: true) }
         listChanged()
         selectionChanged()
         requestThumbnails(prioritised: false)
-    }
-
-    private func handleCharacter(code: CGKeyCode, characters: String, extra: CGEventFlags) {
-        guard let session else { return }
-        let explicitAction = extra.contains(.maskCommand) || extra.contains(.maskControl)
-        // While holding and not yet searching, single letters are tile actions (AltTab's defaults).
-        if (!session.isSearching && isHold) || explicitAction {
-            switch code {
-            case Key.w: perform(.close); return
-            case Key.m: perform(.minimize); return
-            case Key.h: perform(.hide); return
-            case Key.q: perform(.quit); return
-            case Key.f: perform(.fullscreen); return
-            case Key.s where !explicitAction:
-                session.beginSearch()
-                showNow()
-                return
-            default:
-                if explicitAction { return }
-            }
-        }
-        let typed = characters.filter { $0.isLetter || $0.isNumber || $0.isPunctuation || $0 == " " }
-        guard !typed.isEmpty else { return }
-        session.setQuery(session.query + typed.lowercased())
-        showNow()
-        listChanged()
-        selectionChanged()
     }
 
     // MARK: - Debug hook
@@ -777,16 +896,14 @@ final class SwitcherController: NSObject {
         case "release": modifierReleased()
         case "cancel": cancel()
         case "toggle-windows": toggle(.windows)
-        case "expand": handleKey(code: Key.down, flags: [], characters: "")
-        case "grave": handleKey(code: Key.grave, flags: holdFlags, characters: "")
+        case "expand": handleKey(code: SwitcherKeyCommand.Key.down, flags: [], characters: "")
+        case "grave": handleKey(code: SwitcherKeyCommand.Key.grave, flags: hold?.holdFlags ?? [], characters: "")
         default:
             if action.hasPrefix("type:") {
                 session?.beginSearch()
-                for char in action.dropFirst(5) {
-                    handleCharacter(code: 0xFFFF, characters: String(char), extra: [])
-                }
+                typeFilter(String(action.dropFirst(5)).lowercased())
             } else if action.hasPrefix("key:"), let code = UInt16(action.dropFirst(4)) {
-                handleKey(code: code, flags: holdFlags, characters: "")
+                handleKey(code: code, flags: hold?.holdFlags ?? [], characters: "")
             } else if action.hasPrefix("style:"), let style = SwitcherStyle(rawValue: String(action.dropFirst(6))) {
                 SwitcherStyle.current = style
             }
@@ -809,12 +926,14 @@ final class SwitcherThumbs {
     static let shared = SwitcherThumbs()
     private init() {}
 
-    func request(_ ids: [CGWindowID]) {
+    /// `maxPixels`: the longest side to keep, sized to the tiles that show it (a 2× capture of
+    /// every window at 900 px was most of the cost of opening the switcher).
+    func request(_ ids: [CGWindowID], maxPixels: CGFloat = 600) {
         var seen = Set<CGWindowID>()
         let unique = ids.filter { seen.insert($0).inserted }
         stride(from: 0, to: unique.count, by: 4).forEach { start in
             let chunk = Array(unique[start..<min(start + 4, unique.count)])
-            Thumbnails.shared.refresh(chunk, maxPixels: 900) {}
+            Thumbnails.shared.refresh(chunk, maxPixels: maxPixels) {}
         }
     }
 }

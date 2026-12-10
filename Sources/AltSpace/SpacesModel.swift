@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import SwiftUI
@@ -17,30 +18,110 @@ final class SpacesModel: ObservableObject {
     private var visibleCache: [SpaceRef]?
 
     private var windowSpaceMap: [CGWindowID: [CGSSpaceID]] = [:]
+    /// Runs only while a surface is open (`setPolling`); nothing wakes the app every 3 s otherwise.
     private var timer: Timer?
-    /// Spaces visited before the current one, most recent last.
-    private var history: [SpaceRef] = []
+    /// Per display: the Spaces it showed before its current one, most recent last. Fed from every
+    /// Space change the refresh sees (our switches, native swipes, ⌃→), pruned of removed Spaces.
+    private var history: [String: [CGSSpaceID]] = [:]
     private var lastWrittenAt: Date = .distantPast
+    private var activeCache: (uuid: String?, at: CFTimeInterval)?
+
+    /// Offscreen renders and selftests: set before the first `shared` access. The model then reads
+    /// nothing from the WindowServer and writes no state file; `loadSample` fills it.
+    static var sampleMode = false
+    private var sampleBounds: [String: CGRect] = [:]
+    private var sampleActiveDisplay: String?
+
+    /// Tile size (pixels) the overview's cards draw windows at; live previews capture at this size.
+    var liveTilePixels: CGFloat = 400
 
     private init() {
+        guard !Self.sampleMode else { return }
         refresh()
         NotificationCenter.default.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.refresh() }
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard Panels.shared.isVisible else { return }
-            self?.refresh()
-            self?.prefetchThumbnails()
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.refresh()
+            // The windows on screen changed: retarget the live previews of an open surface.
+            if Self.surfaceVisible { self.prefetchThumbnails() }
+        }
+        // Starts the warm-cache capture of windows as their apps lose focus.
+        _ = Thumbnails.shared
+    }
+
+    /// A surface that shows Space cards is open: the overview or the Mission Control surface.
+    static var surfaceVisible: Bool {
+        Panels.shared.isOverviewVisible || MissionControlSurface.shared.isVisible
+    }
+
+    /// Refresh the topology every 3 s while a panel is open; stop when it closes.
+    func setPolling(_ on: Bool) {
+        if on {
+            guard timer == nil, !Self.sampleMode else { return }
+            timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                self?.refresh()
+                self?.prefetchThumbnails()
+            }
+        } else {
+            timer?.invalidate()
+            timer = nil
         }
     }
 
     // MARK: - State
 
+    /// The display the person is working on: the one holding our key window (an open surface they
+    /// are typing into), else the one holding the frontmost app's front window, else the one under
+    /// the pointer. Memoised for 150 ms — it is read by several views in one render pass.
+    var activeDisplayUUID: String? {
+        if Self.sampleMode { return sampleActiveDisplay ?? displays.first?.uuid }
+        guard displays.count > 1 else { return displays.first?.uuid }
+        let now = CACurrentMediaTime()
+        if let activeCache, now - activeCache.at < 0.15 { return activeCache.uuid }
+        let uuid = resolveActiveDisplay()
+        activeCache = (uuid, now)
+        return uuid
+    }
+
+    private func resolveActiveDisplay() -> String? {
+        let known = Set(displays.map(\.uuid))
+        if let key = NSApp?.keyWindow, key.contentView != nil,
+           let uuid = key.screen?.displayUUID, known.contains(uuid) {
+            return uuid
+        }
+        if let front = CGS.shared.frontWindow(),
+           let display = CGS.shared.display(containing: front.frame), known.contains(display.uuid) {
+            return display.uuid
+        }
+        let mouse = NSEvent.mouseLocation
+        if let uuid = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })?.displayUUID,
+           known.contains(uuid) {
+            return uuid
+        }
+        return displays.first?.uuid
+    }
+
+    /// The Space shown on `displayUUID` right now.
+    func currentSpace(on displayUUID: String) -> SpaceRef? {
+        guard let id = displays.first(where: { $0.uuid == displayUUID })?.currentSpaceID else { return nil }
+        return spaces.first { $0.id == id }
+    }
+
+    /// The current Space of the active display (`activeDisplayUUID`), so "next", "back", the
+    /// overview's focus and every "this Space" command follow the screen the person works on.
     var currentSpace: SpaceRef? {
+        if let uuid = activeDisplayUUID, let space = currentSpace(on: uuid) { return space }
         for display in displays {
-            if let space = spaces.first(where: { $0.id == display.currentSpaceID }) { return space }
+            if let space = currentSpace(on: display.uuid) { return space }
         }
         return nil
+    }
+
+    /// The display's rectangle in Quartz coordinates.
+    func displayBounds(uuid: String) -> CGRect? {
+        if Self.sampleMode { return sampleBounds[uuid] }
+        return CGS.shared.displayBounds(uuid: uuid)
     }
 
     func windows(on space: SpaceRef) -> [WindowInfo] {
@@ -88,17 +169,53 @@ final class SpacesModel: ObservableObject {
     // MARK: - Refresh
 
     func refresh() {
+        guard !Self.sampleMode else { return }
         let displays = CGS.shared.displays()
         let spaces = CGS.shared.spaces()
         let map = CGS.shared.windowSpaceMap(spaceIDs: spaces.map(\.id))
         let windows = CGS.shared.windows(spaceMap: map)
+        recordHistory(from: self.displays, to: displays, spaces: spaces)
         // Publish only what changed: the 3-second refresh would otherwise re-render every card.
         if displays != self.displays { self.displays = displays }
-        if spaces != self.spaces { self.spaces = spaces }
+        if spaces != self.spaces {
+            self.spaces = spaces
+            Store.shared.assignDefaultColors(to: spaces)
+        }
+        if map.count != windowSpaceMap.count || windows != self.windows {
+            Thumbnails.shared.prune(keeping: Set(map.keys))
+        }
         self.windowSpaceMap = map
         if windows != self.windows { self.windows = windows }
         if selection >= visibleSpaces.count { selection = max(0, visibleSpaces.count - 1) }
         writeStateFile()
+    }
+
+    /// Offscreen renders and selftests (`sampleMode`): a fixed topology.
+    func loadSample(displays: [DisplaySpaces], spaces: [SpaceRef], windows: [WindowInfo],
+                    bounds: [String: CGRect], activeDisplay: String? = nil) {
+        recordHistory(from: self.displays, to: displays, spaces: spaces)
+        self.displays = displays
+        self.spaces = spaces
+        self.windows = windows
+        sampleBounds = bounds
+        sampleActiveDisplay = activeDisplay
+        Store.shared.assignDefaultColors(to: spaces)
+    }
+
+    /// Every display whose current Space changed since the last refresh pushes the Space it left.
+    private func recordHistory(from old: [DisplaySpaces], to new: [DisplaySpaces], spaces: [SpaceRef]) {
+        let alive = Set(spaces.map(\.id))
+        for display in new {
+            var stack = (history[display.uuid] ?? []).filter { alive.contains($0) }
+            if let before = old.first(where: { $0.uuid == display.uuid }),
+               before.currentSpaceID != display.currentSpaceID, alive.contains(before.currentSpaceID) {
+                stack.removeAll { $0 == before.currentSpaceID }
+                stack.append(before.currentSpaceID)
+                if stack.count > 20 { stack.removeFirst(stack.count - 20) }
+            }
+            history[display.uuid] = stack
+        }
+        for uuid in history.keys where !new.contains(where: { $0.uuid == uuid }) { history[uuid] = nil }
     }
 
     /// Metadata changed outside a refresh; make the mirror on disk tell the truth now.
@@ -112,6 +229,7 @@ final class SpacesModel: ObservableObject {
     /// Mirror of what the app knows, for the MCP server, Shortcuts and scripts.
     /// Cheap enough to rewrite on every refresh, but throttled to twice a second.
     private func writeStateFile() {
+        guard !Self.sampleMode else { return }
         let now = Date()
         guard now.timeIntervalSince(lastWrittenAt) > 0.5 else { return }
         lastWrittenAt = now
@@ -149,11 +267,12 @@ final class SpacesModel: ObservableObject {
     // MARK: - Actions
 
     func switchTo(_ space: SpaceRef, follow: Bool = false) {
-        if let current = currentSpace, current.id != space.id {
-            history.append(current)
-            if history.count > 20 { history.removeFirst() }
-        }
-        let from = currentSpace
+        // The Space the transition leaves is the one on the target's display, not the first display's.
+        let from = currentSpace(on: space.displayUUID)
+        // Started from one of our panels: AltSpace holds the keyboard, and a Space change does not
+        // hand it on. Focus the top window of the Space we land on once it is there.
+        let handFocus = NSApp?.isActive == true
+        if let from, from.id != space.id { keepPictureOfFrontWindow(leaving: from) }
         // Our own panels must be out of the frame before the transition captures the screen.
         Panels.shared.closeAll(animated: false)
 
@@ -168,6 +287,31 @@ final class SpacesModel: ObservableObject {
         }
         HotkeyLog.write("switch to=\(space.number) display=\(space.displayUUID.prefix(8)) result=\(result) landed=\(CGS.shared.currentSpaceID(on: space.displayUUID) == space.id)")
         refresh()
+        if handFocus { focusTopWindow(of: space) }
+    }
+
+    /// Switch while one of our full-screen surfaces stays up (it is on every Space): no transition,
+    /// no closing and reopening of the surface.
+    func switchUnderSurface(to space: SpaceRef) {
+        if let from = currentSpace(on: space.displayUUID), from.id != space.id { keepPictureOfFrontWindow(leaving: from) }
+        let result = CGS.shared.switchTo(spaceID: space.id, on: space.displayUUID)
+        HotkeyLog.write("switch under surface to=\(space.number) result=\(result)")
+        refresh()
+    }
+
+    /// The window in front on the Space being left goes out of sight; capture it first so the
+    /// overview shows its real picture later instead of a ghost.
+    private func keepPictureOfFrontWindow(leaving space: SpaceRef) {
+        guard let front = cardWindows(for: space, limit: 1).first else { return }
+        Thumbnails.shared.captureBeforeHiding(front.id)
+    }
+
+    /// Once the switch has landed, raise the top-most window of the Space (only that window).
+    private func focusTopWindow(of space: SpaceRef) {
+        waitForSpace(space, attempts: 0) { [weak self] in
+            guard let self, let top = self.cardWindows(for: space, limit: 1).first else { return }
+            CGS.shared.focus(window: top, spaces: self.spaces)
+        }
     }
 
     func switchTo(number: Int) {
@@ -234,22 +378,35 @@ final class SpacesModel: ObservableObject {
         selection = ((selection + delta) % count + count) % count
     }
 
-    /// Move through the Spaces in Mission Control order, staying on the current display.
+    /// Move through the Spaces in Mission Control order, staying on the active display.
     func step(by delta: Int) {
-        let order = spaces.filter { $0.displayUUID == currentSpace?.displayUUID }
+        guard let display = activeDisplayUUID else { return }
+        let order = spaces.filter { $0.displayUUID == display }
         guard !order.isEmpty else { return }
-        let index = order.firstIndex { $0.id == currentSpace?.id } ?? 0
+        let current = currentSpace(on: display)
+        let index = order.firstIndex { $0.id == current?.id } ?? 0
         let next = (index + delta + order.count) % order.count
         switchTo(order[next])
     }
 
-    /// Back to the Space you were on before, like ⌃⌥Tab in Spacepal.
+    /// Back to the Space the active display showed before, like ⌃⌥Tab in Spacepal.
     func goBack() {
-        guard let previous = history.popLast() else { return }
-        // Goes through switchTo so the jump animates and the Space we leave becomes the next
-        // "back" target: pressing it twice flips between the two.
-        switchTo(previous)
+        guard let display = activeDisplayUUID else { return }
+        let current = currentSpace(on: display)?.id
+        var stack = history[display] ?? []
+        while let id = stack.popLast() {
+            guard id != current, let previous = spaces.first(where: { $0.id == id }) else { continue }
+            history[display] = stack
+            // Goes through switchTo so the jump animates; the refresh after it records the Space we
+            // leave, so pressing it twice flips between the two.
+            switchTo(previous)
+            return
+        }
+        history[display] = stack
     }
+
+    /// The display's history, oldest first. Selftests.
+    func history(on displayUUID: String) -> [CGSSpaceID] { history[displayUUID] ?? [] }
 
     /// Opens a link in a brand-new window, so it lands on the Space shown now instead of
     /// on whichever Space holds the browser's last used window.
@@ -273,7 +430,10 @@ final class SpacesModel: ObservableObject {
     /// exist on this macOS: a process-wide assignment when the app owns one window, and a real
     /// titlebar drag otherwise.
     func moveFrontWindow(to space: SpaceRef) -> Bool {
-        guard let window = CGS.shared.frontWindow() else { return false }
+        // With one of our panels in front, "the front window" is the one that was in front when it
+        // opened, not one of ours (or our Settings window).
+        let ours = NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+        guard let window = ours ? Panels.shared.previousFrontWindow : CGS.shared.frontWindow() else { return false }
         let result = WindowMover.move(window.id, to: space.id, displayUUID: space.displayUUID)
         refresh()
         if case .success = result { return true }
@@ -288,7 +448,7 @@ final class SpacesModel: ObservableObject {
     /// invisible helper windows a capture proved fully transparent, and without exact duplicates
     /// stacked under the window on top (tabbed apps keep one window per tab at the same frame).
     func cardWindows(for space: SpaceRef, limit: Int = 8) -> [WindowInfo] {
-        let bounds = CGS.shared.displayBounds(uuid: space.displayUUID)
+        let bounds = displayBounds(uuid: space.displayUUID)
         var seen: Set<String> = []
         let list = windows(on: space).filter { window in
             if let bounds, !window.frame.intersects(bounds.insetBy(dx: -2, dy: -2)) { return false }
@@ -301,22 +461,35 @@ final class SpacesModel: ObservableObject {
 
     /// The rectangle a card should normalise against, in Quartz coordinates.
     func canvas(for space: SpaceRef) -> CGRect? {
-        CGS.shared.displayBounds(uuid: space.displayUUID)
+        displayBounds(uuid: space.displayUUID)
     }
 
     func prefetchThumbnails(maxPixels: CGFloat = 900) {
-        let ids = spaces.flatMap { cardWindows(for: $0).map(\.id) }
+        guard !Self.sampleMode else { return }
+        let cards = spaces.flatMap { cardWindows(for: $0) }
+        let ids = cards.map(\.id)
+        // A surface with Space cards is on screen (the overview or the Mission Control surface): keep
+        // the windows that are on screen live, so a playing video moves instead of turning into a
+        // slideshow. Windows on hidden Spaces keep the last real picture the cache holds.
+        if Self.surfaceVisible {
+            let current = Set(displays.map(\.currentSpaceID))
+            let onScreen = cards.filter { $0.spaceIDs.contains(where: current.contains) }.map(\.id)
+            let selected = visibleSpaces[safe: selection].map { cardWindows(for: $0).map(\.id) } ?? []
+            Thumbnails.shared.startLive(onScreen, maxPixels: min(900, max(320, liveTilePixels)),
+                                        priority: selected.filter(onScreen.contains),
+                                        owner: Self.liveOwner, while: { Self.surfaceVisible })
+        } else {
+            Thumbnails.shared.stopLive(owner: Self.liveOwner)
+        }
         // Tiles observe their own thumbnail slot; only a window that turned out to be invisible
         // changes the card layout, so republish only in that case.
-        // A panel is on screen: keep these windows live, so a playing video moves instead of
-        // turning into a slideshow. Closed panels fall back to the cheap cache.
-        if Panels.shared.isVisible {
-            Thumbnails.shared.startLive(ids)
-        }
         let before = Set(ids.filter { Thumbnails.shared.entry(for: $0)?.isTransparent == true })
         Thumbnails.shared.refresh(ids, maxPixels: maxPixels) { [weak self] in
             let after = Set(ids.filter { Thumbnails.shared.entry(for: $0)?.isTransparent == true })
             if after != before { self?.objectWillChange.send() }
         }
     }
+
+    /// The live-preview request the Space surfaces share (`Thumbnails.startLive(owner:)`).
+    static let liveOwner = "spaces"
 }

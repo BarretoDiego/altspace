@@ -45,7 +45,7 @@ It talks to the WindowServer through private SkyLight functions — see `Sources
 | Thumbnails | `Thumbnails.swift` | lead |
 | **Design system + overview + cards + quick switch** | `Design.swift`, `SpaceCard.swift`, `OverviewView.swift`, `QuickSwitchView.swift`, `SetupView.swift` | UI agent |
 | **Window switcher** | `WindowSwitcherView.swift`, `SwitcherSession.swift` (new) | switcher agent |
-| **Window mover / layout** | `WindowMover.swift` (new), `Layouts.swift` (new), `AppRules.swift` (new) | organization agent |
+| **Window mover / layout** | `WindowMover.swift` (new), `Layouts.swift` (new) | organization agent |
 | **AI agent sessions** | `AgentSessions.swift` (new) | sessions agent |
 | **MCP server** | `mcp/**` (own folder, own package.json) | mcp agent |
 | **Tests and QA** | `Tests/**`, `scripts/**`, `docs/QA.md` | qa agent |

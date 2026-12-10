@@ -1,29 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import ApplicationServices
 
 /// Drag (Swift Shift-style): hold a modifier combination and move the mouse — the window under
 /// the cursor follows (move) or resizes from its nearest edge/corner (resize), no click needed.
 ///
-/// Threading: the event tap lives on the main run loop and only records state (flags, buttons,
-/// cursor). A 60 Hz timer that runs only while a combination is held turns that state into a
-/// frame, and AX writes go to a serial queue with coalescing: while one write is in flight, newer
-/// frames replace the pending one instead of queueing up. So at most one AX write per frame, and
-/// a slow app never stalls the tap or the main thread.
+/// Threading: the event tap runs on the shared `EventTapThread` (with the other AltSpace taps),
+/// so a busy main thread never makes macOS disable it. The tap only records state under a lock
+/// (modifiers, the mouse buttons it owns, a key press that cancels) and tells the main thread
+/// when the wanted gesture changes. A 60 Hz timer on main, running only during a gesture, reads
+/// the cursor, checks the real keyboard/mouse state (so a missed key-up after sleep, a tap
+/// timeout or Secure Input can never leave a window following the mouse) and turns it into a
+/// frame. AX writes go to a serial queue with coalescing: at most one write in flight.
+///
+/// The tap is listen-only unless a trigger needs a mouse button; only then does it swallow
+/// clicks, and only the clicks it started itself (a drag that began before the modifiers were
+/// pressed is never cut in half).
 final class DragShiftModule {
     static let shared = DragShiftModule()
 
     enum Kind { case move, resize }
 
+    // MARK: State shared with the tap thread (guarded by `lock`)
+
+    private struct TapState {
+        var move = DragShiftTrigger(modifiers: 0)
+        var resize = DragShiftTrigger(modifiers: 0)
+        var flags: CGEventFlags = []
+        /// Buttons whose down event the tap swallowed for a gesture (their drags/ups follow).
+        var ownedLeft = false
+        var ownedRight = false
+        /// A key was typed with the combination held: no gesture until the modifiers change.
+        var keyBlocked = false
+        var wanted: Kind?
+    }
+
+    private let lock = NSLock()
+    private var state = TapState()
+
+    private static let modifierMask: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+
+    // Tap (its source runs on the shared `EventTapThread`)
     private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var tapSource: CFRunLoopSource?
+    private var installedSwallowing = false
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
-    // Recorded by the tap.
-    private var flags: CGEventFlags = []
-    private var leftDown = false
-    private var rightDown = false
-    private var cursor: CGPoint = .zero
-
-    // Gesture
+    // Gesture (main thread)
     private var active: Kind?
     private var activationPoint: CGPoint = .zero
     private var timer: Timer?
@@ -45,106 +68,215 @@ final class DragShiftModule {
     // Writer
     private let writer = DispatchQueue(label: "app.altspace.dragshift.writer", qos: .userInteractive)
     private var writing = false
-    private var pending: (WindowAX.Window, CGRect, Kind)?
+    private var pending: (WindowAX.Window, CGRect, Kind, DragShiftGeometry.Anchor)?
 
     private init() {}
 
     private var settings: DragShiftSettingsData { DragShiftSettings.shared.data }
 
-    // MARK: Install / remove (idempotent)
+    // MARK: Install / remove (idempotent, main thread)
 
     func update() {
         let want = WindowModules.shared.dragEnabled && WindowAX.isTrusted
-        if want && tap == nil { installTap() }
-        if !want && tap != nil { removeTap() }
+        let data = settings
+        lock.lock()
+        state.move = data.move
+        state.resize = data.resize
+        lock.unlock()
+        let swallowing = [data.move, data.resize].contains { $0.enabled && $0.mouseButton != .none }
+        if tap != nil && (!want || swallowing != installedSwallowing) { removeTap() }
+        if want && tap == nil { installTap(swallowing: swallowing) }
     }
 
-    private func installTap() {
-        let types: [CGEventType] = [.flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
-                                    .rightMouseDown, .rightMouseUp, .rightMouseDragged]
+    /// Ends a running gesture and ignores the held combination until the modifiers change.
+    /// Snap calls this before it moves a window, so Drag cannot pull the window back.
+    func cancelGesture() {
+        lock.lock()
+        state.keyBlocked = true
+        state.wanted = nil
+        lock.unlock()
+        end()
+    }
+
+    private func installTap(swallowing: Bool) {
+        var types: [CGEventType] = [.flagsChanged, .keyDown]
+        let buttons = [settings.move, settings.resize].filter { $0.enabled }.map(\.mouseButton)
+        if buttons.contains(where: { $0 == .left || $0 == .either }) {
+            types += [.leftMouseDown, .leftMouseUp, .leftMouseDragged]
+        }
+        if buttons.contains(where: { $0 == .right || $0 == .either }) {
+            types += [.rightMouseDown, .rightMouseUp, .rightMouseDragged]
+        }
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let module = Unmanaged<DragShiftModule>.fromOpaque(context).takeUnretainedValue()
             return module.handle(type, event)
         }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                          options: swallowing ? .defaultTap : .listenOnly,
                                           eventsOfInterest: mask, callback: callback,
                                           userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
             NSLog("AltSpace: Drag event tap unavailable (Accessibility?)")
             return
         }
         self.tap = tap
-        source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        installedSwallowing = swallowing
+        resyncFromHardware()
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        tapSource = source
         CGEvent.tapEnable(tap: tap, enable: true)
+        if let source { EventTapThread.shared.add(source) }
+
+        // Sleep, a session switch or a display change can swallow key-ups: start clean.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            observers.append((workspace, workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.reset()
+            }))
+        }
+        let center = NotificationCenter.default
+        observers.append((center, center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                     object: nil, queue: .main) { [weak self] _ in self?.reset() }))
     }
 
     private func removeTap() {
         end()
-        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        observers.forEach { $0.0.removeObserver($0.1) }
+        observers.removeAll()
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        // Invalidating the source takes it off the tap thread's run loop.
+        if let tapSource { CFRunLoopSourceInvalidate(tapSource) }
         tap = nil
-        source = nil
+        tapSource = nil
     }
 
-    // MARK: Tap (records only)
+    /// Ends any gesture, forgets owned buttons, re-reads the real modifier state and makes sure
+    /// the tap is enabled.
+    private func reset() {
+        end()
+        resyncFromHardware()
+        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+    }
+
+    private func resyncFromHardware() {
+        lock.lock()
+        state.flags = CGEventSource.flagsState(.combinedSessionState).intersection(Self.modifierMask)
+        state.ownedLeft = false
+        state.ownedRight = false
+        state.keyBlocked = false
+        state.wanted = nil
+        lock.unlock()
+    }
+
+    // MARK: Tap (tap thread; records only)
 
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
-        switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // `reset` (main) re-enables the tap; `tap` itself is only touched on main.
+            DispatchQueue.main.async { [weak self] in self?.reset() }
             return Unmanaged.passUnretained(event)
-        case .flagsChanged:
-            flags = event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
-        case .leftMouseDown: leftDown = true
-        case .leftMouseUp: leftDown = false
-        case .rightMouseDown: rightDown = true
-        case .rightMouseUp: rightDown = false
-        default: break
         }
-        cursor = event.location
-        let before = active
-        evaluate()
-        // A combination that needs a mouse button swallows that button's events while it runs,
-        // so the click does not also reach the app under the cursor.
-        if let kind = active ?? before, swallows(type, for: kind) { return nil }
-        return Unmanaged.passUnretained(event)
+        // AltSpace's own synthetic title-bar drags (moving a window to another Space).
+        if WindowMover.isSynthetic(event) { return Unmanaged.passUnretained(event) }
+
+        lock.lock()
+        state.flags = event.flags.intersection(Self.modifierMask)
+        var swallow = false
+        switch type {
+        case .flagsChanged:
+            state.keyBlocked = false
+        case .keyDown:
+            state.keyBlocked = true
+        case .leftMouseDown, .rightMouseDown:
+            let left = type == .leftMouseDown
+            if !state.keyBlocked, Self.buttonTrigger(in: state, left: left) != nil {
+                if left { state.ownedLeft = true } else { state.ownedRight = true }
+                swallow = true
+            }
+        case .leftMouseDragged:
+            swallow = state.ownedLeft
+        case .rightMouseDragged:
+            swallow = state.ownedRight
+        case .leftMouseUp:
+            swallow = state.ownedLeft
+            state.ownedLeft = false
+        case .rightMouseUp:
+            swallow = state.ownedRight
+            state.ownedRight = false
+        default:
+            break
+        }
+        let wanted = Self.wantedKind(in: state)
+        let changed = wanted != state.wanted
+        state.wanted = wanted
+        lock.unlock()
+
+        if changed {
+            DispatchQueue.main.async { [weak self] in self?.setActive(wanted) }
+        }
+        return swallow ? nil : Unmanaged.passUnretained(event)
     }
+
+    /// A trigger that needs this button and whose modifiers are held right now.
+    private static func buttonTrigger(in state: TapState, left: Bool) -> Kind? {
+        for (kind, trigger) in [(Kind.resize, state.resize), (.move, state.move)] {
+            guard trigger.enabled, trigger.modifiers != 0, state.flags == trigger.cgFlags else { continue }
+            switch trigger.mouseButton {
+            case .left where left, .right where !left, .either: return kind
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// The gesture the recorded state asks for. A button trigger counts only for a press the tap
+    /// itself took with the modifiers already held.
+    static func wantedKind(flags: CGEventFlags, ownedLeft: Bool, ownedRight: Bool, keyBlocked: Bool,
+                           move: DragShiftTrigger, resize: DragShiftTrigger) -> Kind? {
+        guard !keyBlocked else { return nil }
+        func matches(_ trigger: DragShiftTrigger) -> Bool {
+            guard trigger.enabled, trigger.modifiers != 0, flags == trigger.cgFlags else { return false }
+            switch trigger.mouseButton {
+            case .none: return true
+            case .left: return ownedLeft
+            case .right: return ownedRight
+            case .either: return ownedLeft || ownedRight
+            }
+        }
+        if matches(resize) { return .resize }
+        if matches(move) { return .move }
+        return nil
+    }
+
+    private static func wantedKind(in state: TapState) -> Kind? {
+        wantedKind(flags: state.flags, ownedLeft: state.ownedLeft, ownedRight: state.ownedRight,
+                   keyBlocked: state.keyBlocked, move: state.move, resize: state.resize)
+    }
+
+    // MARK: Gesture (main thread)
 
     private func trigger(_ kind: Kind) -> DragShiftTrigger { kind == .move ? settings.move : settings.resize }
 
-    private func swallows(_ type: CGEventType, for kind: Kind) -> Bool {
-        let button = trigger(kind).mouseButton
-        guard button != .none, flags == trigger(kind).cgFlags else { return false }
-        switch type {
-        case .leftMouseDown, .leftMouseUp, .leftMouseDragged: return button == .left || button == .either
-        case .rightMouseDown, .rightMouseUp, .rightMouseDragged: return button == .right || button == .either
-        default: return false
-        }
-    }
-
-    private func matches(_ kind: Kind) -> Bool {
-        let t = trigger(kind)
-        guard t.enabled, t.modifiers != 0, flags == t.cgFlags else { return false }
-        switch t.mouseButton {
-        case .none: return true
-        case .left: return leftDown
-        case .right: return rightDown
-        case .either: return leftDown || rightDown
-        }
-    }
-
-    private func evaluate() {
-        let kind: Kind? = matches(.resize) ? .resize : (matches(.move) ? .move : nil)
-        guard kind != active else { return }
+    /// Follows the tap's latest wish (a later event may already have superseded `_`).
+    private func setActive(_: Kind?) {
+        lock.lock()
+        let target = state.wanted
+        lock.unlock()
+        guard target != active else { return }
         if active != nil { end() }
-        guard let kind else { return }
-        active = kind
-        activationPoint = cursor
+        guard let target else { return }
+        active = target
+        activationPoint = WindowAX.mouseLocation
         sessionFailed = false
-        timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer!, forMode: .common)
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     private func end() {
@@ -155,10 +287,31 @@ final class DragShiftModule {
         session = nil
     }
 
+    /// The real keyboard and mouse still hold the combination (the tap can miss a key-up).
+    private func stillHeld(_ kind: Kind) -> Bool {
+        let t = trigger(kind)
+        let flags = CGEventSource.flagsState(.combinedSessionState).intersection(Self.modifierMask)
+        guard t.enabled, flags == t.cgFlags else { return false }
+        let left = CGEventSource.buttonState(.combinedSessionState, button: .left)
+        let right = CGEventSource.buttonState(.combinedSessionState, button: .right)
+        switch t.mouseButton {
+        case .none: return true
+        case .left: return left
+        case .right: return right
+        case .either: return left || right
+        }
+    }
+
     // MARK: Frame loop
 
     private func tick() {
         guard let kind = active else { return }
+        guard stillHeld(kind) else {
+            end()
+            resyncFromHardware()
+            return
+        }
+        let cursor = WindowAX.mouseLocation
         if session == nil {
             guard !sessionFailed, hypot(cursor.x - activationPoint.x, cursor.y - activationPoint.y) >= 2 else { return }
             session = begin(kind, at: activationPoint)
@@ -184,7 +337,7 @@ final class DragShiftModule {
         }
         if frame != session.lastSent {
             session.lastSent = frame
-            write(session.window, frame, kind)
+            write(session.window, frame, kind, session.anchor)
         }
         self.session = session
     }
@@ -201,7 +354,7 @@ final class DragShiftModule {
         let anchor = settings.useQuadrants
             ? DragShiftGeometry.anchor(for: point, in: frame)
             : DragShiftGeometry.Anchor(horizontal: 1, vertical: 1)
-        let screens = WindowAX.screens(stageInset: SnapSettings.shared.stageInset).map(\.visible)
+        let screens = SnapSettings.shared.screens().map(\.visible)
         let targets = settings.snapToWindows ? Self.otherWindowFrames(excluding: window.windowID, near: frame) : []
         return Session(kind: kind, window: window, startFrame: frame, startCursor: point, anchor: anchor,
                        targets: targets, screens: screens, lastSent: frame)
@@ -226,22 +379,28 @@ final class DragShiftModule {
 
     // MARK: Coalesced writer
 
-    private func write(_ window: WindowAX.Window, _ frame: CGRect, _ kind: Kind) {
-        if writing { pending = (window, frame, kind); return }
+    private func write(_ window: WindowAX.Window, _ frame: CGRect, _ kind: Kind, _ anchor: DragShiftGeometry.Anchor) {
+        if writing { pending = (window, frame, kind, anchor); return }
         writing = true
         writer.async { [weak self] in
             if kind == .move {
                 WindowAX.setPosition(window, frame.origin)
             } else {
                 WindowAX.setSize(window, frame.size)
-                WindowAX.setPosition(window, frame.origin)
+                // An app with a minimum (or stepped) size may refuse the size: keep the edge
+                // opposite the one being dragged where it was instead of letting the window drift.
+                var origin = frame.origin
+                if anchor.horizontal < 0 || anchor.vertical < 0, let actual = WindowAX.frame(of: window)?.size {
+                    origin = DragShiftGeometry.origin(for: frame, actualSize: actual, anchor: anchor)
+                }
+                WindowAX.setPosition(window, origin)
             }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.writing = false
                 if let next = self.pending {
                     self.pending = nil
-                    self.write(next.0, next.1, next.2)
+                    self.write(next.0, next.1, next.2, next.3)
                 }
             }
         }
@@ -355,6 +514,13 @@ enum DragShiftGeometry {
             guides.append(CGRect(x: left, y: y, width: right - left, height: 0))
         }
         return SnapResult(frame: result, guides: guides)
+    }
+
+    /// Where a resized window goes when the app gave it `actualSize` instead of the asked size:
+    /// the edges not being dragged stay put.
+    static func origin(for wanted: CGRect, actualSize: CGSize, anchor: Anchor) -> CGPoint {
+        CGPoint(x: anchor.horizontal < 0 ? wanted.maxX - actualSize.width : wanted.minX,
+                y: anchor.vertical < 0 ? wanted.maxY - actualSize.height : wanted.minY)
     }
 
     static func rounded(_ rect: CGRect) -> CGRect {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import SwiftUI
@@ -7,12 +8,20 @@ struct SpaceMeta: Codable, Equatable {
     var symbol: String?
     var color: String?
     var note: String?
+    /// The palette slot this Space was given the first time it was seen, so its default colour
+    /// never shifts when other Spaces are added or removed. Unused once `color` is set.
+    var paletteIndex: Int?
 }
 
 /// Names, icons and colours the user gave their Spaces, kept on this Mac.
-/// Keyed by display UUID + global number, so it survives Space ids changing at login.
+/// Keyed by each Space's persistent WindowServer uuid (`SpaceRef.key`), so it survives Space ids
+/// changing at login, reordering, and other Spaces being added or removed.
 final class Store: ObservableObject {
     static let shared = Store()
+
+    /// Offscreen renders and selftests: set before the first `shared` access; nothing is read from
+    /// or written to disk.
+    static var inMemory = false
 
     @Published private(set) var meta: [String: SpaceMeta] = [:]
 
@@ -24,6 +33,7 @@ final class Store: ObservableObject {
     }()
 
     private init() {
+        guard !Self.inMemory else { return }
         load()
         migrateGlobalKeysIfNeeded()
         migrateToSpaceUUIDKeys()
@@ -78,8 +88,10 @@ final class Store: ObservableObject {
     }
 
     func color(for space: SpaceRef) -> Color {
-        if let hex = meta(for: space).color, let color = Color(hex: hex) { return color }
-        return Self.palette[(space.number - 1) % Self.palette.count]
+        let meta = meta(for: space)
+        if let hex = meta.color, let color = Color(hex: hex) { return color }
+        let slot = meta.paletteIndex ?? (space.number - 1)
+        return Self.palette[((slot % Self.palette.count) + Self.palette.count) % Self.palette.count]
     }
 
     func symbol(for space: SpaceRef) -> String {
@@ -117,6 +129,37 @@ final class Store: ObservableObject {
         update(space, m)
     }
 
+    /// Gives every Space that has none a palette slot, once: the slot its position had (so nothing
+    /// changes colour the first time this runs), unless another Space already holds it, then the
+    /// least used one. Persisted, so later additions and removals never repaint the others.
+    func assignDefaultColors(to spaces: [SpaceRef]) {
+        let unassigned = spaces.filter { meta[$0.key]?.paletteIndex == nil }
+        guard !unassigned.isEmpty else { return }
+        var uses = [Int](repeating: 0, count: Self.palette.count)
+        for space in spaces {
+            if let slot = meta[space.key]?.paletteIndex { uses[(slot % uses.count + uses.count) % uses.count] += 1 }
+        }
+        for space in unassigned {
+            let preferred = (space.number - 1) % uses.count
+            let least = uses.min() ?? 0
+            let slot = uses[preferred] == least ? preferred : (uses.firstIndex(of: least) ?? preferred)
+            uses[slot] += 1
+            var m = meta[space.key] ?? SpaceMeta()
+            m.paletteIndex = slot
+            meta[space.key] = m
+        }
+        persist()
+        objectWillChange.send()
+    }
+
+    /// Removes everything stored for a Space (it was removed, or a new Space reuses an old key).
+    func forget(_ space: SpaceRef) {
+        guard meta[space.key] != nil else { return }
+        meta[space.key] = nil
+        persist()
+        objectWillChange.send()
+    }
+
     /// Exchange the names, icons and colours of two Spaces, so a drag can reorder what the
     /// person sees without fighting the OS order.
     func swap(_ first: SpaceRef, _ second: SpaceRef) {
@@ -141,7 +184,7 @@ final class Store: ObservableObject {
     }
 
     private func persist() {
-        guard let data = try? JSONEncoder().encode(meta) else { return }
+        guard !Self.inMemory, let data = try? JSONEncoder().encode(meta) else { return }
         try? data.write(to: url, options: .atomic)
     }
 

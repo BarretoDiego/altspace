@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 
@@ -12,7 +13,13 @@ import AppKit
 ///   altspace://symbol/3?to=paintbrush
 ///   altspace://note/3?to=Cliente%20A
 ///   altspace://move-window/3     altspace://move-window/next
-///   altspace://open-url?url=https%3A%2F%2Fexample.com
+///   altspace://open-url?url=https%3A%2F%2Fexample.com   (http/https only)
+///
+/// Any web page can fire a link, so links that destroy or overwrite data —
+/// `space/remove/<n>?force=1`, `environment/save|update/…`, `save-layout` — run only with
+/// `token=<per-install token>` (AltSpace default `commands.token`, readable by local tools such
+/// as the MCP server with `defaults read app.altspace.AltSpace commands.token`) or after the
+/// person confirms on screen. Without it a forced removal falls back to the normal, confirmed one.
 final class CommandRouter {
     static let shared = CommandRouter()
     private let model = SpacesModel.shared
@@ -20,7 +27,17 @@ final class CommandRouter {
 
     private init() {}
 
+    /// Per-install secret for the data-changing links. Created at launch.
+    static var token: String {
+        if let existing = UserDefaults.standard.string(forKey: tokenKey), existing.count >= 32 { return existing }
+        let fresh = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+        UserDefaults.standard.set(fresh, forKey: tokenKey)
+        return fresh
+    }
+    private static let tokenKey = "commands.token"
+
     func install() {
+        _ = Self.token
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handle(_:withReply:)),
@@ -43,6 +60,11 @@ final class CommandRouter {
 
         func value(_ name: String) -> String? {
             query.first { $0.name == name }?.value
+        }
+        /// A data-changing link: runs with the install token, or after the person agrees.
+        func allowed(_ what: String) -> Bool {
+            if let token = value("token"), !token.isEmpty, token == Self.token { return true }
+            return confirm(what)
         }
 
         model.refresh()
@@ -75,7 +97,10 @@ final class CommandRouter {
                 SpaceLifecycleCommands.createOnDisplayUnderMouse()
             case "remove":
                 if let number = parts.dropFirst().first.flatMap({ Int($0) }) {
-                    SpaceLifecycleCommands.remove(number: number, force: value("force") == "1")
+                    // `force` skips the on-screen confirmation, so only a caller holding the
+                    // token may use it; anyone else gets the normal confirmed removal.
+                    let tokenOK = value("token").map { !$0.isEmpty && $0 == Self.token } ?? false
+                    SpaceLifecycleCommands.remove(number: number, force: value("force") == "1" && tokenOK)
                 }
             default: break
             }
@@ -90,6 +115,14 @@ final class CommandRouter {
 
         case "environment":
             // altspace://environment/apply|save|update/<name or id>, altspace://environment/evaluate
+            let verb = argument.lowercased()
+            if verb == "save" || verb == "update" {
+                let name = url.pathComponents.dropFirst(2).joined(separator: "/")
+                let what = verb == "save"
+                    ? "save the current windows as a new environment “\(name.isEmpty ? "Environment" : name)”"
+                    : "overwrite the environment “\(name)” with the current windows"
+                guard allowed(what) else { return }
+            }
             _ = EnvironmentLinks.handle(url)
 
         case "snap-preset":
@@ -106,6 +139,13 @@ final class CommandRouter {
 
         case "setup":
             Panels.shared.showSetup()
+
+        case "launchpad":
+            LaunchpadSurface.shared.toggle()
+
+        case "mission-control":
+            if MissionControlSurface.shared.isVisible { MissionControlSurface.shared.close() }
+            else { MissionControlSurface.shared.show() }
 
         case "settings":
             SettingsWindow.shared.show(section: argument.isEmpty ? nil : argument)
@@ -134,6 +174,7 @@ final class CommandRouter {
             moveWindow(argument, pid: value("pid").flatMap { Int32($0) }, title: value("title"))
 
         case "save-layout":
+            guard allowed("overwrite the saved window layout with the current one") else { return }
             DisplayLayoutKeeper.shared.saveManual(name: "default")
             DisplayLayoutKeeper.shared.saveNow(reason: "url")
 
@@ -143,7 +184,13 @@ final class CommandRouter {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [model] in model.refresh() }
 
         case "open-url":
-            guard let raw = value("url"), let target = URL(string: raw) else { return }
+            // Web pages only: a link must not be able to launch an app or open a local file.
+            guard let raw = value("url"), let target = URL(string: raw),
+                  let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  target.host?.isEmpty == false else {
+                HotkeyLog.write("open-url refused: only http/https links")
+                return
+            }
             model.openInNewWindow(target)
 
         case "focus-window":
@@ -167,6 +214,23 @@ final class CommandRouter {
         default:
             break
         }
+    }
+
+    // MARK: - Confirmation
+
+    /// Asks the person before a link changes data. The link's origin is unknown (any web page
+    /// can fire one), so the default button is the safe one.
+    private func confirm(_ what: String) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Allow a link to \(what)?"
+        alert.informativeText = "An altspace:// link asked for this. If you did not just click or run something that should do it, choose Don't Allow."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Don't Allow")
+        alert.addButton(withTitle: "Allow")
+        let allowed = alert.runModal() == .alertSecondButtonReturn
+        HotkeyLog.write("link confirmation \(allowed ? "allowed" : "refused"): \(what)")
+        return allowed
     }
 
     // MARK: - Snap
@@ -250,8 +314,14 @@ final class CommandRouter {
     private func moveWindow(_ argument: String, pid: Int32? = nil, title: String? = nil) {
         let target: SpaceRef?
         switch argument.lowercased() {
-        case "next": target = model.spaces.first { $0.number == (model.currentSpace?.number ?? 0) + 1 }
-        case "previous": target = model.spaces.first { $0.number == (model.currentSpace?.number ?? 2) - 1 }
+        case "next", "previous":
+            // Step within the active display: Space numbers run across displays, so "+1" from the
+            // last Space of display 1 would land on display 2.
+            guard let current = model.currentSpace else { return }
+            let row = model.spaces.filter { $0.displayUUID == current.displayUUID }
+            let index = row.firstIndex { $0.number == current.number } ?? -1
+            let step = argument.lowercased() == "next" ? 1 : -1
+            target = row.indices.contains(index + step) ? row[index + step] : nil
         default: target = resolve(argument)
         }
         guard let target else { return }

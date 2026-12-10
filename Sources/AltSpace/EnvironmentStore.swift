@@ -51,18 +51,33 @@ final class EnvironmentStore {
     // MARK: - Read / write
 
     func loadAll() -> [EnvironmentSetup] {
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
                                                                         options: [.skipsHiddenFiles]) else { return [] }
         var result: [EnvironmentSetup] = []
-        for file in files where file.pathExtension == "json" && !file.lastPathComponent.contains(".corrupt-") {
+        for file in files where file.pathExtension == "json" && !Self.isSideCopy(file) {
+            if (try? file.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { continue }
             guard let data = try? Data(contentsOf: file) else { continue }
             do {
                 var environment = try Self.decoder().decode(EnvironmentSetup.self, from: data)
                 // The file name is the id; trust it over a hand-edited body.
                 let stem = file.deletingPathExtension().lastPathComponent
                 if url(for: environment.id).lastPathComponent != file.lastPathComponent { environment.id = stem }
+                // Entries this build could not read were skipped; the next save would drop them
+                // for good, so the original is kept next to it first.
+                if EnvironmentConsolidation.entryCounts(json: data) != EnvironmentConsolidation.entryCounts(environment),
+                   !environment.isFromNewerBuild {
+                    let copy = file.deletingPathExtension()
+                        .appendingPathExtension("partial-\(Int(Date().timeIntervalSince1970)).json")
+                    try? FileManager.default.copyItem(at: file, to: copy)
+                    EnvironmentPlatform.log("\(file.lastPathComponent): unreadable entries skipped; original kept as \(copy.lastPathComponent)")
+                }
                 result.append(environment)
             } catch {
+                // A newer build's file is left exactly where it is: that build can still read it.
+                if let version = EnvironmentConsolidation.rawVersion(json: data), version > EnvironmentSetup.currentVersion {
+                    EnvironmentPlatform.log("\(file.lastPathComponent) is from a newer AltSpace (version \(version)); left untouched")
+                    continue
+                }
                 let aside = file.deletingPathExtension()
                     .appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970)).json")
                 try? FileManager.default.moveItem(at: file, to: aside)
@@ -70,6 +85,12 @@ final class EnvironmentStore {
             }
         }
         return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Copies kept next to the environments (`.corrupt-`, `.partial-`), never loaded.
+    private static func isSideCopy(_ file: URL) -> Bool {
+        let name = file.lastPathComponent
+        return name.contains(".corrupt-") || name.contains(".partial-")
     }
 
     func save(_ environment: EnvironmentSetup) throws {
@@ -145,14 +166,24 @@ final class EnvironmentStore {
     /// Turns every per-arrangement snapshot of `DisplayLayoutKeeper` (`layouts/*.json`) that was
     /// not migrated yet into an environment ("Monitor setup 1", …). The old files stay where they
     /// are and keep being read by the keeper. Main thread (reads NSScreen and Store).
+    ///
+    /// Runs once: after the first migration the keeper's later snapshots stay snapshots (they
+    /// used to become a new "Monitor setup N" on every launch). `manual` is the person's
+    /// "Import old layouts": it imports the snapshots not migrated yet.
     @discardableResult
-    func migrateLegacyLayouts(force: Bool = false) -> [EnvironmentSetup] {
-        let already = force ? [] : migratedLayoutNames()
-        let legacy = Layouts(directory: Layouts.defaultDirectory.appendingPathComponent("layouts", isDirectory: true)).layouts()
+    func migrateLegacyLayouts(manual: Bool = false,
+                              layoutsDirectory: URL = Layouts.defaultDirectory.appendingPathComponent("layouts", isDirectory: true),
+                              topology: (() -> LiveTopology)? = nil) -> [EnvironmentSetup] {
+        if !manual, FileManager.default.fileExists(atPath: migrationMarker.path) { return [] }
+        let already = migratedLayoutNames()
+        let legacy = Layouts(directory: layoutsDirectory).layouts()
         let pending = legacy.filter { !already.contains($0.name) && !$0.entries.isEmpty }
-        guard !pending.isEmpty else { return [] }
+        guard !pending.isEmpty else {
+            recordMigrated(already)
+            return []
+        }
 
-        let topology = EnvironmentPlatform.topology()
+        let topology = topology?() ?? EnvironmentPlatform.topology()
         var existing = loadAll()
         var created: [EnvironmentSetup] = []
         var migrated = already
@@ -193,5 +224,56 @@ final class EnvironmentStore {
         }
         recordMigrated(migrated)
         return created
+    }
+
+    // MARK: - Duplicates
+
+    /// Folder the duplicates are moved to (never deleted; moving a file back restores it).
+    var supersededDirectory: URL { directory.appendingPathComponent("superseded", isDirectory: true) }
+
+    /// Moves an environment's file into `superseded/`.
+    func supersede(id: String) throws {
+        let source = url(for: id)
+        let folder = supersededDirectory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var target = folder.appendingPathComponent(source.lastPathComponent)
+        if FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent(source.deletingPathExtension().lastPathComponent
+                + "-\(Int(Date().timeIntervalSince1970)).json")
+        }
+        try FileManager.default.moveItem(at: source, to: target)
+    }
+
+    /// Moves aside the migrated environments that only repeat another one for the same
+    /// monitors and were never edited or applied (see `EnvironmentConsolidation`). Idempotent.
+    @discardableResult
+    func consolidateMigratedDuplicates() -> [EnvironmentSetup] {
+        let all = loadAll()
+        let ids = Set(EnvironmentConsolidation.supersededIDs(all))
+        var moved: [EnvironmentSetup] = []
+        for environment in all where ids.contains(environment.id) {
+            do {
+                try supersede(id: environment.id)
+                moved.append(environment)
+                EnvironmentPlatform.log("duplicate “\(environment.name)” moved to superseded/ (same monitors as another, never edited)")
+            } catch {
+                EnvironmentPlatform.log("could not move duplicate “\(environment.name)” aside: \(error)")
+            }
+        }
+        return moved
+    }
+
+    /// The person's "Merge duplicates": keeps `id` and moves every other environment for the same
+    /// monitors into `superseded/`. Returns how many were moved.
+    @discardableResult
+    func mergeDuplicates(keeping id: String) -> Int {
+        let all = loadAll()
+        guard let keep = all.first(where: { $0.id == id }) else { return 0 }
+        let key = EnvironmentConsolidation.displayKey(keep)
+        var count = 0
+        for other in all where other.id != id && !other.isFromNewerBuild && EnvironmentConsolidation.displayKey(other) == key {
+            if (try? supersede(id: other.id)) != nil { count += 1 }
+        }
+        return count
     }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import Carbon.HIToolbox
 
@@ -32,7 +33,7 @@ enum SnapModule {
         return SnapShortcutStore.shared.registrable.compactMap { item in
             guard let code = item.keyCode else { return nil }
             let action = item.action
-            return CarbonHotKeys.Binding(keyCode: code, carbonModifiers: item.carbonFlags) {
+            return CarbonHotKeys.Binding(keyCode: code, carbonModifiers: item.carbonFlags, id: "snap.\(action.rawValue)") {
                 SnapEngine.shared.perform(action)
             }
         }
@@ -67,7 +68,7 @@ enum SnapModule {
         let menu = NSMenu(title: "Window")
         menu.autoenablesItems = false
         let groupsInline: [SnapAction.Group] = [.halves, .corners, .thirds]
-        let groupsSubmenu: [SnapAction.Group] = [.fourths, .sixths]
+        let groupsSubmenu: [SnapAction.Group] = [.fourths, .sixths, .eighths]
         let groupsAfter: [SnapAction.Group] = [.size, .move, .display]
 
         func add(_ action: SnapAction, to menu: NSMenu) {
@@ -83,7 +84,8 @@ enum SnapModule {
             sub.autoenablesItems = false
             SnapAction.allCases.filter { $0.group == group }.forEach { add($0, to: sub) }
             let parent = NSMenuItem(title: group.rawValue, action: nil, keyEquivalent: "")
-            parent.image = SnapGlyphImage.image(for: group == .fourths ? .firstFourth : .topLeftSixth)
+            parent.image = SnapGlyphImage.image(for: group == .fourths ? .firstFourth
+                                                : group == .sixths ? .topLeftSixth : .topLeftEighth)
             parent.submenu = sub
             menu.addItem(parent)
         }
@@ -211,12 +213,14 @@ enum SnapGlyphImage {
 final class SnapEngine {
     static let shared = SnapEngine()
 
-    /// Last action applied per window: repeat detection, unsnap restore, display hops.
+    /// Last placement per window: repeat detection, unsnap restore, display hops.
     struct Record {
-        /// Action whose geometry the window has now.
-        let action: SnapAction
-        /// Shortcut/menu action that produced it (repeat detection keys on this).
-        let trigger: SnapAction
+        /// Action whose geometry the window has now (nil for a drawn preset).
+        let action: SnapAction?
+        /// Drawn preset's unit rectangle (nil for an action).
+        let unit: CGRect?
+        /// What the person triggered: an action raw value or "preset:<id>" (repeat detection).
+        let trigger: String
         let frame: CGRect
         let cycle: Int
     }
@@ -229,22 +233,32 @@ final class SnapEngine {
 
     func perform(_ action: SnapAction) {
         guard SnapModule.isEnabled, WindowAX.isTrusted else { return }
+        // A shortcut ends any Drag gesture its modifiers started (⌥⌘ arrows share keys with
+        // the Drag defaults some people pick), so the drag cannot pull the window back.
+        DragShiftModule.shared.cancelGesture()
         guard let window = WindowAX.frontWindow() else { NSSound.beep(); return }
         perform(action, on: window)
     }
+
+    /// Halves and edge moves that hop to the adjacent display when repeated, and what they
+    /// become there (Rectangle: left half twice = right half of the display on the left).
+    private static let displayHops: [SnapAction: (forward: Bool, becomes: SnapAction)] = [
+        .leftHalf: (false, .rightHalf), .rightHalf: (true, .leftHalf),
+        .moveLeft: (false, .moveRight), .moveRight: (true, .moveLeft),
+    ]
 
     func perform(_ action: SnapAction, on window: WindowAX.Window) {
         guard !SnapSettings.shared.isIgnored(bundleID: window.bundleID),
               !WindowAX.isFullscreen(window), !WindowAX.isMinimized(window),
               let current = WindowAX.frame(of: window) else { return }
         AXUIElementSetMessagingTimeout(window.element, 1.0)
-        let screens = WindowAX.screens(stageInset: SnapSettings.shared.stageInset)
+        let screens = SnapSettings.shared.screens()
         guard let screen = WindowAX.screen(for: current, in: screens),
               let index = screens.firstIndex(of: screen) else { return }
 
         let record = records[window.key]
-        let repeated = record.map { $0.trigger == action && SnapGeometry.approximatelyEqual($0.frame, current) } ?? false
         let snappedNow = record.map { SnapGeometry.approximatelyEqual($0.frame, current) } ?? false
+        let repeated = snappedNow && record?.trigger == action.rawValue
 
         // Restore
         if action == .restore {
@@ -259,7 +273,7 @@ final class SnapEngine {
         if action == .nextDisplay || action == .previousDisplay {
             guard screens.count > 1 else { return }
             let targetIndex = SnapGeometry.adjacentIndex(from: index, count: screens.count, forward: action == .nextDisplay)
-            hop(window, current: current, from: screen, to: screens[targetIndex], record: snappedNow ? record : nil)
+            hop(window, current: current, to: screens[targetIndex], record: snappedNow ? record : nil)
             return
         }
 
@@ -268,26 +282,31 @@ final class SnapEngine {
         var targetScreen = screen
 
         if repeated, let record {
-            switch settings.repeatMode {
-            case .none:
-                break
-            case .cycleSizes:
+            func cycleSizes() {
                 switch action.group {
                 case .halves where action != .centerHalf, .corners:
                     cycle = record.cycle + 1
                 case .thirds:
-                    actionToRun = Self.nextThird(after: record.action)
+                    actionToRun = Self.nextThird(after: record.action ?? action)
                 default:
                     break
                 }
+            }
+            func hopAdjacent() -> Bool {
+                guard screens.count > 1, record.action == action, let hop = Self.displayHops[action] else { return false }
+                targetScreen = screens[SnapGeometry.adjacentIndex(from: index, count: screens.count, forward: hop.forward)]
+                actionToRun = hop.becomes
+                return true
+            }
+            switch settings.repeatMode {
+            case .none:
+                break
+            case .cycleSizes:
+                cycleSizes()
             case .adjacentDisplay:
-                // Only hop once the window already sits on this side of its display.
-                if screens.count > 1, record.action == action, action == .leftHalf || action == .rightHalf {
-                    let forward = action == .rightHalf
-                    let next = SnapGeometry.adjacentIndex(from: index, count: screens.count, forward: forward)
-                    targetScreen = screens[next]
-                    actionToRun = forward ? .leftHalf : .rightHalf
-                }
+                _ = hopAdjacent()
+            case .adjacentDisplayOrCycle:
+                if Self.displayHops[action] == nil { cycleSizes() } else { _ = hopAdjacent() }
             case .cycleDisplays:
                 if screens.count > 1, record.action == action, action.landscapeTile != nil {
                     targetScreen = screens[SnapGeometry.adjacentIndex(from: index, count: screens.count, forward: true)]
@@ -304,7 +323,7 @@ final class SnapEngine {
             WindowAX.rememberRestoreFrame(current, for: window)
         }
         apply(target, to: window, from: current, visible: targetScreen.visible,
-              record: (actionToRun, action, cycle))
+              record: Record(action: actionToRun, unit: nil, trigger: action.rawValue, frame: target, cycle: cycle))
     }
 
     private static func nextThird(after action: SnapAction) -> SnapAction {
@@ -319,32 +338,62 @@ final class SnapEngine {
         }
     }
 
-    /// Move to another display: re-run the snapped action there, or keep relative size/position.
-    private func hop(_ window: WindowAX.Window, current: CGRect, from source: WindowAX.Screen,
-                     to target: WindowAX.Screen, record: Record?) {
+    /// Move to another display: re-run the snapped action (or drawn preset) there; a window Snap
+    /// did not place is centred keeping its size, like Rectangle.
+    private func hop(_ window: WindowAX.Window, current: CGRect, to target: WindowAX.Screen, record: Record?) {
         var options = settings.geometryOptions
-        let frame: CGRect
-        if let record, record.action.landscapeTile != nil || record.action == .almostMaximize {
+        var frame = SnapGeometry.frame(centering: current, on: target.visible)
+        if let record, let action = record.action, action.landscapeTile != nil || action == .almostMaximize {
             options.cycle = record.cycle
-            frame = SnapGeometry.frame(for: record.action, in: target.visible, current: current,
-                                       gaps: settings.gaps, options: options)
-                ?? SnapGeometry.frame(mapping: current, from: source.visible, to: target.visible)
-        } else {
-            frame = SnapGeometry.frame(mapping: current, from: source.visible, to: target.visible)
+            frame = SnapGeometry.frame(for: action, in: target.visible, current: current,
+                                       gaps: settings.gaps, options: options) ?? frame
+        } else if let record, let unit = record.unit {
+            frame = SnapGeometry.frame(unit: unit, in: target.visible, gaps: settings.gaps)
         }
         apply(frame, to: window, from: current, visible: target.visible,
-              record: record.map { ($0.action, $0.trigger, $0.cycle) })
+              record: record.map { Record(action: $0.action, unit: $0.unit, trigger: $0.trigger, frame: frame, cycle: $0.cycle) })
     }
 
     private func apply(_ target: CGRect, to window: WindowAX.Window, from current: CGRect,
-                       visible: CGRect?, record: (SnapAction, SnapAction, Int)?) {
+                       visible: CGRect?, record: Record?) {
         HotkeyLog.write("snap apply target=\(Int(target.origin.x)),\(Int(target.origin.y)) \(Int(target.width))x\(Int(target.height)) from=\(Int(current.width))x\(Int(current.height))")
         SnapFootprint.shared.flash(from: current, to: target)
         let actual = WindowAX.apply(target, to: window, visible: visible) ?? target
-        if let (action, trigger, cycle) = record {
-            records[window.key] = Record(action: action, trigger: trigger, frame: actual, cycle: cycle)
-            if records.count > 400 { records.removeAll() }
+        if let record {
+            remember(Record(action: record.action, unit: record.unit, trigger: record.trigger, frame: actual, cycle: record.cycle),
+                     for: window)
         }
+    }
+
+    private func remember(_ record: Record, for window: WindowAX.Window) {
+        records[window.key] = record
+        if records.count > 400 { records.removeAll() }
+    }
+
+    /// A drawn preset: tiled with the Snap gaps, remembered like an action (Restore, unsnap by
+    /// dragging, and a repeat that moves it to the next display in the display repeat modes).
+    func applyPreset(id: String, unit: CGRect, to window: WindowAX.Window) {
+        guard !SnapSettings.shared.isIgnored(bundleID: window.bundleID),
+              !WindowAX.isFullscreen(window), !WindowAX.isMinimized(window),
+              let current = WindowAX.frame(of: window) else { NSSound.beep(); return }
+        AXUIElementSetMessagingTimeout(window.element, 1.0)
+        let screens = SnapSettings.shared.screens()
+        guard let screen = WindowAX.screen(for: current, in: screens),
+              let index = screens.firstIndex(of: screen) else { return }
+        let trigger = "preset:\(id)"
+        let record = records[window.key]
+        let snappedNow = record.map { SnapGeometry.approximatelyEqual($0.frame, current) } ?? false
+        var targetScreen = screen
+        if snappedNow, record?.trigger == trigger, screens.count > 1,
+           [.adjacentDisplay, .cycleDisplays, .adjacentDisplayOrCycle].contains(settings.repeatMode) {
+            targetScreen = screens[SnapGeometry.adjacentIndex(from: index, count: screens.count, forward: true)]
+        }
+        let target = SnapGeometry.frame(unit: unit, in: targetScreen.visible, gaps: settings.gaps)
+        if !snappedNow || WindowAX.restoreFrame(for: window) == nil {
+            WindowAX.rememberRestoreFrame(current, for: window)
+        }
+        apply(target, to: window, from: current, visible: targetScreen.visible,
+              record: Record(action: nil, unit: unit, trigger: trigger, frame: target, cycle: 0))
     }
 
     /// Snap areas: apply a dropped action and remember the pre-drag frame for Restore/unsnap.
@@ -354,7 +403,7 @@ final class SnapEngine {
             WindowAX.rememberRestoreFrame(preDragFrame, for: window)
         }
         let actual = WindowAX.apply(target, to: window, visible: visible) ?? target
-        records[window.key] = Record(action: action, trigger: action, frame: actual, cycle: 0)
+        remember(Record(action: action, unit: nil, trigger: action.rawValue, frame: actual, cycle: 0), for: window)
     }
 
     /// The window was snapped by us and still has that size.
@@ -443,6 +492,10 @@ extension SnapAction {
 /// Watches left-button drags system-wide. Only the window under the cursor is read, once when a
 /// drag starts and a few times until it is clear the window itself is moving; after that every
 /// mouse event is pure arithmetic (edge test + footprint update).
+///
+/// Layers while a window is dragged: no modifier = the edge areas (halves at the edges, quarters
+/// at the corners, as configured); ⌥ thirds; ⌃ sixths; ⌥⌃ eighths. Pressing or releasing a
+/// modifier mid-drag switches the layer at once, without waiting for the mouse to move.
 final class SnapAreaTracker {
     static let shared = SnapAreaTracker()
 
@@ -459,8 +512,10 @@ final class SnapAreaTracker {
     private var currentAction: SnapAction?
     private var currentTarget: CGRect?
     private var currentVisible: CGRect = .zero
-    /// Zones shown while a modifier is held during a drag.
-    private var zoneRects: [CGRect] = []
+    private var currentEdge: SnapEdge?
+    /// Modifier layer shown now (`.edges` when none), and its highlighted zone.
+    private var layer: SnapZoneLayer = .edges
+    private var layerScreen: CGRect = .null
     private var activeZone: Int?
 
     private init() {}
@@ -469,9 +524,10 @@ final class SnapAreaTracker {
     func update() {
         let want = SnapModule.isEnabled && SnapSettings.shared.data.dragToSnap
         if want && monitors.isEmpty {
-            if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] _ in self?.mouseDown() }) { monitors.append(m) }
+            if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] in self?.mouseDown($0) }) { monitors.append(m) }
             if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged], handler: { [weak self] _ in self?.mouseDragged() }) { monitors.append(m) }
             if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp], handler: { [weak self] _ in self?.mouseUp() }) { monitors.append(m) }
+            if let m = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged], handler: { [weak self] _ in self?.flagsChanged() }) { monitors.append(m) }
         } else if !want && !monitors.isEmpty {
             monitors.forEach { NSEvent.removeMonitor($0) }
             monitors.removeAll()
@@ -480,23 +536,34 @@ final class SnapAreaTracker {
     }
 
     private func reset() {
-        if currentAction != nil || !zoneRects.isEmpty { SnapFootprint.shared.hide() }
-        zoneRects = []
+        if currentAction != nil || layer != .edges { SnapFootprint.shared.hide() }
+        layer = .edges
+        layerScreen = .null
         activeZone = nil
         phase = .idle
         window = nil
         currentAction = nil
         currentTarget = nil
+        currentEdge = nil
         probes = 0
     }
 
-    private func mouseDown() {
+    private func mouseDown(_ event: NSEvent) {
         reset()
+        // WindowMover carries windows between Spaces by dragging their title bar: that drag is
+        // AltSpace's own and must not unsnap, resize or preview anything.
+        if let cg = event.cgEvent, WindowMover.isSynthetic(cg) { phase = .ignored; return }
         downPoint = WindowAX.mouseLocation
         phase = .pending
     }
 
+    private func flagsChanged() {
+        guard phase == .tracking else { return }
+        updateArea(at: WindowAX.mouseLocation)
+    }
+
     private func mouseDragged() {
+        if WindowMover.isSynthesizingInput { phase = .ignored }
         let point = WindowAX.mouseLocation
         switch phase {
         case .idle, .ignored:
@@ -534,7 +601,7 @@ final class SnapAreaTracker {
 
     private func beginTracking(_ window: WindowAX.Window, frame: CGRect, cursor: CGPoint) {
         phase = .tracking
-        screens = WindowAX.screens(stageInset: SnapSettings.shared.stageInset)
+        screens = SnapSettings.shared.screens()
         // Dragging a window we snapped gives it back its earlier size, under the cursor.
         if SnapSettings.shared.data.restoreSizeOnUnsnap,
            SnapEngine.shared.snappedRecord(for: window, size: frame.size) != nil,
@@ -548,84 +615,49 @@ final class SnapAreaTracker {
         updateArea(at: cursor)
     }
 
-    /// Areas offered while a modifier is held: ⌥ thirds, ⌃ sixths. No modifier keeps the
-    /// familiar edge behaviour (halves at the edges, quarters at the corners).
-    /// One layer per modifier: ⌥ thirds, ⌃ sixths, ⌥+⌃ eighths (four columns by two rows).
-    /// Holding both is the fine layer: useful on a wide display where a sixth is still large.
-    struct Zone {
-        let rect: CGRect
-        let title: String
-        let action: SnapAction?
-    }
-
-    private func zones(for flags: NSEvent.ModifierFlags, in screen: WindowAX.Screen,
-                       settings: SnapSettingsData) -> [Zone] {
-        func zone(_ action: SnapAction) -> Zone? {
-            guard let rect = SnapGeometry.frame(for: action, in: screen.visible, current: startFrame,
-                                                gaps: settings.gaps,
-                                                options: settings.geometryOptions) else { return nil }
-            return Zone(rect: rect, title: action.title, action: action)
-        }
-
-        if flags.contains(.option) && flags.contains(.control) {
-            // Eighths: split the visible frame into four columns and two rows, honouring gaps.
-            let box = screen.visible.insetBy(dx: CGFloat(settings.gaps.left), dy: CGFloat(settings.gaps.top))
-            let columns = 4, rows = 2
-            var result: [Zone] = []
-            for row in 0..<rows {
-                for column in 0..<columns {
-                    let unit = UnitRect(x: Double(column) / Double(columns),
-                                        y: Double(row) / Double(rows),
-                                        width: 1.0 / Double(columns),
-                                        height: 1.0 / Double(rows))
-                    let rect = SnapGeometry.frame(unit: unit.cgRect, in: box)
-                    let vertical = row == 0 ? "Top" : "Bottom"
-                    let horizontal = ["Left", "Center Left", "Center Right", "Right"][column]
-                    result.append(Zone(rect: rect, title: "\(vertical) \(horizontal)", action: nil))
-                }
-            }
-            return result
-        }
-        if flags.contains(.option) {
-            return [.firstThird, .centerThird, .lastThird].compactMap(zone)
-        }
-        if flags.contains(.control) {
-            return [.topLeftSixth, .topCenterSixth, .topRightSixth,
-                    .bottomLeftSixth, .bottomCenterSixth, .bottomRightSixth].compactMap(zone)
-        }
-        return []
-    }
-
     private func updateArea(at point: CGPoint) {
         let settings = SnapSettings.shared.data
+        guard let screen = WindowAX.screen(containing: point, in: screens) else { return }
+        let flags = NSEvent.modifierFlags
+        let wanted = SnapZoneLayer.layer(option: flags.contains(.option), control: flags.contains(.control))
 
-        // Modifier-driven zones come first: they work anywhere on the screen, not only at edges.
-        if let screen = WindowAX.screen(containing: point, in: screens) {
-            let zones = zones(for: NSEvent.modifierFlags, in: screen, settings: settings)
-            if !zones.isEmpty {
-                let rects = zones.map(\.rect)
-                let inside = rects.firstIndex { $0.contains(point) }
-                zoneRects = rects
-                activeZone = inside
-                currentAction = inside.flatMap { zones[$0].action }
-                currentTarget = inside.map { rects[$0] }
+        // Modifier layers work anywhere on the screen, not only at edges.
+        if wanted != .edges {
+            let zones = SnapAreaGeometry.zones(for: wanted, visible: screen.visible, current: startFrame,
+                                               gaps: settings.gaps, options: settings.geometryOptions)
+            let previous = wanted == layer && screen.frame == layerScreen ? activeZone : nil
+            if let index = SnapAreaGeometry.zoneIndex(at: point, in: zones, previous: previous) {
+                let changed = index != activeZone || wanted != layer || screen.frame != layerScreen
+                layer = wanted
+                layerScreen = screen.frame
+                activeZone = index
+                currentEdge = nil
+                currentAction = zones[index].action
+                currentTarget = zones[index].rect
                 currentVisible = screen.visible
-                // Always show the zones while the modifier is held: hiding when the pointer
-                // crosses a gap made the whole overlay flicker.
-                SnapFootprint.shared.showZones(rects, active: inside, titles: zones.map(\.title))
+                if changed {
+                    if settings.hapticFeedback {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    }
+                    SnapFootprint.shared.showZones(zones.map(\.rect), active: index, titles: zones.map(\.title))
+                }
                 return
             }
         }
-        if !zoneRects.isEmpty {
-            zoneRects = []
+        if layer != .edges {
+            layer = .edges
+            layerScreen = .null
             activeZone = nil
+            currentAction = nil
+            currentTarget = nil
             SnapFootprint.shared.hide()
         }
 
-        guard let screen = WindowAX.screen(containing: point, in: screens),
-              let edge = SnapAreaGeometry.edge(at: point, screenFrame: screen.frame,
+        guard let edge = SnapAreaGeometry.edge(at: point, screenFrame: screen.frame,
                                                margin: CGFloat(settings.snapMargin),
-                                               corner: CGFloat(settings.cornerSize)) else {
+                                               corner: CGFloat(settings.cornerSize),
+                                               screens: screens.map(\.frame), previous: currentEdge) else {
+            currentEdge = nil
             if currentAction != nil {
                 currentAction = nil
                 currentTarget = nil
@@ -633,9 +665,11 @@ final class SnapAreaTracker {
             }
             return
         }
+        currentEdge = edge
         let choice = settings.choice(for: edge, portrait: screen.isPortrait)
         guard let action = SnapAreaGeometry.action(for: choice, at: point, screenFrame: screen.frame,
-                                                   shortEdge: CGFloat(settings.shortEdgeSize), prior: currentAction),
+                                                   shortEdge: CGFloat(settings.shortEdgeSize), prior: currentAction,
+                                                   margin: CGFloat(settings.snapMargin)),
               let target = SnapGeometry.frame(for: action, in: screen.visible, current: startFrame,
                                               gaps: settings.gaps, options: settings.geometryOptions) else {
             if currentAction != nil { currentAction = nil; currentTarget = nil; SnapFootprint.shared.hide() }
@@ -653,21 +687,15 @@ final class SnapAreaTracker {
 
     private func mouseUp() {
         defer { reset() }
-        guard phase == .tracking, let window, let target = currentTarget else { return }
+        guard phase == .tracking, let window, let target = currentTarget, let action = currentAction else { return }
         let visible = currentVisible
         let preDrag = startFrame
-        let action = currentAction
         SnapFootprint.shared.hide()
         currentAction = nil
-        zoneRects = []
+        layer = .edges
         // Let the window server finish the drag before writing the frame.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-            if let action {
-                SnapEngine.shared.applyDropped(action, to: window, preDragFrame: preDrag, target: target, visible: visible)
-            } else {
-                // Eighths have no built-in action: apply the rectangle directly.
-                SnapEngine.shared.applyUnit(target, to: window, from: preDrag, visible: visible)
-            }
+            SnapEngine.shared.applyDropped(action, to: window, preDragFrame: preDrag, target: target, visible: visible)
         }
     }
 }

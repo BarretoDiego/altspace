@@ -15,25 +15,25 @@ Todos os atalhos são **configuráveis** em Ajustes → Atalhos (com gravador de
 | Recurso | Atalho padrão | Estado |
 |---|---|---|
 | Trocar de Space **sem animação/slide** | `⌃⌥1` … `⌃⌥0` | funciona |
-| Switcher de janelas (estilo AltTab, segura para ciclar) | `⌘Tab` e `⌥Tab` | funciona |
-| Overview de Spaces, grade ou **modo nativo** | `⌥⇧Tab` e `⌃Tab` | funciona |
+| Switcher de janelas (estilo AltTab, segura para ciclar) | `⌥Tab` e `⌘Tab` (`⌥⇧Tab` volta) | funciona |
+| Overview de Spaces, grade ou **modo nativo** | `⌃⌥Tab` | funciona |
 | Tomar o gesto do Mission Control | `F3`, `⌃↑` | funciona |
 | Nome, ícone e cor por Space, salvos localmente | — | funciona |
 | Buscar Space por nome, app ou título de janela no overview | digitar | funciona |
 | Renomear no lugar (double-click no nome) | — | funciona |
-| Trocar por nome, estilo Spotlight | `⌃Space` | funciona (precisa de Acessibilidade) |
+| Trocar por nome, estilo Spotlight | `⌃⌥Space` | funciona (precisa de Acessibilidade) |
 | Switcher de **todas as janelas** (AltTab), com o Space de cada uma | `⌃⌥F` | funciona |
-| **Ajustes completos**: atalhos, layout, perfis, permissões, diagnóstico | menu → Ajustes… (⌘,) | funciona |
-| **Layout persistente por arranjo de monitores** (salva sozinho, restaura ao ligar/trocar monitor) | Organise → Restore… | funciona |
+| **Ajustes completos**: geral, módulos, aparência, atalhos, perfis, janelas, ambientes, permissões, diagnóstico | menu → Settings… (⌘,) | funciona |
+| **Layout persistente por arranjo de monitores** (salva sozinho, restaura ao ligar/trocar monitor) | menu → Layout & Profiles | funciona |
 | Menu bar com o nome do Space atual e lista de Spaces | — | funciona |
 | Enviar a janela da frente para outro Space | `⌃⌥⇧1` … `⌃⌥⇧0` | implementado, **bloqueado pela API** (ver Pendências) |
 
 ## Permissões
 
-- **Acessibilidade** — necessária para o event tap que captura `⌥Tab`, `⌃Space` e os demais atalhos globais (o sistema não entrega essas combinações por hotkey comum). Sem ela o menu bar funciona, os atalhos não.
+- **Acessibilidade** — necessária para o event tap que captura `⌥Tab`, `⌘Tab` e os demais atalhos globais (o sistema não entrega essas combinações por hotkey comum). Sem ela o menu bar funciona, os atalhos não.
 - **Gravação de tela** — necessária para os previews. Sem ela os cards caem para o ícone do app (nada quebra).
 
-O app pede as duas na primeira execução e o item "Grant permissions…" do menu reabre o pedido.
+O app pede as duas na primeira execução; o item "Permissions" do menu abre Ajustes → Permissions para reabrir o pedido.
 
 ## Como funciona por dentro
 
@@ -55,7 +55,8 @@ Tudo é feito com as funções privadas do `SkyLight` que o WindowServer expõe 
 
 AltSpace é software livre sob **GPL-3.0-or-later** (`LICENSE`), com um termo adicional da seção 7(b) em
 `NOTICE`: todo projeto que copie, modifique ou se baseie no AltSpace precisa ser distribuído com o
-código aberto, sob a mesma licença, e creditar o AltSpace como base no README e na tela "Sobre/Créditos".
+código aberto, sob a mesma licença, manter o `NOTICE` e creditar o AltSpace nos avisos legais do app
+(a tela "Sobre/Créditos").
 A GPL só alcança quem usa o código; um projeto apenas inspirado, sem código copiado, não fica obrigado.
 
 ## Código de terceiros

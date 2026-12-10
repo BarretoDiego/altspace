@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import ApplicationServices
 import CoreGraphics
@@ -66,12 +67,14 @@ enum WindowAX {
     }
 
     /// Every screen, ordered left→right then top→bottom (the order next/previous display walks).
-    static func screens(stageInset: CGFloat = 0) -> [Screen] {
+    /// `stageInset` leaves room for the Stage Manager strip on the left of every display, or
+    /// only of the displays in `onlyOn` when it is given.
+    static func screens(stageInset: CGFloat = 0, onlyOn: Set<CGDirectDisplayID>? = nil) -> [Screen] {
         let primary = primaryHeight
         return NSScreen.screens.map { screen -> Screen in
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
             var visible = quartz(fromCocoa: screen.visibleFrame, primaryHeight: primary)
-            if stageInset > 0 {
+            if stageInset > 0, onlyOn?.contains(id) ?? true {
                 visible.origin.x += stageInset
                 visible.size.width = max(100, visible.width - stageInset)
             }
@@ -115,6 +118,42 @@ enum WindowAX {
         return (value as? Bool) ?? false
     }
 
+    /// Stage Manager is on and shows its strip of recent apps ("Show recent apps in Stage
+    /// Manager" off stores `AutoHide = 1`: the strip only appears when the pointer reaches it,
+    /// so windows may use the whole width).
+    static var stageStripShown: Bool {
+        guard stageManagerEnabled else { return false }
+        let hidden = CFPreferencesCopyAppValue("AutoHide" as CFString, "com.apple.WindowManager" as CFString)
+        return !((hidden as? Bool) ?? false)
+    }
+
+    /// Displays whose Stage Manager strip is on screen now: the strip's thumbnails are windows of
+    /// the WindowManager process along the left edge of that display. When none can be seen
+    /// (nothing in the strip yet), the display holding the menu bar counts, where the strip
+    /// appears first.
+    static func displaysShowingStageStrip() -> Set<CGDirectDisplayID> {
+        let primary = primaryHeight
+        let displays: [(CGDirectDisplayID, CGRect)] = NSScreen.screens.compactMap { screen in
+            guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            else { return nil }
+            return (id, quartz(fromCocoa: screen.frame, primaryHeight: primary))
+        }
+        var result = Set<CGDirectDisplayID>()
+        if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] {
+            for info in list where (info[kCGWindowOwnerName as String] as? String) == "WindowManager" {
+                guard let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: dict), bounds.width > 20, bounds.height > 20 else { continue }
+                for (id, frame) in displays where frame.contains(CGPoint(x: bounds.midX, y: bounds.midY))
+                    && bounds.midX < frame.minX + frame.width / 4 {
+                    result.insert(id)
+                }
+            }
+        }
+        if result.isEmpty, let main = displays.first { result.insert(main.0) }
+        return result
+    }
+
     // MARK: - Finding windows
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
@@ -141,12 +180,18 @@ enum WindowAX {
 
     /// The window under a Quartz point: hit-test through AX, then climb to the owning window.
     /// Falls back to the CGWindowList stacking order when the hit element has no window.
+    /// The hit test asks the app that owns the topmost window under the point, through that app's
+    /// own element with its own timeout (a timeout set on the system-wide element would apply to
+    /// every Accessibility call AltSpace makes).
     static func window(at point: CGPoint) -> Window? {
         guard isTrusted else { return nil }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.3)
         var hit: AXUIElement?
-        if AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success, let hit {
+        if let owner = ownerPID(at: point) {
+            let app = AXUIElementCreateApplication(owner)
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            if AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) != .success { hit = nil }
+        }
+        if let hit {
             if let window = owningWindow(of: hit) {
                 var pid: pid_t = 0
                 AXUIElementGetPid(window, &pid)
@@ -156,6 +201,22 @@ enum WindowAX {
             }
         }
         return windowFromList(at: point)
+    }
+
+    /// Pid of the topmost normal window under a Quartz point (CGWindowList, no Accessibility).
+    private static func ownerPID(at point: CGPoint) -> pid_t? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        let me = getpid()
+        for info in list {
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.contains(point) else { continue }
+            return pid
+        }
+        return nil
     }
 
     private static func owningWindow(of element: AXUIElement) -> AXUIElement? {

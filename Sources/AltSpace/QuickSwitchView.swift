@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
-/// ⌃Space: a compact list of Spaces. Type a few letters, press Return, you are there.
+/// ⌃⌥Space: a compact list of Spaces. Type a few letters, press Return, you are there.
 ///
 /// The root names its surface and screen for the appearance system; the host may pass the screen
 /// it put the panel on, otherwise the current Space's display is used.
@@ -91,7 +92,15 @@ private struct QuickSwitchContent: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PanelSurface(accent: currentColor))
+        .background(
+            ZStack {
+                // The same floor the window switcher has: even a very translucent theme stays
+                // readable over a bright window behind the panel.
+                RoundedRectangle(cornerRadius: style.panelRadius, style: .continuous)
+                    .fill(style.isDark ? Color.black.opacity(0.42) : Color.white.opacity(0.55))
+                PanelSurface(accent: currentColor)
+            }
+        )
         .overlay(
             RoundedRectangle(cornerRadius: style.panelRadius, style: .continuous)
                 .strokeBorder(style.border, lineWidth: style.borderWidth)

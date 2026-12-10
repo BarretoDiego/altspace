@@ -1,5 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import SwiftUI
+
+/// Two Spaces whose contents a card drag wants to exchange (asked on the target card).
+struct SpaceSwapRequest: Equatable {
+    let source: CGSSpaceID
+    let target: CGSSpaceID
+}
 
 /// What the overview shows while Spaces are being added or removed.
 final class SpaceLifecycleUI: ObservableObject {
@@ -12,11 +19,14 @@ final class SpaceLifecycleUI: ObservableObject {
     /// The card asking "Remove Desktop N?" — only Spaces that hold windows ask.
     @Published var confirming: CGSSpaceID? { didSet { confirmingSince = Date() } }
     private var confirmingSince = Date.distantPast
+    /// The card asking "Swap with Desktop N?" after another card was dropped on it.
+    @Published var swapping: SpaceSwapRequest?
 
     /// A question left over from an overview that was closed (Esc) while asking is dropped when
     /// the next overview opens; one asked by a deep link a moment ago survives the open.
     func dropStaleConfirmation() {
         if confirming != nil, Date().timeIntervalSince(confirmingSince) > 1 { confirming = nil }
+        swapping = nil
     }
     /// Extra darkness over the overview's backdrop while the native Mission Control is under it.
     @Published private(set) var veil = false
@@ -108,10 +118,16 @@ enum OverviewSpaceControls {
             return
         }
         if !confirmed, windowCount(of: space) > 0, ui.confirming != space.id {
-            withAnimation(AppearanceStore.shared.motion.spring(response: 0.28)) { ui.confirming = space.id }
+            withAnimation(AppearanceStore.shared.motion.spring(response: 0.28)) {
+                ui.swapping = nil
+                ui.confirming = space.id
+            }
             return
         }
-        withAnimation(AppearanceStore.shared.motion.ease(0.15)) { ui.confirming = nil }
+        withAnimation(AppearanceStore.shared.motion.ease(0.15)) {
+            ui.confirming = nil
+            ui.swapping = nil
+        }
         performRemove(space)
     }
 
@@ -152,6 +168,13 @@ enum OverviewSpaceControls {
         let model = SpacesModel.shared
         let selected = model.visibleSpaces[safe: model.selection]
 
+        if ui.swapping != nil {
+            switch event.keyCode {
+            case 53: OverviewSpaceActions.cancelSwap(); return true                 // esc
+            case 36, 76: OverviewSpaceActions.confirmSwap(); return true           // return
+            default: break
+            }
+        }
         if let confirming = ui.confirming {
             switch event.keyCode {
             case 53: cancelRemove(); return true                                   // esc
@@ -241,6 +264,7 @@ struct SpaceCardLifecycle: ViewModifier {
     func body(content: Content) -> some View {
         let isRemoving = ui.removing.contains(space.id)
         let isConfirming = ui.confirming == space.id
+        let swapSource = ui.swapping?.target == space.id ? ui.swapping?.source : nil
         let reduceMotion = style.motion.reduceMotion
         content
             .opacity(isRemoving ? 0.45 : 1)
@@ -249,12 +273,15 @@ struct SpaceCardLifecycle: ViewModifier {
                 if isConfirming {
                     RemoveConfirmation(space: space, size: size)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+                } else if let swapSource {
+                    SwapConfirmation(source: swapSource, target: space, size: size)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                 } else if isRemoving {
                     ProgressView().controlSize(.small).allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if isSelected, !isRemoving, !isConfirming,
+                if isSelected, !isRemoving, !isConfirming, swapSource == nil,
                    SpaceLifecycle.shared.removability(of: space) == nil {
                     // Inside the card, not hanging off the corner: the floating "×" read as a
                     // stray button and collided with the badge on the other side.
@@ -360,6 +387,61 @@ private struct RemoveConfirmation: View {
     }
 }
 
+/// "Swap with Desktop 2? Windows, name, icon and colour change places." on the card another card
+/// was dropped on, shrinking to what fits like `RemoveConfirmation`.
+private struct SwapConfirmation: View {
+    let source: CGSSpaceID
+    let target: SpaceRef
+    let size: CGSize
+    @SurfaceTokens(.overview) private var style
+
+    var body: some View {
+        let sourceName = SpacesModel.shared.spaces.first { $0.id == source }.map { Store.shared.name(for: $0) } ?? "that Space"
+        let title = "Swap with \(sourceName)?"
+        let detail = "Windows, name, icon and colour change places with \(Store.shared.name(for: target))."
+        ZStack {
+            RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous)
+                .fill(style.scrimColor.opacity(0.78))
+            ViewThatFits(in: .vertical) {
+                content(title: title, detail: detail)
+                content(title: title, detail: nil)
+                buttons
+            }
+            .padding(10)
+        }
+        .overlay(RoundedRectangle(cornerRadius: style.cardRadius, style: .continuous)
+            .strokeBorder(style.accent, lineWidth: max(1.5, style.borderWidth)))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func content(title: String, detail: String?) -> some View {
+        VStack(spacing: 6) {
+            Text(title)
+                .font(style.type.title)
+                .foregroundStyle(style.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if let detail {
+                Text(detail)
+                    .font(style.type.body)
+                    .foregroundStyle(style.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+            }
+            buttons.padding(.top, 4)
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            SoftButton(title: "Cancel") { OverviewSpaceActions.cancelSwap() }
+            SoftButton(title: "Swap", prominent: true) { OverviewSpaceActions.confirmSwap() }
+        }
+        .fixedSize()
+    }
+}
+
 /// The "+" cell at the end of a display's grid. Same footprint as a card, so it never clips and
 /// never shrinks to a speck whatever the grid density; its content scales with the cell.
 struct AddSpaceTile: View {
@@ -377,7 +459,8 @@ struct AddSpaceTile: View {
         let busy = ui.creatingOn.contains(displayUUID)
         let full = spaceCount >= SpaceLifecycle.maxSpacesPerDisplay
         let lit = hovering && !full
-        let preview = max(0, size.height - SpaceCard.labelHeight)
+        let labelHeight = SpaceCard.labelHeight(for: style)
+        let preview = max(0, size.height - labelHeight)
         let icon = min(40, max(16, min(size.width, preview) * 0.16))
 
         Button {
@@ -409,7 +492,7 @@ struct AddSpaceTile: View {
                     .legible(style)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .frame(height: SpaceCard.labelHeight)
+                    .frame(height: labelHeight)
             }
             .contentShape(Rectangle())
         }

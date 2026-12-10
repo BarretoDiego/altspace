@@ -1,4 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import Carbon.HIToolbox
 
 /// Every user-facing feature AltSpace ships, each one switchable on its own.
 ///
@@ -14,7 +16,7 @@ import Foundation
 /// module is the only owner of "AltSpace owns the native Mission Control"
 /// (`MissionControlOverlay.replaceNative` reads it, it does not store a second key).
 enum FeatureModule: String, CaseIterable, Identifiable {
-    case overview, quickSwitch, switcher, expose, spaceShortcuts, transition, takeover, snap, drag, environments
+    case overview, quickSwitch, missionControl, launchpad, switcher, expose, spaceShortcuts, transition, takeover, snap, drag, environments
 
     var id: String { rawValue }
 
@@ -22,13 +24,15 @@ enum FeatureModule: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "Spaces overview"
         case .quickSwitch: return "Quick switch"
+        case .missionControl: return "Spaces and windows (Mission Control)"
+        case .launchpad: return "Launchpad"
         case .switcher: return "App and window switcher"
         case .expose: return "Exposé"
         case .spaceShortcuts: return "Space shortcuts"
         case .transition: return "Animated Space changes"
         case .takeover: return "Disable native Mission Control"
-        case .snap: return "Snap (Rectangle)"
-        case .drag: return "Drag to move and resize (Swift Shift)"
+        case .snap: return "Snap"
+        case .drag: return "Drag to move and resize"
         case .environments: return "Environments"
         }
     }
@@ -37,14 +41,16 @@ enum FeatureModule: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "Every Space on every monitor, with windows you can drag between them. Replaces Mission Control."
         case .quickSwitch: return "Type a Space's name to jump to it."
+        case .missionControl: return "Every Space on top and the windows of the Space you pick, with drag between them."
+        case .launchpad: return "Every installed app in a grid, with folders, ordering and search."
         case .switcher: return "Replaces ⌘Tab and ⌥Tab with app and window switching across Spaces."
         case .expose: return "This app's windows, this Space's windows or every window, laid out to pick from. Replaces App Exposé."
         case .spaceShortcuts: return "Next, previous, back, jump to Space 1–10 and send the front window there."
         case .transition: return "Scroll through the Spaces to the one you picked instead of the hard cut."
         case .takeover: return "Turns off what opens Apple's Mission Control and App Exposé, and restores it exactly when AltSpace quits. While the overview or Exposé module is off, the keys that open it stay with the system."
-        case .snap: return "Rectangle's shortcuts and screen-edge snapping, with a footprint showing where the window lands."
+        case .snap: return "Shortcuts and screen-edge snapping, with a footprint showing where the window lands."
         case .drag: return "Hold modifiers to move or resize the window under the pointer."
-        case .environments: return "Recognise the connected monitors and apply that setup's Spaces and window layout automatically."
+        case .environments: return "Recognize the connected monitors and apply that setup's Spaces and window layout automatically."
         }
     }
 
@@ -53,7 +59,9 @@ enum FeatureModule: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return ["overviewControl", "overview", "overviewO", "missionControlF3", "missionControlUp"].contains(id)
         case .quickSwitch: return id == "quickSwitch"
-        case .switcher: return ["switcher", "switcherCommand", "switcherCommandReverse", "switcherSameApp", "findWindow"].contains(id)
+        case .missionControl: return id == "missionControlSurface"
+        case .launchpad: return id == "launchpad"
+        case .switcher: return ["switcher", "switcherReverse", "switcherCommand", "switcherCommandReverse", "switcherSameApp", "findWindow"].contains(id)
         case .expose: return ["appExpose", "exposeSpace", "exposeAll"].contains(id)
         case .spaceShortcuts:
             return ["spaceNext", "spacePrevious", "spaceBack"].contains(id) || id.hasPrefix("jump") || id.hasPrefix("send")
@@ -67,6 +75,10 @@ enum FeatureModule: String, CaseIterable, Identifiable {
         case .takeover: return NativeTakeover.isEnabled
         case .snap: return WindowModules.shared.snapEnabled
         case .drag: return WindowModules.shared.dragEnabled
+        case .missionControl:
+            // Off until the desk renders its windows reliably: an overlay that opens empty is
+            // worse than no overlay. Turning it on in Modules is enough to try it.
+            return UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? false
         default: return UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true
         }
     }
@@ -82,9 +94,10 @@ enum FeatureModule: String, CaseIterable, Identifiable {
             return
         case .overview, .expose:
             UserDefaults.standard.set(on, forKey: defaultsKey)
-            // ⌃↑/⌃↓ are only taken from the system while a module actually consumes them;
-            // re-run the takeover so switching the consumer off gives the keys back.
-            if NativeTakeover.isEnabled { NativeTakeover.takeOver() }
+            // ⌃↑/⌃↓ and the corners are only taken from the system while a module consumes
+            // them; re-run the takeover so switching the consumer off gives them back. Dock
+            // restarts are coalesced there (~1 s), so flipping both modules restarts it once.
+            NativeTakeover.takeOver()
         case .snap:
             WindowModules.shared.setSnap(on)
         case .drag:
@@ -115,6 +128,11 @@ enum FeatureModules {
             return false
         }
         switch id {
+        case "appExpose" where isSystemAppExposeKey(id):
+            // ⌃↓ is the system's App Exposé key: only swallowed while ours replaces it.
+            let allowed = MissionControlOverlay.ownsNativeAppExpose
+            if !allowed { diagnosed(id, "the takeover is off, so ⌃↓ belongs to the system") }
+            return allowed
         case "missionControlF3", "missionControlUp":
             // Same condition the replacement itself uses, so registration and behaviour agree.
             let allowed = MissionControlOverlay.ownsNativeMissionControl
@@ -127,6 +145,13 @@ enum FeatureModules {
         default:
             return true
         }
+    }
+
+    /// The App Exposé binding still sits on macOS's own ⌃↓ (a rebind to anything else is the
+    /// person's own key and always registers).
+    private static func isSystemAppExposeKey(_ id: String) -> Bool {
+        guard let shortcut = ShortcutStore.shared.items.first(where: { $0.id == id }) else { return false }
+        return shortcut.keyCode == 125 && shortcut.carbonFlags == UInt32(controlKey)
     }
 
     /// `ALTSPACE_LOG_SHORTCUTS=1` explains why a shortcut was not registered (support/`--doctor`).

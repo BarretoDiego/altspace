@@ -207,7 +207,11 @@ enum EnvironmentPlatform {
         NSEvent.pressedMouseButtons != 0 || Panels.shared.isVisible
     }
 
+    /// Set while `--environments-selftest` runs, so its fixtures never reach the person's log.
+    static var isSelfTesting = false
+
     static func log(_ message: String) {
+        guard !isSelfTesting else { return }
         HotkeyLog.write("environment \(message)")
     }
 }

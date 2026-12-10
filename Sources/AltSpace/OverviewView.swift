@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 import ApplicationServices
@@ -68,7 +69,7 @@ struct OverviewView: View {
             // A click on empty space closes, like clicking the desktop in Mission Control.
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { Panels.shared.dismissOverview() }
+                .onTapGesture { Panels.shared.cancelOverview() }
 
             VStack(spacing: 0) {
                 header
@@ -199,7 +200,7 @@ struct OverviewView: View {
                     .background(
                         Color.clear
                             .contentShape(Rectangle())
-                            .onTapGesture { Panels.shared.dismissOverview() }
+                            .onTapGesture { Panels.shared.cancelOverview() }
                     )
                     .frame(minHeight: geo.size.height, alignment: groups.count == 1 ? .center : .top)
                 }
@@ -217,15 +218,18 @@ struct OverviewView: View {
 
     private func section(_ group: DisplayGroup, available: CGSize, showHeader: Bool) -> some View {
         let aspect = displayAspect(group.id)
+        let labelHeight = SpaceCard.labelHeight(for: style)
         // The "+" tile takes a cell of its own, so the layout counts it.
         let showsAdd = OverviewSpaceControls.showsAddTile(filter: model.filter)
         let layout = OverviewGridLayout(count: group.spaces.count + (showsAdd ? 1 : 0), available: available,
-                                        aspect: aspect, labelHeight: SpaceCard.labelHeight,
+                                        aspect: aspect, labelHeight: labelHeight,
                                         gap: style.gap, rowGap: style.rowGap,
                                         cardWidthRange: style.cardWidthRange)
         OverviewGrid.columns[group.id] = layout.columns
+        // Live previews capture at the size the largest window tile is drawn (pixels).
+        model.liveTilePixels = max(model.liveTilePixels, layout.cardWidth * style.screen.backingScale)
         let rows = chunk(group.spaces, size: layout.columns)
-        let cell = CGSize(width: layout.cardWidth, height: layout.cardWidth / aspect + SpaceCard.labelHeight)
+        let cell = CGSize(width: layout.cardWidth, height: layout.cardWidth / aspect + labelHeight)
         let selectedID = model.visibleSpaces[safe: model.selection]?.id
         let tileOnOwnRow = showsAdd && group.spaces.count % layout.columns == 0
 
@@ -247,8 +251,7 @@ struct OverviewView: View {
                     HStack(spacing: style.gap) {
                         ForEach(row) { space in
                             card(for: space, aspect: aspect)
-                                .frame(width: layout.cardWidth,
-                                       height: layout.cardWidth / aspect + SpaceCard.labelHeight)
+                                .frame(width: cell.width, height: cell.height)
                                 .modifier(SpaceCardLifecycle(space: space, isSelected: space.id == selectedID,
                                                              size: cell, namespace: lifecycleGrid))
                         }
@@ -393,10 +396,10 @@ struct OverviewView: View {
         currentID(on: displayUUID ?? model.currentSpace?.displayUUID ?? "")
     }
 
-    /// The panel that should own the keyboard focus: the display of the current Space.
+    /// The panel that owns the keyboard focus: the active display's (chosen by `Panels` at open).
     private var isKeyDisplay: Bool {
         guard let displayUUID else { return true }
-        return displayUUID == (model.currentSpace?.displayUUID ?? displayUUID)
+        return displayUUID == (Panels.shared.keyDisplayUUID ?? model.currentSpace?.displayUUID ?? displayUUID)
     }
 
     private var thisDisplayColor: Color {
@@ -421,7 +424,7 @@ struct OverviewView: View {
     }
 
     private func displayAspect(_ uuid: String) -> CGFloat {
-        guard let bounds = CGS.shared.displayBounds(uuid: uuid), bounds.height > 0 else { return Design.cardAspect }
+        guard let bounds = model.displayBounds(uuid: uuid), bounds.height > 0 else { return Design.cardAspect }
         return min(3.6, max(1.2, bounds.width / bounds.height))
     }
 

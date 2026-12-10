@@ -789,12 +789,128 @@ enum EnvironmentMigration {
 
 // MARK: - Self test
 
+// MARK: - Duplicates of migrated environments (pure)
+
+/// Old layout snapshots used to be migrated again on every launch, and the keeper's snapshot
+/// name changed with the number of Spaces, so the same monitors ended up as "Monitor setup 2",
+/// "3" and "4". This decides which of those are plain repeats.
+enum EnvironmentConsolidation {
+    /// The monitors an environment is for: each display by hardware identity (or uuid when the
+    /// identity is unknown) and its frame, order-independent.
+    static func displayKey(_ environment: EnvironmentSetup) -> String {
+        environment.fingerprint.map { d -> String in
+            let identity = d.hasHardwareIdentity ? "\(d.vendor)-\(d.model)-\(d.serial)" : d.uuid
+            let f = d.frame
+            return "\(identity)@\(Int(f.minX.rounded())),\(Int(f.minY.rounded())),\(Int(f.width.rounded()))x\(Int(f.height.rounded()))"
+        }
+        .sorted().joined(separator: "|")
+    }
+
+    /// The person did something with it: edited (any save bumps `updatedAt`) or applied it.
+    static func isTouched(_ environment: EnvironmentSetup) -> Bool {
+        environment.lastAppliedAt != nil || environment.updatedAt.timeIntervalSince(environment.createdAt) > 1
+    }
+
+    static func isMigrated(_ environment: EnvironmentSetup) -> Bool {
+        environment.source?.hasPrefix("migrated:") == true
+    }
+
+    /// Migrated, untouched environments that repeat another migrated environment for the same
+    /// monitors. In each group the touched ones are all kept; when none is touched, the newest
+    /// is kept. Environments the person made, and files from a newer build, are never listed.
+    static func supersededIDs(_ environments: [EnvironmentSetup]) -> [String] {
+        let candidates = environments.filter { isMigrated($0) && !$0.isFromNewerBuild }
+        var result: [String] = []
+        for group in Dictionary(grouping: candidates, by: displayKey).values where group.count > 1 {
+            let untouched = group.filter { !isTouched($0) }
+            let keepNewest = untouched.count == group.count
+            let newest = untouched.max { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+            for environment in untouched where !(keepNewest && environment.id == newest?.id) {
+                result.append(environment.id)
+            }
+        }
+        return result.sorted()
+    }
+
+    /// Environments sharing their monitors with at least one other (for "Merge duplicates").
+    static func duplicateGroups(_ environments: [EnvironmentSetup]) -> [[EnvironmentSetup]] {
+        Dictionary(grouping: environments, by: displayKey).values
+            .filter { $0.count > 1 }
+            .map { $0.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+            .sorted { $0[0].name.localizedStandardCompare($1[0].name) == .orderedAscending }
+    }
+
+    /// How many displays, Spaces, windows, apps and rules a decoded environment holds, to tell
+    /// whether tolerant decoding skipped anything.
+    static func entryCounts(_ environment: EnvironmentSetup) -> [Int] {
+        [environment.displays.count, environment.spaceCount, environment.windowCount,
+         environment.apps.count, environment.rules.count]
+    }
+
+    /// The same counts read straight from the JSON (nil when it is not an environment object).
+    static func entryCounts(json data: Data) -> [Int]? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let displays = object["displays"] as? [[String: Any]] ?? []
+        let spaces = displays.flatMap { $0["spaces"] as? [[String: Any]] ?? [] }
+        let windows = spaces.reduce(0) { $0 + (($1["windows"] as? [Any])?.count ?? 0) }
+        return [displays.count, spaces.count, windows,
+                (object["apps"] as? [Any])?.count ?? 0, (object["rules"] as? [Any])?.count ?? 0]
+    }
+
+    /// The `version` field of a file that may not decode.
+    static func rawVersion(json data: Data) -> Int? {
+        (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["version"] as? Int
+    }
+}
+
+extension EnvironmentCore {
+    /// An automatic environment is applied when its monitors arrive. A repeat of the same
+    /// arrangement (wake, a resolution blip, the Dock moving) while that environment is already
+    /// the active one does not apply it again over what the person moved since; launch does.
+    static func shouldReapply(reason: String, signature: String, lastSignature: String?,
+                              activeID: String?, candidateID: String) -> Bool {
+        if reason == "launch" { return true }
+        return !(signature == lastSignature && activeID == candidateID)
+    }
+
+    /// Adds Spaces one at a time and stops as soon as `isCancelled` says the apply was abandoned
+    /// (the environment was deleted or edited): no Space is added for an environment that is gone.
+    /// `create` adds one Space on a display and reports back; `schedule` runs the next step.
+    static func createSpacesSequentially(_ wanted: [String: Int], isCancelled: @escaping () -> Bool,
+                                         create: @escaping (String, @escaping (Bool, String) -> Void) -> Void,
+                                         schedule: @escaping (@escaping () -> Void) -> Void,
+                                         log: @escaping (String) -> Void = { _ in },
+                                         completion: @escaping (Int, Int) -> Void) {
+        var queue = wanted.sorted { $0.key < $1.key }.flatMap { Array(repeating: $0.key, count: min($0.value, 8)) }
+        var created = 0
+        var failed = 0
+        func next() {
+            guard let display = queue.first, !isCancelled() else { return completion(created, failed) }
+            queue.removeFirst()
+            create(display) { ok, message in
+                if ok {
+                    created += 1
+                } else {
+                    let skipped = queue.filter { $0 == display }.count
+                    queue.removeAll { $0 == display }
+                    failed += 1 + skipped
+                    log("could not add a Space on \(display.prefix(8)): \(message)")
+                }
+                schedule { next() }
+            }
+        }
+        next()
+    }
+}
+
 extension EnvironmentCore {
 
     /// Pure scenarios: home (34" ultrawide + 1080p), work (13" notch laptop + 1440p on its
     /// left), laptop alone; rotation, scale change, missing display, Space resolution, window
     /// identification, the plan, Codable round trips.
     static func selfTest() -> (passed: Bool, report: String) {
+        EnvironmentPlatform.isSelfTesting = true
+        defer { EnvironmentPlatform.isSelfTesting = false }
         var lines: [String] = []
         var failures = 0
         func check(_ condition: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
@@ -1084,6 +1200,145 @@ extension EnvironmentCore {
                   "a minimal/older file decodes with defaults")
         } catch {
             check(false, "Codable", "\(error)")
+        }
+
+        // WN-06: duplicates of migrated environments (fixture shaped like a real Mac's data) -----
+        do {
+            let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+            let samsungWide = DisplayDescriptor(uuid: "5A3C0E21", name: "LC34G55T", vendor: 19501, model: 28954, serial: 1234567890,
+                                                isMain: true, frame: CGRect(x: 0, y: 0, width: 3440, height: 1440))
+            let samsungSide = DisplayDescriptor(uuid: "7B2D4C90", name: "LF27T35", vendor: 19501, model: 28799, serial: 1234567891,
+                                                frame: CGRect(x: 3440, y: 206, width: 1920, height: 1080))
+            let oldA = DisplayDescriptor(uuid: "F5EE2458", name: "Display", frame: CGRect(x: 0, y: 30, width: 1920, height: 992), approximate: true)
+            let oldB = DisplayDescriptor(uuid: "9F84F0C1", name: "Display", frame: CGRect(x: 1920, y: -14, width: 1920, height: 1050), approximate: true)
+            func migrated(_ name: String, _ displays: [DisplayDescriptor], created: TimeInterval, applied: Bool = false,
+                          edited: Bool = false, source: String? = "migrated:auto") -> EnvironmentSetup {
+                let createdAt = t0.addingTimeInterval(created)
+                return EnvironmentSetup(id: name.replacingOccurrences(of: " ", with: "-"), name: name, createdAt: createdAt,
+                                        updatedAt: edited ? createdAt.addingTimeInterval(60) : createdAt,
+                                        lastAppliedAt: applied ? createdAt.addingTimeInterval(3600) : nil,
+                                        displays: displays.map { EnvironmentDisplay(descriptor: $0, spaces: [EnvironmentSpace(position: 1)]) },
+                                        applyMode: .never, source: source.map { $0 + "-" + name })
+            }
+            let setup1 = migrated("Monitor setup 1", [oldA, oldB], created: 0, applied: true)
+            let setup2 = migrated("Monitor setup 2", [samsungWide, samsungSide], created: 11_000)
+            let setup3 = migrated("Monitor setup 3", [samsungWide, samsungSide], created: 11_200)
+            let setup4 = migrated("Monitor setup 4", [samsungSide, samsungWide], created: 18_000)
+            let real = [setup1, setup2, setup3, setup4]
+            check(EnvironmentConsolidation.supersededIDs(real) == [setup2.id, setup3.id],
+                  "duplicates: untouched repeats go, the newest and the applied one stay",
+                  "\(EnvironmentConsolidation.supersededIDs(real))")
+            let editedOld = migrated("Monitor setup 2", [samsungWide, samsungSide], created: 11_000, edited: true)
+            let mine = migrated("Casa", [samsungWide, samsungSide], created: 1, source: nil)
+            check(EnvironmentConsolidation.supersededIDs([editedOld, setup3, setup4, mine]) == [setup3.id, setup4.id],
+                  "duplicates: an edited one is kept over newer untouched ones; the person's own never listed")
+            check(EnvironmentConsolidation.duplicateGroups(real).map { $0.map(\.id) } == [[setup2.id, setup3.id, setup4.id]],
+                  "duplicate groups for Merge duplicates")
+
+            // The same on disk, in a temporary folder (never the person's).
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("altspace-consolidate-selftest-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = EnvironmentStore(directory: root.appendingPathComponent("environments", isDirectory: true))
+            for environment in real { try store.save(environment) }
+            let moved = store.consolidateMigratedDuplicates()
+            let left = store.loadAll().map(\.id).sorted()
+            let aside = (try? FileManager.default.contentsOfDirectory(atPath: store.supersededDirectory.path))?.sorted() ?? []
+            check(moved.map(\.id).sorted() == [setup2.id, setup3.id] && left == [setup1.id, setup4.id]
+                  && aside == ["Monitor-setup-2.json", "Monitor-setup-3.json"],
+                  "consolidation moves the repeats into superseded/ (not deleted)", "left \(left) aside \(aside)")
+            check(store.consolidateMigratedDuplicates().isEmpty && store.loadAll().count == 2, "consolidation is idempotent")
+            try store.save(mine)
+            check(store.mergeDuplicates(keeping: setup4.id) == 1 && store.loadAll().map(\.id).sorted() == [setup1.id, setup4.id],
+                  "Merge duplicates keeps the chosen one and moves the rest aside")
+
+            // Migrate once: with the marker present nothing is migrated again, even with new
+            // snapshots in layouts/; without it an empty layouts folder still writes the marker.
+            let layoutsDir = root.appendingPathComponent("layouts", isDirectory: true)
+            try FileManager.default.createDirectory(at: layoutsDir, withIntermediateDirectories: true)
+            let fresh = EnvironmentStore(directory: root.appendingPathComponent("fresh", isDirectory: true))
+            check(fresh.migrateLegacyLayouts(layoutsDirectory: layoutsDir, topology: { LiveTopology(displays: [], spaces: []) }).isEmpty
+                  && FileManager.default.fileExists(atPath: fresh.directory.appendingPathComponent(".migrated-layouts.json").path),
+                  "migration records itself even when there is nothing to migrate")
+            let layout = WindowLayout(name: "auto-new", savedAt: t0, entries: [
+                WindowLayoutEntry(spaceKey: "space:S1", bundleID: "com.apple.Safari", title: "Inbox",
+                                  frame: CGRect(x: 0, y: 25, width: 800, height: 600), isOnPrimaryDisplay: true),
+            ])
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(layout).write(to: layoutsDir.appendingPathComponent("auto-new.json"))
+            check(fresh.migrateLegacyLayouts(layoutsDirectory: layoutsDir, topology: { LiveTopology(displays: [], spaces: []) }).isEmpty
+                  && fresh.loadAll().isEmpty, "a later launch does not migrate new snapshots again")
+        } catch {
+            check(false, "consolidation", "\(error)")
+        }
+
+        // WN-09: an automatic environment is not re-applied for the same arrangement ------------
+        check(EnvironmentCore.shouldReapply(reason: "launch", signature: "A", lastSignature: "A", activeID: "home", candidateID: "home"),
+              "re-apply: launch always applies")
+        check(!EnvironmentCore.shouldReapply(reason: "woke up", signature: "A", lastSignature: "A", activeID: "home", candidateID: "home")
+              && !EnvironmentCore.shouldReapply(reason: "displays changed", signature: "A", lastSignature: "A", activeID: "home", candidateID: "home"),
+              "re-apply: same monitors and already active → left alone")
+        check(EnvironmentCore.shouldReapply(reason: "displays changed", signature: "B", lastSignature: "A", activeID: "home", candidateID: "home")
+              && EnvironmentCore.shouldReapply(reason: "woke up", signature: "A", lastSignature: "A", activeID: nil, candidateID: "home")
+              && EnvironmentCore.shouldReapply(reason: "woke up", signature: "A", lastSignature: "A", activeID: "work", candidateID: "home"),
+              "re-apply: new arrangement, or not active → applies")
+
+        // WN-10: deleting the environment stops Space creation at the next step ----------------
+        do {
+            var cancelled = false
+            var calls: [String] = []
+            var result: (Int, Int)?
+            EnvironmentCore.createSpacesSequentially(["D1": 3, "D2": 2], isCancelled: { cancelled },
+                                                     create: { display, done in calls.append(display); cancelled = true; done(true, "ok") },
+                                                     schedule: { $0() }, completion: { result = ($0, $1) })
+            check(calls == ["D1"] && result?.0 == 1 && result?.1 == 0, "Space creation stops once the apply is cancelled", "\(calls)")
+            var all: [String] = []
+            EnvironmentCore.createSpacesSequentially(["D1": 2, "D2": 12], isCancelled: { false },
+                                                     create: { display, done in all.append(display); done(display == "D1", "x") },
+                                                     schedule: { $0() }, completion: { result = ($0, $1) })
+            check(all == ["D1", "D1", "D2"] && result?.0 == 2 && result?.1 == 8, "Space creation: failures skip that display, 8 max",
+                  "\(all) \(String(describing: result))")
+        }
+
+        // WN-11/12: one unreadable entry or unknown value never loses the environment -----------
+        do {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let newer = Data(#"""
+            {"name":"Trabalho","applyMode":"sometimes","enforcement":{"enabled":true,"userMove":"teleport"},
+             "displays":[{"descriptor":{"uuid":"X"},"spaces":[{"position":1,"windows":[
+               {"bundleID":"a.b","titleMatch":{"kind":"fuzzy","value":"Inbox"}},
+               {"title":"no bundle id"},
+               {"bundleID":"c.d"}]}]}],
+             "apps":[{"bundleID":"a.b"},{"name":"broken"}]}
+            """#.utf8)
+            let env = try decoder.decode(EnvironmentSetup.self, from: newer)
+            check(env.applyMode == .never && env.enforcement.userMove == .ignore && env.enforcement.enabled,
+                  "unknown modes decode to the safe choice (never apply, leave moves alone)")
+            let windows = env.displays.first?.spaces.first?.windows ?? []
+            check(windows.map(\.bundleID) == ["a.b", "c.d"] && windows.first?.titleMatch.kind == .any && env.apps.count == 1,
+                  "an unreadable window/app entry is skipped, the rest kept")
+            check(EnvironmentConsolidation.entryCounts(json: newer) != EnvironmentConsolidation.entryCounts(env),
+                  "skipped entries are detected (the original file is kept as .partial-)")
+
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("altspace-lenient-selftest-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try newer.write(to: root.appendingPathComponent("lossy.json"))
+            try Data(#"{"version":99,"name":7}"#.utf8).write(to: root.appendingPathComponent("future.json"))
+            try Data(#"{"version":1,"name":7}"#.utf8).write(to: root.appendingPathComponent("broken.json"))
+            let loaded = EnvironmentStore(directory: root).loadAll()
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            check(loaded.map(\.id) == ["lossy"] && names.contains("future.json"),
+                  "a newer build's unreadable file stays where it is", "\(names)")
+            check(!names.contains("broken.json") && names.contains { $0.hasPrefix("broken.corrupt-") }
+                  && names.contains { $0.hasPrefix("lossy.partial-") },
+                  "an unreadable current file is moved aside; a partly read one keeps a copy", "\(names)")
+            check(EnvironmentStore(directory: root).loadAll().count == 1, "side copies are never loaded as environments")
+        } catch {
+            check(false, "lenient decoding", "\(error)")
         }
 
         // Runtime (EnvironmentManager): delete/edit during an apply, menu purity, keeper guards --

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import SwiftUI
@@ -35,15 +36,36 @@ final class Permissions: ObservableObject {
         conflicts = Self.conflictingApps()
     }
 
-    /// Apps that install their own shortcuts over ours. Two event taps cannot share ⌥Tab.
+    /// Apps that install their own shortcuts over ours: two event taps cannot share ⌥Tab, and a
+    /// Carbon combination registered first by another app is refused to us. Window managers
+    /// only count while the AltSpace module that replaces them is on.
     static func conflictingApps() -> [NSRunningApplication] {
-        let names = ["Spacepal", "AltTab"]
-        return NSWorkspace.shared.runningApplications.filter { app in
+        NSWorkspace.shared.runningApplications.filter { app in
             guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
-            let name = app.localizedName ?? ""
-            let bundle = app.bundleIdentifier ?? ""
-            return names.contains { name.localizedCaseInsensitiveContains($0) || bundle.localizedCaseInsensitiveContains($0) }
+            return conflictReason(for: app) != nil
         }
+    }
+
+    /// Why `app` fights AltSpace for its shortcuts, or nil when it does not.
+    static func conflictReason(for app: NSRunningApplication) -> String? {
+        let name = app.localizedName ?? ""
+        let bundle = app.bundleIdentifier ?? ""
+        func matches(_ names: [String], _ bundles: [String]) -> Bool {
+            names.contains { name.localizedCaseInsensitiveContains($0) }
+                || bundles.contains { bundle.caseInsensitiveCompare($0) == .orderedSame }
+        }
+        if matches(["Spacepal"], []) { return "Spaces shortcuts and overview" }
+        if matches(["AltTab"], ["com.lwouis.alt-tab-macos"]) { return "⌥Tab / ⌘Tab switcher" }
+        if matches(["BetterTouchTool"], ["com.hegenberg.BetterTouchTool"]) { return "global shortcuts and gestures" }
+        if WindowModules.shared.snapEnabled,
+           matches(["Rectangle"], ["com.knollsoft.Rectangle", "com.knollsoft.Hookshot"]) {
+            return "Snap shortcuts (⌃⌥ arrows, halves, thirds)"
+        }
+        if WindowModules.shared.dragEnabled,
+           matches(["Swift Shift"], ["com.pablopunk.Swift-Shift"]) {
+            return "drag to move and resize"
+        }
+        return nil
     }
 
     func quitConflicts() {

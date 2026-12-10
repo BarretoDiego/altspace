@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import Carbon.HIToolbox
 import Combine
@@ -15,9 +16,49 @@ enum WindowModulesStorage {
 
     static func url(_ name: String) -> URL { directory.appendingPathComponent(name) }
 
+    /// Reads `name`. A file that exists but cannot be read at all is moved aside
+    /// (`<name>.corrupt-<timestamp>`, never deleted) so the defaults that replace it do not
+    /// silently overwrite it on the next save.
     static func load<T: Decodable>(_ type: T.Type, from name: String) -> T? {
         guard let data = try? Data(contentsOf: url(name)) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            moveAside(name, reason: "\(error)")
+            return nil
+        }
+    }
+
+    /// Reads an array element by element: one entry this build cannot read (an action from a
+    /// newer AltSpace, a hand edit) is skipped instead of costing every other entry. When any
+    /// entry was skipped, a copy of the file is kept next to it before anything is rewritten.
+    /// Nil when the file does not exist; the file is moved aside when it is not an array at all.
+    static func loadArray<T: Decodable>(_ type: T.Type, from name: String) -> [T]? {
+        guard let data = try? Data(contentsOf: url(name)) else { return nil }
+        guard let entries = try? JSONDecoder().decode([LossyElement<T>].self, from: data) else {
+            moveAside(name, reason: "not a list")
+            return nil
+        }
+        let values = entries.compactMap(\.value)
+        if values.count != entries.count {
+            keepCopy(name, suffix: "partial")
+            NSLog("AltSpace: \(name): \(entries.count - values.count) unreadable entr(y/ies) skipped; a copy was kept")
+        }
+        return values
+    }
+
+    private static func stamp() -> Int { Int(Date().timeIntervalSince1970) }
+
+    static func moveAside(_ name: String, reason: String) {
+        let source = url(name)
+        let aside = directory.appendingPathComponent("\(name).corrupt-\(stamp())")
+        try? FileManager.default.moveItem(at: source, to: aside)
+        NSLog("AltSpace: \(name) unreadable (\(reason)); moved aside to \(aside.lastPathComponent)")
+    }
+
+    private static func keepCopy(_ name: String, suffix: String) {
+        let copy = directory.appendingPathComponent("\(name).\(suffix)-\(stamp())")
+        try? FileManager.default.copyItem(at: url(name), to: copy)
     }
 
     static func save<T: Encodable>(_ value: T, to name: String) {
@@ -28,6 +69,12 @@ enum WindowModulesStorage {
     }
 }
 
+/// Decodes one element of a list, or nothing when that element cannot be read.
+struct LossyElement<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
 // MARK: - Snap behaviour settings
 
 /// What repeating the same half/corner shortcut does.
@@ -36,6 +83,9 @@ enum SnapRepeatMode: Int, Codable, CaseIterable, Identifiable {
     case cycleSizes = 1
     case adjacentDisplay = 2
     case cycleDisplays = 3
+    /// Rectangle's "across displays and resize": halves and edge moves go to the adjacent
+    /// display, every other action cycles its size.
+    case adjacentDisplayOrCycle = 4
 
     var id: Int { rawValue }
 
@@ -45,6 +95,7 @@ enum SnapRepeatMode: Int, Codable, CaseIterable, Identifiable {
         case .cycleSizes: return "Cycle sizes: ½ → ⅔ → ⅓"
         case .adjacentDisplay: return "Move to the adjacent display"
         case .cycleDisplays: return "Cycle through displays"
+        case .adjacentDisplayOrCycle: return "Halves: adjacent display · others: cycle sizes"
         }
     }
 }
@@ -87,7 +138,7 @@ struct SnapSettingsData: Codable, Equatable {
     var snapMargin: Double = 5
     /// How far along an edge a corner reaches.
     var cornerSize: Double = 20
-    /// Near-corner band on compound edges (quarters near corners).
+    /// Near-corner band on the side edges (top/bottom half near the corners).
     var shortEdgeSize: Double = 145
     var landscapeAreas: [String: SnapAreaChoice] = SnapSettingsData.defaultLandscape
     var portraitAreas: [String: SnapAreaChoice] = SnapSettingsData.defaultPortrait
@@ -97,7 +148,7 @@ struct SnapSettingsData: Codable, Equatable {
 
     static let defaultLandscape: [String: SnapAreaChoice] = [
         key(.topLeft): .act(.topLeft), key(.top): .act(.maximize), key(.topRight): .act(.topRight),
-        key(.left): .compound(.sideHalfWithCornerQuarters), key(.right): .compound(.rightHalfWithCornerQuarters),
+        key(.left): .compound(.leftTopBottomHalf), key(.right): .compound(.rightTopBottomHalf),
         key(.bottomLeft): .act(.bottomLeft), key(.bottom): .compound(.thirds), key(.bottomRight): .act(.bottomRight),
     ]
 
@@ -146,9 +197,21 @@ struct SnapSettingsData: Codable, Equatable {
         snapMargin = (try? c.decodeIfPresent(Double.self, forKey: .snapMargin)) ?? d.snapMargin
         cornerSize = (try? c.decodeIfPresent(Double.self, forKey: .cornerSize)) ?? d.cornerSize
         shortEdgeSize = (try? c.decodeIfPresent(Double.self, forKey: .shortEdgeSize)) ?? d.shortEdgeSize
-        landscapeAreas = (try? c.decodeIfPresent([String: SnapAreaChoice].self, forKey: .landscapeAreas)) ?? d.landscapeAreas
-        portraitAreas = (try? c.decodeIfPresent([String: SnapAreaChoice].self, forKey: .portraitAreas)) ?? d.portraitAreas
+        typealias Areas = [String: LossyElement<SnapAreaChoice>]
+        landscapeAreas = Self.lossyAreas((try? c.decodeIfPresent(Areas.self, forKey: .landscapeAreas)) ?? nil,
+                                         defaults: d.landscapeAreas) ?? d.landscapeAreas
+        portraitAreas = Self.lossyAreas((try? c.decodeIfPresent(Areas.self, forKey: .portraitAreas)) ?? nil,
+                                        defaults: d.portraitAreas) ?? d.portraitAreas
         ignoredApps = (try? c.decodeIfPresent([String].self, forKey: .ignoredApps)) ?? d.ignoredApps
+    }
+
+    /// One edge whose choice this build does not know keeps its default; the others are kept.
+    private static func lossyAreas(_ raw: [String: LossyElement<SnapAreaChoice>]?,
+                                   defaults: [String: SnapAreaChoice]) -> [String: SnapAreaChoice]? {
+        guard let raw else { return nil }
+        var result: [String: SnapAreaChoice] = [:]
+        for (edge, entry) in raw { result[edge] = entry.value ?? defaults[edge] ?? SnapAreaChoice.none }
+        return result
     }
 }
 
@@ -177,12 +240,27 @@ final class SnapSettings: ObservableObject {
         return data.ignoredApps.contains(bundleID)
     }
 
-    /// Stage Manager inset to apply right now.
+    /// Stage Manager inset to apply right now (on the displays `stageDisplays` names).
     var stageInset: CGFloat {
         switch data.stageMode {
         case .never: return 0
         case .always: return CGFloat(data.stageSize)
-        case .automatic: return WindowAX.stageManagerEnabled ? CGFloat(data.stageSize) : 0
+        case .automatic: return WindowAX.stageStripShown ? CGFloat(data.stageSize) : 0
+        }
+    }
+
+    /// The screens Snap tiles on, with the Stage Manager strip left free only where it is drawn:
+    /// "Always" insets every display; "When Stage Manager is on" only displays whose strip is
+    /// visible right now (Stage Manager on, recent apps shown, strip windows on that display).
+    func screens() -> [WindowAX.Screen] {
+        switch data.stageMode {
+        case .never:
+            return WindowAX.screens()
+        case .always:
+            return WindowAX.screens(stageInset: CGFloat(data.stageSize))
+        case .automatic:
+            guard WindowAX.stageStripShown else { return WindowAX.screens() }
+            return WindowAX.screens(stageInset: CGFloat(data.stageSize), onlyOn: WindowAX.displaysShowingStageStrip())
         }
     }
 }
@@ -281,7 +359,7 @@ final class SnapShortcutStore: ObservableObject {
 
     private init() {
         items = Self.defaults
-        if let saved = WindowModulesStorage.load([SnapShortcut].self, from: Self.fileName) {
+        if let saved = WindowModulesStorage.loadArray(SnapShortcut.self, from: Self.fileName) {
             for entry in saved {
                 if let index = items.firstIndex(where: { $0.action == entry.action }) { items[index] = entry }
             }

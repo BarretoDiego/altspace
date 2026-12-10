@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import CoreGraphics
@@ -318,6 +319,7 @@ final class SwitcherMRU {
     private let cap = 400
     private let probe = DispatchQueue(label: "app.altspace.switcher.mru", qos: .utility)
     private var observer: NSObjectProtocol?
+    private var deactivationObserver: NSObjectProtocol?
 
     private init() {}
 
@@ -349,6 +351,22 @@ final class SwitcherMRU {
                     let warm = [previous, wid].compactMap { $0 }
                     if !warm.isEmpty { SwitcherThumbs.shared.request(warm) }
                 }
+            }
+        }
+        // Focus moving between windows of one app (⌘`, a click) activates nothing, so the app's
+        // front window when it is left is the one that was really used last. Queued on the same
+        // serial probe as the activation above, so the newly activated window still ends up first.
+        deactivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            else { return }
+            let pid = app.processIdentifier
+            self.probe.async {
+                guard let wid = Self.frontWindow(of: pid) else { return }
+                DispatchQueue.main.async { self.touch(window: wid) }
             }
         }
     }

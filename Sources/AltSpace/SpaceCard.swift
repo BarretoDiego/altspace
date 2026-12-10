@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -22,9 +23,10 @@ struct SpaceCard: View, Equatable {
     var isRenaming: Bool = false
     @Binding var renaming: String?
 
-    /// Height of the label row. The grid sizes cells with it, so it is fixed; text scales inside.
+    /// Smallest height of the label row.
     static let labelHeight: CGFloat = 34
-    /// The label row height a theme would ideally use (large text). `OverviewView` can adopt it.
+    /// The label row height for the theme's text size; the grid sizes cells with it, so large text
+    /// gets a taller row instead of being clipped.
     static func labelHeight(for style: SurfaceStyle) -> CGFloat { max(labelHeight, style.type.size(13) + 21) }
 
     @SurfaceTokens(.overview) private var style
@@ -50,7 +52,7 @@ struct SpaceCard: View, Equatable {
             preview
                 .aspectRatio(aspect, contentMode: .fit)
             label
-                .frame(height: Self.labelHeight)
+                .frame(height: Self.labelHeight(for: style))
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -104,7 +106,11 @@ struct SpaceCard: View, Equatable {
         .onTapGesture { SpacesModel.shared.switchTo(space) }
         .contextMenu {
             Button("Switch to this Space") { SpacesModel.shared.switchTo(space) }
-            Button("Send the front window here") { _ = SpacesModel.shared.moveFrontWindow(to: space) }
+            // The window that was in front when the overview opened (the overview itself is in front now).
+            if let front = Panels.shared.previousFrontWindow {
+                Button("Send \(front.app) Window Here") { OverviewWindowActions.moveFrontWindow(to: space) }
+                    .disabled(space.isFullscreen)
+            }
             Divider()
             Button("Rename…") { startRename() }
         }

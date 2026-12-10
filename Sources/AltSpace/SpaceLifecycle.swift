@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import ApplicationServices
 import SwiftUI
@@ -84,7 +85,11 @@ final class SpaceLifecycle {
             }
             DispatchQueue.main.async {
                 HotkeyLog.write("lifecycle create display=\(displayUUID.prefix(8)) result=\(result) \(Int(Date().timeIntervalSince(started) * 1000))ms")
-                if case .success(let id) = result { Store.shared.clearMetaForNewSpace(id: id) }
+                if case .success(let id) = result {
+                    Store.shared.clearMetaForNewSpace(id: id)
+                    // A fresh palette slot for the new Space, before anything draws it.
+                    Store.shared.assignDefaultColors(to: CGS.shared.spaces())
+                }
                 self.end(cover, success: result.isSuccess)
                 completion(result)
             }
@@ -121,14 +126,18 @@ final class SpaceLifecycle {
 
         if CGS.shared.currentSpaceID(on: space.displayUUID) == space.id {
             guard let neighbor = neighbor(of: space) else { return completion(.failure(.notRemovable(.lastSpace))) }
-            let reopenOverview = Panels.shared.mode == .overview
             isBusy = true
-            SpacesModel.shared.switchTo(neighbor)
+            if Panels.shared.isOverviewVisible || MissionControlSurface.shared.isVisible {
+                // Our surface is on every Space: switch under it, so it never closes and reopens
+                // (no flash, selection and filter kept).
+                SpacesModel.shared.switchUnderSurface(to: neighbor)
+            } else {
+                SpacesModel.shared.switchTo(neighbor)
+            }
             waitUntilCurrent(neighbor, attempts: 0) { [weak self] landed in
                 guard let self else { return }
                 self.isBusy = false
                 guard landed else { return completion(.failure(.timeout)) }
-                if reopenOverview { Panels.shared.ensureOverview() }
                 self.performRemove(space, completion: completion)
             }
             return
@@ -140,7 +149,6 @@ final class SpaceLifecycle {
         let model = SpacesModel.shared
         let movedWindows = model.windows(on: space).filter { $0.spaceIDs.count == 1 }.map(\.id)
         let predicted = neighbor(of: space)
-        let localCount = model.spaces.filter { $0.displayUUID == space.displayUUID }.count
         let bounds = CGS.shared.displayBounds(uuid: space.displayUUID)
         let cover = begin(.removing(space.number), displayUUID: space.displayUUID)
 
@@ -237,8 +245,9 @@ final class SpaceLifecycle {
         isBusy = true
         Self.suppressNativeReplacement?(2.5)
         SpaceLifecycleUI.shared.setVeil(true)
-        // The overview already sits above Mission Control; anywhere else, bring our own cover.
-        guard Panels.shared.mode != .overview else { return nil }
+        // The overview and the Mission Control surface already sit above the native Mission Control
+        // (their veil darkens it); anywhere else, bring our own cover.
+        guard Panels.shared.mode != .overview, !MissionControlSurface.shared.isVisible else { return nil }
         let cover = SpaceLifecycleCover(activity: activity, displayUUID: displayUUID)
         cover.show()
         return cover
@@ -248,14 +257,16 @@ final class SpaceLifecycle {
         isBusy = false
         SpaceLifecycleUI.shared.setVeil(false)
         cover?.finish(success: success)
-        if Panels.shared.mode == .overview { Self.restoreOverviewFocus() }
+        if Panels.shared.mode == .overview || MissionControlSurface.shared.isVisible { Self.restoreSurfaceFocus() }
     }
 
-    /// Mission Control takes the keyboard while it is up; hand it back to the overview panel
-    /// under the pointer so typing and arrows keep working.
-    static func restoreOverviewFocus() {
+    /// Mission Control takes the keyboard while it is up; hand it back to our surface (the overview
+    /// or the Mission Control surface) — its panel under the pointer — so typing and arrows work.
+    static func restoreSurfaceFocus() {
         let mouse = NSEvent.mouseLocation
-        let panels = NSApp.windows.filter { $0 is AltPanel && $0.contentView != nil }
+        let panels = NSApp.windows.filter {
+            $0.level == .screenSaver && $0.canBecomeKey && $0.contentView != nil && !$0.ignoresMouseEvents
+        }
         guard let panel = panels.first(where: { $0.frame.contains(mouse) }) ?? panels.first else { return }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKey()
@@ -279,26 +290,16 @@ private extension Result {
 // MARK: - Metadata
 
 extension Store {
+    /// The removed Space's entry goes away entirely (no empty tombstone left in spaces.json).
     func clearMeta(for space: SpaceRef) {
-        guard meta[space.key] != nil else { return }
-        write(SpaceMeta(), to: space)
+        forget(space)
     }
 
     /// A brand-new Space starts clean, even if an earlier one at that position left data behind
     /// (e.g. it was removed in the native Mission Control).
     func clearMetaForNewSpace(id: CGSSpaceID) {
-        guard let space = CGS.shared.spaces().first(where: { $0.id == id }),
-              meta[space.key] != nil else { return }
-        write(SpaceMeta(), to: space)
-    }
-
-    /// Through the public setters only (each persists).
-    private func write(_ value: SpaceMeta, to space: SpaceRef) {
-        guard meta(for: space) != value else { return }
-        rename(space, to: value.name ?? "")
-        setColor(space, hex: value.color)
-        setSymbol(space, symbol: value.symbol)
-        setNote(space, note: value.note ?? "")
+        guard let space = CGS.shared.spaces().first(where: { $0.id == id }) else { return }
+        forget(space)
     }
 }
 

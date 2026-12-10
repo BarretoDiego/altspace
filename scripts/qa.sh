@@ -40,7 +40,7 @@ STATE_DIR="$HOME/Library/Application Support/AltSpace"
 STATE="$STATE_DIR/spaces.json"
 STATE_BACKUP="$QA_DIR/spaces.json.bak"
 IPS_DIR="$HOME/Library/Logs/DiagnosticReports"
-HOTKEY_LOG="/tmp/altspace-hotkeys.log"
+HOTKEY_LOG="$HOME/Library/Logs/AltSpace/hotkeys.log"
 
 HELPER="$QA_DIR/space-state"
 JSONCHECK="$QA_DIR/json-valid"

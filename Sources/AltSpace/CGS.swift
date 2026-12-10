@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import CoreGraphics
@@ -265,15 +266,19 @@ final class CGS {
     /// Raising a window right after a Space change is racy: the WindowServer can re-front the
     /// app that was already on that Space. Ask again, a few times, until the target is in front.
     private func raise(window: WindowInfo, attempt: Int) -> Bool {
-        let app = NSRunningApplication(processIdentifier: window.pid)
-        app?.activate(options: [.activateAllWindows])
-
+        // Only the chosen window comes forward: `.activateAllWindows` pulled every window of the app
+        // over the one that was asked for. The private call fronts the process *with that window*;
+        // the AX raise below makes it the app's main window.
         var psn = ProcessSerialNumber()
         let havePSN = GetProcessForPIDCompat(window.pid, &psn) == noErr
         var raised = false
         if havePSN, let setFrontProcess {
             raised = setFrontProcess(&psn, window.id, 0x200) == 0
         }
+        if !raised {
+            NSRunningApplication(processIdentifier: window.pid)?.activate()
+        }
+        Self.axRaise(window)
 
         let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
         HotkeyLog.write("raise wid=\(window.id) pid=\(window.pid) psn=\(havePSN) result=\(raised) front=\(inFront) attempt=\(attempt)")
@@ -283,6 +288,17 @@ final class CGS {
             }
         }
         return raised
+    }
+
+    /// AX calls into another app can stall for its messaging timeout; never on main.
+    private static let raiseQueue = DispatchQueue(label: "app.altspace.cgs.raise", qos: .userInitiated)
+
+    private static func axRaise(_ window: WindowInfo) {
+        raiseQueue.async {
+            guard AXIsProcessTrusted(), let element = WindowAX.element(pid: window.pid, windowID: window.id) else { return }
+            AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        }
     }
 
     /// The Space a window should be shown on: the one on the display the window physically sits
@@ -316,8 +332,10 @@ final class CGS {
         return ((result as? [CGImage]) ?? []).first
     }
 
-    func frontWindow() -> WindowInfo? {
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    /// The front-most on-screen window of `pid` (the frontmost app when nil), top-most first as the
+    /// WindowServer orders them.
+    func frontWindow(of pid: pid_t? = nil) -> WindowInfo? {
+        let front = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for window in raw {
             guard (window[kCGWindowLayer as String] as? Int) == 0,

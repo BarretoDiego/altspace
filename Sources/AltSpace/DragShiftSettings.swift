@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import Carbon.HIToolbox
 import Combine
@@ -42,8 +43,12 @@ struct DragShiftTrigger: Codable, Equatable {
 }
 
 struct DragShiftSettingsData: Codable, Equatable {
-    var move = DragShiftTrigger(modifiers: UInt32(optionKey) | UInt32(cmdKey))
-    var resize = DragShiftTrigger(modifiers: UInt32(controlKey) | UInt32(cmdKey))
+    // ⌃⇧ is the one two-key combination that neither Snap's shortcuts (both Rectangle sets and
+    // the shipped table) nor AltSpace's own use as modifiers, so holding a shortcut's modifiers
+    // never also starts a drag (`--windows-selftest` checks this). Resize is the same keys plus
+    // a left-button drag: hold ⌃⇧ and move = move, add the button = resize.
+    var move = DragShiftTrigger(modifiers: UInt32(controlKey) | UInt32(shiftKey))
+    var resize = DragShiftTrigger(modifiers: UInt32(controlKey) | UInt32(shiftKey), mouseButton: .left)
     /// Resize from the edge/corner nearest the cursor instead of always the bottom-right corner.
     var useQuadrants = true
     /// Edge resistance against other windows and the screen edges.
@@ -94,6 +99,20 @@ final class DragShiftSettings: ObservableObject {
     func isIgnored(bundleID: String?) -> Bool {
         guard let bundleID else { return false }
         return data.ignoredApps.contains(bundleID)
+    }
+
+    /// Snap and AltSpace shortcuts typed with exactly these modifiers. Typing one ends the drag
+    /// (a key press cancels it), but holding the modifiers first moves the window under the
+    /// cursor, so the Drag Keys page warns about them.
+    static func overlappingShortcuts(modifiers: UInt32) -> [String] {
+        guard modifiers != 0 else { return [] }
+        let snap = SnapShortcutStore.shared.registrable
+            .filter { $0.carbonFlags == modifiers }
+            .compactMap { item in item.keyCode.map { SnapKeys.display(keyCode: $0, carbonFlags: item.carbonFlags) + " " + item.action.title } }
+        let own = ShortcutStore.shared.items
+            .filter { $0.enabled && $0.carbonFlags == modifiers }
+            .map { SnapKeys.display(keyCode: $0.keyCode, carbonFlags: $0.carbonFlags) + " " + $0.title }
+        return snap + own
     }
 }
 

@@ -195,6 +195,8 @@ final class EnvironmentManager: ObservableObject {
     private var pending: [PendingPlacement] = [] { didSet { pendingCount = pending.count } }
     private var lastAutomaticApply: [String: Date] = [:]
     private var lastAskedSignature: String?
+    /// Monitors (and their arrangement) the last automatic apply was for.
+    private var lastAutomaticSignature: String?
     private var busyRetries = 0
     private(set) var isRunning = false
     private let workQueue = DispatchQueue(label: "app.altspace.environments", qos: .userInitiated)
@@ -239,6 +241,8 @@ final class EnvironmentManager: ObservableObject {
         guard !isRunning else { return }
         isRunning = true
         store.migrateLegacyLayouts()
+        // Repeats of the same monitors left by earlier builds go to `superseded/` (never deleted).
+        store.consolidateMigratedDuplicates()
         reload()
 
         EnvironmentNotifier.shared.onApply = { [weak self] id in self?.apply(id: id, trigger: .manual("notification")) }
@@ -406,10 +410,22 @@ final class EnvironmentManager: ObservableObject {
         return imported
     }
 
+    /// Environments for the same monitors, for the "Merge duplicates" control.
+    var duplicateGroups: [[EnvironmentSetup]] { EnvironmentConsolidation.duplicateGroups(environments) }
+
+    /// Keeps `id` and moves the other environments for the same monitors into
+    /// `environments/superseded/` (nothing is deleted). Returns how many were moved.
+    @discardableResult
+    func mergeDuplicates(keeping id: String) -> Int {
+        let moved = store.mergeDuplicates(keeping: id)
+        if moved > 0 { reload() }
+        return moved
+    }
+
     /// Imports layout snapshots that appeared after the first migration (new arrangements).
     @discardableResult
     func importOldLayouts() -> Int {
-        let created = store.migrateLegacyLayouts()
+        let created = store.migrateLegacyLayouts(manual: true)
         if !created.isEmpty { reload() }
         return created.count
     }
@@ -557,7 +573,7 @@ final class EnvironmentManager: ObservableObject {
         let mayCreate = manual || environment.createSpacesAutomatically
         if !mayCreate { report.spacesMissing = first.plan.spacesToCreate.values.reduce(0, +) }
 
-        createSpaces(mayCreate ? first.plan.spacesToCreate : [:]) { [weak self] created, failed in
+        createSpaces(mayCreate ? first.plan.spacesToCreate : [:], session: session) { [weak self] created, failed in
             guard let self else { return }
             report.spacesCreated = created
             report.spacesMissing += failed
@@ -665,27 +681,16 @@ final class EnvironmentManager: ObservableObject {
         }
     }
 
-    /// One desktop at a time (Mission Control is driven for each), at most 8 per apply.
-    private func createSpaces(_ wanted: [String: Int], completion: @escaping (Int, Int) -> Void) {
-        var queue = wanted.sorted { $0.key < $1.key }.flatMap { Array(repeating: $0.key, count: min($0.value, 8)) }
-        var created = 0
-        var failed = 0
-        func next() {
-            guard let display = queue.first else { return completion(created, failed) }
-            queue.removeFirst()
-            EnvironmentPlatform.createSpace(on: display) { ok, message in
-                if ok {
-                    created += 1
-                } else {
-                    let skipped = queue.filter { $0 == display }.count
-                    queue.removeAll { $0 == display }
-                    failed += 1 + skipped
-                    EnvironmentPlatform.log("could not add a Space on \(display.prefix(8)): \(message)")
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { next() }
-            }
-        }
-        next()
+    /// One desktop at a time (Mission Control is driven for each), at most 8 per apply; stops when
+    /// the apply is abandoned (the environment deleted or edited meanwhile).
+    private func createSpaces(_ wanted: [String: Int], session: EnvironmentApplySession,
+                              completion: @escaping (Int, Int) -> Void) {
+        EnvironmentCore.createSpacesSequentially(
+            wanted, isCancelled: { session.isCancelled },
+            create: { display, done in EnvironmentPlatform.createSpace(on: display, completion: done) },
+            schedule: { step in DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: step) },
+            log: { EnvironmentPlatform.log($0) },
+            completion: completion)
     }
 
     private func launch(_ apps: [LaunchApp], activate: Bool, completion: @escaping ([LaunchApp], [String]) -> Void) {
@@ -951,12 +956,15 @@ final class EnvironmentManager: ObservableObject {
         switch environment.applyMode {
         case .automatic:
             if let last = lastAutomaticApply[environment.id], Date().timeIntervalSince(last) < 20 { return }
+            guard EnvironmentCore.shouldReapply(reason: reason, signature: signature, lastSignature: lastAutomaticSignature,
+                                                activeID: activeEnvironmentID, candidateID: environment.id) else { return }
             if EnvironmentPlatform.personIsBusy, busyRetries < 6 {
                 busyRetries += 1
                 scheduleEvaluation(reason: reason, delay: 3)
                 return
             }
             busyRetries = 0
+            lastAutomaticSignature = signature
             apply(id: environment.id, trigger: .automatic(reason))
         case .ask:
             // Waking with the same monitors is not news; a new arrangement is.

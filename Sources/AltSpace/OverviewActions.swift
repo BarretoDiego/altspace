@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import ApplicationServices
@@ -31,13 +32,30 @@ enum OverviewWindowActions {
 
     /// A silent move (process assignment, a hop to a display that stays put) works under our
     /// panels; anything that drives the cursor or flips a Space needs the real window on top,
-    /// so the overview steps aside while it runs.
+    /// so the overview steps aside while it runs (hidden, click-through) and comes back as it was.
     private static func needsClearScreen(_ window: WindowInfo, _ space: SpaceRef) -> Bool {
         guard case .success(let plan) = WindowMover.plan(window, to: space) else { return false }
         return !plan.isSilent
     }
 
     // MARK: - Move
+
+    /// "Send the front window here": the window that was in front when the overview opened.
+    static func moveFrontWindow(to space: SpaceRef) {
+        guard let recorded = Panels.shared.previousFrontWindow else {
+            OverviewFeedback.shared.show("No window was in front when the overview opened.", isError: true)
+            return
+        }
+        guard let window = SpacesModel.shared.windows.first(where: { $0.id == recorded.id }) else {
+            OverviewFeedback.shared.show("That window is gone.", isError: true)
+            return
+        }
+        guard !window.spaceIDs.contains(space.id) else {
+            OverviewFeedback.shared.show("\(window.app) is already on \(Store.shared.name(for: space)).", isError: false)
+            return
+        }
+        move(window, to: space)
+    }
 
     static func move(_ window: WindowInfo, to space: SpaceRef) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -54,13 +72,13 @@ enum OverviewWindowActions {
             // Planning reads the WindowServer topology: keep it off the main thread too.
             let clearScreen = needsClearScreen(window, space)
             DispatchQueue.main.async {
-                if clearScreen { Panels.shared.closeAll(animated: false) }
+                if clearScreen { Panels.shared.setOverviewPassThrough(true) }
                 performMove(window, to: space) { ok, reason in
                     let ms = Int((CACurrentMediaTime() - started) * 1000)
                     HotkeyLog.write("overview move wid=\(window.id) app=\(window.app) to=\(space.number) ok=\(ok) clearScreen=\(clearScreen) \(ms)ms \(reason ?? "")")
                     let model = SpacesModel.shared
                     model.refresh()
-                    if clearScreen { Panels.shared.ensureOverview() }
+                    if clearScreen { Panels.shared.setOverviewPassThrough(false) }
                     model.prefetchThumbnails()
                     if ok {
                         OverviewFeedback.shared.show("Moved \(window.app) to \(name)", isError: false)

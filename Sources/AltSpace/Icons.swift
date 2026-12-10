@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -50,6 +51,19 @@ enum Icon: String {
     case snap = "rectangle.split.2x1"
     case modules = "square.grid.2x2"
     case about = "info.square"
+
+    // Settings sidebar
+    case general = "gearshape"
+    case keyboard = "keyboard"
+    case displays = "display.2"
+    case switcher = "rectangle.stack"
+    case launchpad = "square.grid.3x3.fill"
+    case diagnostics = "stethoscope"
+    case aboutCircle = "info.circle.fill"
+    case palette = "paintbrush.fill"
+    case profiles = "person.crop.rectangle.stack"
+    case shield = "checkmark.shield.fill"
+    case chevronDown = "chevron.down"
 }
 
 struct IconView: View {

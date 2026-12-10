@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import Combine
 
@@ -36,6 +37,10 @@ final class WindowModules: ObservableObject {
     @Published private(set) var dragEnabled: Bool
     /// Summary of the most recent automatic or manual import, for the settings view.
     @Published var lastImportSummary: String?
+    /// Imported Rectangle shortcuts that use a combination AltSpace itself also uses (stock
+    /// Rectangle ⌃⌥←/→ against Space switching, for example). Snap wins by default; the settings
+    /// page offers to give those keys back to AltSpace instead.
+    @Published var lastImportCollisions: [SnapRectangleImport.Collision] = []
 
     private var started = false
 
@@ -79,7 +84,25 @@ final class WindowModules: ObservableObject {
               SnapRectangleImport.preferencesExist else { return }
         let report = SnapRectangleImport.run()
         defaults.set(true, forKey: Self.rectangleImportedKey)
+        noteImport(report)
+    }
+
+    /// Shows an import's outcome (summary and key collisions) on the settings page.
+    func noteImport(_ report: SnapRectangleImport.Report) {
         lastImportSummary = report.summary
+        lastImportCollisions = report.collisions
+    }
+
+    /// Resolves import collisions in AltSpace's favour: the colliding Snap shortcuts are
+    /// left unassigned (they can be given other keys on the Shortcuts page).
+    func giveCollidingKeysToAltSpace() {
+        let actions = Set(lastImportCollisions.map(\.action))
+        let items = SnapShortcutStore.shared.items.map { item -> SnapShortcut in
+            guard actions.contains(item.action) else { return item }
+            return SnapShortcut(action: item.action, keyCode: nil, carbonFlags: 0, enabled: item.enabled)
+        }
+        SnapShortcutStore.shared.replaceAll(items)
+        lastImportCollisions = []
     }
 
     // MARK: Toggling
@@ -169,6 +192,8 @@ enum SnapRectangleImport {
         var cleared: [String] = []
         var settings: [String] = []
         var unsupported: [String] = []
+        /// Imported shortcuts whose combination AltSpace's own table also uses.
+        var collisions: [Collision] = []
 
         var summary: String {
             var parts = ["Imported \(shortcuts) Rectangle shortcut\(shortcuts == 1 ? "" : "s")"]
@@ -178,8 +203,18 @@ enum SnapRectangleImport {
             if !unsupported.isEmpty {
                 text += " Not supported here: " + unsupported.sorted().joined(separator: ", ") + "."
             }
+            if !collisions.isEmpty {
+                text += " \(collisions.count) shortcut\(collisions.count == 1 ? "" : "s") also used by AltSpace (Snap’s key wins while Snap is on)."
+            }
             return text
         }
+    }
+
+    struct Collision: Equatable, Identifiable {
+        let action: SnapAction
+        let altSpaceTitle: String
+        let keys: String
+        var id: String { action.rawValue }
     }
 
     static var preferencesExist: Bool { ForeignPreferences.read(WindowModules.rectangleBundleID) != nil }
@@ -224,7 +259,10 @@ enum SnapRectangleImport {
         23: .lastTwoThirds, 24: .lastThird, 25: .moveLeft, 26: .moveRight, 27: .moveUp, 28: .moveDown,
         29: .almostMaximize, 30: .centerHalf, 31: .firstFourth, 32: .secondFourth, 33: .thirdFourth,
         34: .lastFourth, 35: .firstThreeFourths, 36: .lastThreeFourths, 37: .topLeftSixth, 38: .topCenterSixth,
-        39: .topRightSixth, 40: .bottomLeftSixth, 41: .bottomCenterSixth, 42: .bottomRightSixth, 84: .centerTwoThirds,
+        39: .topRightSixth, 40: .bottomLeftSixth, 41: .bottomCenterSixth, 42: .bottomRightSixth,
+        58: .topLeftEighth, 59: .topCenterLeftEighth, 60: .topCenterRightEighth, 61: .topRightEighth,
+        62: .bottomLeftEighth, 63: .bottomCenterLeftEighth, 64: .bottomCenterRightEighth, 65: .bottomRightEighth,
+        84: .centerTwoThirds,
     ]
 
     private static func carbon(fromCocoa raw: Int) -> UInt32 {
@@ -274,14 +312,21 @@ enum SnapRectangleImport {
         // Behaviour
         if let mode = (prefs["subsequentExecutionMode"] as? NSNumber)?.intValue {
             switch mode {
-            case 0, 5: settings.repeatMode = .cycleSizes
-            case 1, 3: settings.repeatMode = .adjacentDisplay
-            case 2, 6: settings.repeatMode = .none
+            case 0: settings.repeatMode = .cycleSizes
+            case 1: settings.repeatMode = .adjacentDisplay
+            case 2: settings.repeatMode = .none
+            case 3: settings.repeatMode = .adjacentDisplayOrCycle
             case 4: settings.repeatMode = .cycleDisplays
-            default: break
+            case 5:
+                settings.repeatMode = .cycleSizes
+                report.unsupported.append("repeated commands mode \(mode) (using “cycle sizes”)")
+            case 6:
+                settings.repeatMode = .none
+                report.unsupported.append("repeated commands mode \(mode) (using “do nothing”)")
+            default:
+                report.unsupported.append("repeated commands mode \(mode) (kept AltSpace’s setting)")
             }
             report.settings.append("repeated commands")
-            if mode == 6 { report.unsupported.append("subsequentExecutionMode=switchSides (mapped to do nothing)") }
         }
         if let gap = ForeignPreferences.double(prefs["gapSize"]) {
             settings.gaps.inner = CGFloat(max(0, gap)); report.settings.append("gaps")
@@ -318,10 +363,12 @@ enum SnapRectangleImport {
         if let v = ForeignPreferences.double(prefs["snapEdgeMarginTop"]) { settings.snapMargin = max(1, v) }
         if let v = ForeignPreferences.double(prefs["cornerSnapAreaSize"]), v > 0 { settings.cornerSize = v }
         if let v = ForeignPreferences.double(prefs["shortEdgeSnapAreaSize"]), v > 0 { settings.shortEdgeSize = v }
-        if let landscape = snapAreas(prefs["landscapeSnapAreas"]) {
+        if let landscape = snapAreas(prefs["landscapeSnapAreas"], dropped: &report.unsupported, label: "landscape") {
             settings.landscapeAreas = landscape; report.settings.append("snap areas")
         }
-        if let portrait = snapAreas(prefs["portraitSnapAreas"]) { settings.portraitAreas = portrait }
+        if let portrait = snapAreas(prefs["portraitSnapAreas"], dropped: &report.unsupported, label: "portrait") {
+            settings.portraitAreas = portrait
+        }
 
         // Ignored apps
         var ignored = Set(settings.ignoredApps)
@@ -347,7 +394,9 @@ enum SnapRectangleImport {
     }
 
     /// Rectangle stores snap areas as a JSON array alternating edge number and {action|compound}.
-    static func snapAreas(_ value: Any?) -> [String: SnapAreaChoice]? {
+    /// Areas whose action or compound has no counterpart here are left empty and named in
+    /// `dropped`, so nothing disappears silently.
+    static func snapAreas(_ value: Any?, dropped: inout [String], label: String) -> [String: SnapAreaChoice]? {
         guard let json = value as? String, json != "null", let data = json.data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: data) as? [Any], array.count >= 2 else { return nil }
         var result: [String: SnapAreaChoice] = [:]
@@ -357,13 +406,34 @@ enum SnapRectangleImport {
             defer { index += 2 }
             guard let edgeNumber = (array[index] as? NSNumber)?.intValue, let edge = SnapEdge(rawValue: edgeNumber),
                   let config = array[index + 1] as? [String: Any] else { continue }
-            if let number = (config["action"] as? NSNumber)?.intValue, let action = actionByNumber[number] {
-                result[SnapSettingsData.key(edge)] = .act(action)
-            } else if let number = (config["compound"] as? NSNumber)?.intValue, let compound = SnapCompound(rawValue: number) {
-                result[SnapSettingsData.key(edge)] = .compound(compound)
+            let name = edge.title.lowercased()
+            if let number = (config["action"] as? NSNumber)?.intValue {
+                if let action = actionByNumber[number] {
+                    result[SnapSettingsData.key(edge)] = .act(action)
+                } else {
+                    dropped.append("\(label) \(name) snap area (action \(number))")
+                }
+            } else if let number = (config["compound"] as? NSNumber)?.intValue {
+                if let compound = SnapCompound(rawValue: number), compound.isRectangleCompound {
+                    result[SnapSettingsData.key(edge)] = .compound(compound)
+                } else {
+                    dropped.append("\(label) \(name) snap area (compound \(number))")
+                }
             }
         }
         return result
+    }
+
+    /// Imported shortcuts that use a combination AltSpace's own table also uses.
+    static func collisions(in shortcuts: [SnapShortcut], against altSpace: [Shortcut]) -> [Collision] {
+        shortcuts.compactMap { item in
+            guard item.enabled, let code = item.keyCode, item.carbonFlags != 0,
+                  let own = altSpace.first(where: {
+                      $0.enabled && $0.keyCode == code && $0.carbonFlags == item.carbonFlags
+                  }) else { return nil }
+            return Collision(action: item.action, altSpaceTitle: own.title,
+                             keys: SnapKeys.display(keyCode: code, carbonFlags: item.carbonFlags))
+        }
     }
 
     /// Read Rectangle's preferences and write them into Snap's settings and shortcut table.
@@ -374,7 +444,8 @@ enum SnapRectangleImport {
         }
         var settings = SnapSettings.shared.data
         var shortcuts = SnapShortcutStore.shared.items
-        let report = parse(prefs, into: &settings, shortcuts: &shortcuts)
+        var report = parse(prefs, into: &settings, shortcuts: &shortcuts)
+        report.collisions = collisions(in: shortcuts, against: ShortcutStore.shared.items)
         SnapSettings.shared.data = settings
         SnapShortcutStore.shared.replaceAll(shortcuts)
         return report

@@ -3,13 +3,18 @@ import AppKit
 
 /// Hot corners, kept working but pointed at AltSpace.
 ///
-/// The Dock owns the corners, so the only way to change what they do is to clear the ones we
-/// replace and watch the pointer ourselves. That is what this does: it remembers the original
-/// values (restored when the app quits), clears only the corners whose action we can reproduce,
-/// and triggers our surface when the pointer reaches them.
+/// The Dock owns the corners, so the only way to change what one does is to clear it and watch
+/// the pointer ourselves. Clearing and restoring is `NativeTakeover`'s job (area `hotCorners`:
+/// snapshot, ledger, watchdog, per-module gating, the Settings toggle). This class only watches:
+/// `NativeTakeover` hands it the corners it currently owns, with the value the Dock had.
 ///
-/// Corners we do not replace (Launchpad, Notification Centre, Show Desktop) are left exactly as
-/// they were, so nothing the person configured disappears.
+/// - top-left opens the Spaces overview (the Spaces corner, whatever the Dock had there);
+/// - elsewhere 2 (Mission Control) opens the overview, 3 (Application windows) opens Exposé.
+///
+/// A corner fires once per visit: the pointer has to rest there (`dwell`), and after firing it
+/// has to leave every corner before the next one can fire. Nothing fires while any AltSpace
+/// surface is up, and a visit that began while one was up is spent — closing the overview with
+/// the pointer parked in the corner must not reopen it.
 final class HotCorners {
     static let shared = HotCorners()
 
@@ -18,189 +23,133 @@ final class HotCorners {
         case appExpose
     }
 
-    struct Taken: Codable {
-        var corner: String         // wvous-tl-corner, …
-        var value: Int             // what the Dock had
-        var modifier: Int          // wvous-tl-modifier
+    struct Corner: Equatable {
+        /// "tl", "tr", "bl" or "br".
+        var position: String
         var surface: Surface
     }
 
-    private struct Snapshot: Codable {
-        var taken: [Taken]
-        var at: Date
+    /// Which surface a corner opens, from its position and the Dock's original action
+    /// (2 Mission Control, 3 Application windows). Nil for actions we do not reproduce.
+    static func surface(position: String, original: Int) -> Surface? {
+        guard original == 2 || original == 3 else { return nil }
+        if position == "tl" { return .overview }
+        return original == 2 ? .overview : .appExpose
     }
 
-    private var taken: [Taken] = []
-    private var monitor: Any?
-    private var lastFired = Date.distantPast
-    /// Cheap runaway guard: a corner that fires more than a few times in a row (pointer parked,
-    /// another app also reacting) pauses itself instead of fighting the screen.
-    private var recentFires: [Date] = []
-    private var pausedUntil = Date.distantPast
-    private var snapshotURL: URL {
-        URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Library/Application Support/AltSpace/hot-corners.json")
+    /// One stay of the pointer in a corner. Pure, so `--takeover-selftest` drives it.
+    struct Visit {
+        /// The pointer has to rest in the corner: a fast swipe across it must not open anything.
+        static let dwell: TimeInterval = 0.18
+        private(set) var corner: String?
+        private var since: TimeInterval = 0
+        /// This visit already fired, or began/continued while one of ours was up.
+        private var spent = false
+
+        /// Feeds one pointer sample (`hit`: the owned corner under the pointer, if any) and
+        /// returns the corner to fire now. `modifierHeld` is asked only once the dwell is over.
+        mutating func sample(_ hit: String?, now: TimeInterval, oursVisible: Bool,
+                             modifierHeld: (String) -> Bool = { _ in true }) -> String? {
+            guard let hit else {
+                corner = nil
+                spent = false
+                return nil
+            }
+            if corner != hit {
+                corner = hit
+                since = now
+                spent = false
+            }
+            if spent { return nil }
+            if oursVisible {
+                spent = true                         // no reopen once ours closes
+                return nil
+            }
+            guard now - since >= Self.dwell, modifierHeld(hit) else { return nil }
+            spent = true
+            return hit
+        }
     }
+
+    private(set) var corners: [Corner] = []
+    private var timer: Timer?
+    private var visit = Visit()
 
     private init() {}
 
-    // MARK: - Dock values
-
-    /// Dock action codes that we know how to reproduce.
-    /// 2 = Mission Control, 3 = Application Windows (App Exposé).
-    /// 2 = Mission Control, 3 = Application windows in the Dock's numbering.
-    private static let supported: [Int: Surface] = [2: .overview, 3: .appExpose]
-    private static let positions = ["tl", "tr", "bl", "br"]
-
-    private func dockValue(_ position: String, _ suffix: String) -> Int {
-        UserDefaults(suiteName: "com.apple.dock")?.object(forKey: "wvous-\(position)-\(suffix)") as? Int ?? 0
-    }
-
-    private func setDock(_ position: String, _ suffix: String, _ value: Int) {
-        UserDefaults(suiteName: "com.apple.dock")?.set(value, forKey: "wvous-\(position)-\(suffix)")
-    }
-
-    // MARK: - Lifecycle
-
-    /// Clear the corners we can replace and start watching. Idempotent.
-    func takeOver() {
-        guard taken.isEmpty else { return }
-        var taking: [Taken] = []
-        for position in Self.positions {
-            let value = dockValue(position, "corner")
-            guard let mapped = Self.supported[value] else { continue }
-            // The top-left corner is the Spaces corner by convention here: whatever the Dock had
-            // there, it opens our Spaces view.
-            let surface: Surface = position == "tl" ? .overview : mapped
-            taking.append(Taken(corner: "wvous-\(position)-corner", value: value,
-                                modifier: dockValue(position, "modifier"), surface: surface))
+    /// Called by `NativeTakeover` after every apply/restore with the corners it owns now.
+    func update(_ owned: [Corner]) {
+        guard owned != corners else { return }
+        corners = owned
+        if corners.isEmpty {
+            timer?.invalidate()
+            timer = nil
+            visit = Visit()
+        } else if timer == nil {
+            // Global `.mouseMoved` monitors proved unreliable here, so the pointer is sampled:
+            // `NSEvent.mouseLocation` needs no permission and costs nothing.
+            let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.sample() }
+            timer.tolerance = 0.02
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
         }
-        guard !taking.isEmpty else { return }
-        taken = taking
-        if let data = try? JSONEncoder().encode(Snapshot(taken: taking, at: Date())) {
-            try? data.write(to: snapshotURL, options: .atomic)
-        }
-        for item in taking { setDock(position(item.corner), "corner", 0) }
-        restartDock()
-        installMonitor()
-        HotkeyLog.write("hot corners: took over \(taking.map { "\($0.corner)=\($0.surface.rawValue)" }.joined(separator: " "))")
-    }
-
-    /// Put the Dock's own corners back and stop watching.
-    func restore() {
-        if taken.isEmpty {
-            guard let data = try? Data(contentsOf: snapshotURL),
-                  let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
-            taken = snapshot.taken
-        }
-        for item in taken {
-            setDock(position(item.corner), "corner", item.value)
-            setDock(position(item.corner), "modifier", item.modifier)
-        }
-        taken = []
-        try? FileManager.default.removeItem(at: snapshotURL)
-        restartDock()
-        removeMonitor()
-        HotkeyLog.write("hot corners: restored")
-    }
-
-    /// At launch, pick up a snapshot left by a previous run (crash, kill -9).
-    func reconcile() {
-        if let data = try? Data(contentsOf: snapshotURL),
-           let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            taken = snapshot.taken
-            installMonitor()
-        }
+        HotkeyLog.write("hot corners: watching \(corners.map { "\($0.position)=\($0.surface.rawValue)" }.joined(separator: " "))")
     }
 
     // MARK: - Watching the pointer
 
-    /// Global mouse monitors for `.mouseMoved` proved unreliable here (the events never arrived),
-    /// so the pointer is sampled instead: reading `NSEvent.mouseLocation` needs no permission and
-    /// costs nothing. Edge-triggered, so a pointer parked in the corner fires once.
-    private func installMonitor() {
-        guard monitor == nil else { return }
-        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
-            self?.pointerMoved()
+    private func sample() {
+        let hit = cornerUnderPointer()
+        guard hit != nil || visit.corner != nil else { return }
+        let fired = visit.sample(hit, now: ProcessInfo.processInfo.systemUptime,
+                                 oursVisible: hit != nil && AltSpaceSurfaces.anyVisible,
+                                 modifierHeld: { self.modifierHeld(Self.dockModifier($0)) })
+        guard let fired, let corner = corners.first(where: { $0.position == fired }) else { return }
+        HotkeyLog.write("hot corner \(fired) → \(corner.surface.rawValue)")
+        switch corner.surface {
+        case .overview:
+            guard FeatureModule.overview.isEnabled else { return }
+            Panels.shared.ensureOverview()
+        case .appExpose:
+            guard FeatureModule.expose.isEnabled else { return }
+            ExposeController.shared.ensure(.application(nil))
         }
-        RunLoop.main.add(timer, forMode: .common)
-        monitor = timer
-        HotkeyLog.write("hot corners: sampling pointer (taken=\(taken.count))")
     }
 
-    private func removeMonitor() {
-        if let monitor { (monitor as? Timer)?.invalidate() }
-        monitor = nil
-        insideCorner = nil
-        insideSince = nil
-    }
-
-    private var insideCorner: String?
-    private var insideSince: Date?
-    /// The pointer has to rest in the corner: a fast swipe across it must not open anything.
-    private let dwell: TimeInterval = 0.18
-    private func pointerMoved() {
-        guard !taken.isEmpty, Date() >= pausedUntil,
-              Date().timeIntervalSince(lastFired) > 0.4 else { return }
-        // Never open on top of our own surface: that was the "opens at the wrong time" feeling.
-        guard !Panels.shared.isVisible else { return }
+    /// The owned corner the pointer is in (3 points deep, like the system's trigger area).
+    private func cornerUnderPointer() -> String? {
         let point = NSEvent.mouseLocation
+        let radius: CGFloat = 3
         for screen in NSScreen.screens {
             let frame = screen.frame
             guard point.x >= frame.minX, point.x <= frame.maxX,
                   point.y >= frame.minY, point.y <= frame.maxY else { continue }
-            // 3 points into the corner, like the system's own trigger area.
-            let radius: CGFloat = 3
+            let left = point.x <= frame.minX + radius, right = point.x >= frame.maxX - radius
+            let top = point.y >= frame.maxY - radius, bottom = point.y <= frame.minY + radius
             let hit: String?
-            if point.x <= frame.minX + radius && point.y >= frame.maxY - radius { hit = "tl" }
-            else if point.x >= frame.maxX - radius && point.y >= frame.maxY - radius { hit = "tr" }
-            else if point.x <= frame.minX + radius && point.y <= frame.minY + radius { hit = "bl" }
-            else if point.x >= frame.maxX - radius && point.y <= frame.minY + radius { hit = "br" }
-            else { hit = nil }
-            guard let hit, let item = taken.first(where: { $0.corner == "wvous-\(hit)-corner" }) else { continue }
-            // Edge trigger: fire when the pointer enters, not on every sample while it stays.
-            if insideCorner != hit {
-                insideCorner = hit
-                insideSince = Date()
-                return                       // start the dwell on entry
+            switch (left, right, top, bottom) {
+            case (true, _, true, _): hit = "tl"
+            case (_, true, true, _): hit = "tr"
+            case (true, _, _, true): hit = "bl"
+            case (_, true, _, true): hit = "br"
+            default: hit = nil
             }
-            guard let insideSince, Date().timeIntervalSince(insideSince) >= dwell else { return }
-            guard modifierHeld(item.modifier) else { return }
-
-            lastFired = Date()
-            recentFires = recentFires.filter { Date().timeIntervalSince($0) < 5 } + [Date()]
-            if recentFires.count > 3 {
-                pausedUntil = Date().addingTimeInterval(10)
-                recentFires = []
-                HotkeyLog.write("hot corner \(hit): pausing 10s after repeated triggers")
-                return
-            }
-            HotkeyLog.write("hot corner \(hit) → \(item.surface.rawValue)")
-            switch item.surface {
-            case .overview: Panels.shared.ensureOverview()
-            case .appExpose: Panels.shared.showAppExpose()
-            }
-            return
+            // A point on the seam between two displays belongs to both frames: try the next one.
+            if let hit, corners.contains(where: { $0.position == hit }) { return hit }
         }
-        insideCorner = nil
-        insideSince = nil
+        return nil
     }
 
-    /// The Dock stores its modifier as NSEvent flags (0 = none).
+    /// The Dock's modifier for a corner (`wvous-<pos>-modifier`, NSEvent flags, 0 = none). We
+    /// never change it, so it is read live.
+    private static func dockModifier(_ position: String) -> Int {
+        let value = CFPreferencesCopyAppValue("wvous-\(position)-modifier" as CFString, "com.apple.dock" as CFString)
+        return (value as? NSNumber)?.intValue ?? 0
+    }
+
     private func modifierHeld(_ mask: Int) -> Bool {
         guard mask != 0 else { return true }
         let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue
         return flags & UInt(mask) == UInt(mask)
-    }
-
-    private func position(_ key: String) -> String {
-        key.replacingOccurrences(of: "wvous-", with: "").replacingOccurrences(of: "-corner", with: "")
-    }
-
-    private func restartDock() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        process.arguments = ["Dock"]
-        try? process.run()
     }
 }

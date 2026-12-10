@@ -10,10 +10,9 @@ even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE
 
 ADDITIONAL TERM (GNU GPL v3, section 7(b) — preservation of author attributions)
 
-Any work that copies, modifies or is based on AltSpace, in whole or in part, must preserve this
-NOTICE file and must credit AltSpace as its basis in a place where users will reasonably see it:
-in the project's README and, for applications with a user interface, in an "About"/"Credits"
-screen or the equivalent, with the text:
+Any work that contains AltSpace, in whole or in part, must preserve this NOTICE file and the
+following author attribution in its Appropriate Legal Notices (for an application with a user
+interface, the "About" or "Credits" screen or its equivalent):
 
     Based on AltSpace (https://github.com/<owner>/altspace), licensed under GPL-3.0-or-later.
 

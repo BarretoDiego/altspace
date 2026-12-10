@@ -6,7 +6,7 @@ e provar** cada uma.
 
 | Permissão | Para quê | Como o app pede | Como o app prova |
 |---|---|---|---|
-| Acessibilidade | `⌥Tab`, `⌥⇧Tab`, `⌃Space` (combinações que o sistema reserva) | `AXIsProcessTrustedWithOptions` + deep link | lê as janelas do Finder via AX e confirma resposta |
+| Acessibilidade | `⌥Tab`, `⌘Tab`, `⌥⇧Tab` (combinações que o sistema reserva) | `AXIsProcessTrustedWithOptions` + deep link | lê as janelas do Finder via AX e confirma resposta |
 | Gravação de tela | previews ao vivo de cada Space | `CGRequestScreenCaptureAccess` + deep link | captura uma janela real com `CGSHWCaptureWindowList` e confere o tamanho |
 | Automação | rodar Shortcuts/scripts ao entrar num Space | pedido na primeira automação | executa um `NSAppleScript` inofensivo |
 

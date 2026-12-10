@@ -67,13 +67,17 @@ enum SnapCatalog {
         (.bottomLeft, "Bottom Left Quarter", "Corners", UnitRect(x: 0, y: 0.5, width: 0.5, height: 0.5)),
         (.bottomRight, "Bottom Right Quarter", "Corners", UnitRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)),
         (.maximize, "Full Screen", "Full size", UnitRect(x: 0, y: 0, width: 1, height: 1)),
-        (.almostMaximize, "Almost Full", "Full size", UnitRect(x: 0.03, y: 0.03, width: 0.94, height: 0.94)),
+        (.almostMaximize, "Almost Full", "Full size", UnitRect(x: 0.05, y: 0.05, width: 0.9, height: 0.9)),
         (.center, "Centered", "Full size", UnitRect(x: 0.15, y: 0.1, width: 0.7, height: 0.8)),
     ]
 
     /// The unit rectangle behind a preset, used to draw its glyph.
-    static func unit(for preset: SnapPreset) -> UnitRect? {
+    static func unit(for preset: SnapPreset, almostMaximize: CGSize? = nil) -> UnitRect? {
         if let unit = preset.unit { return unit }
+        if preset.action == .almostMaximize, let size = almostMaximize {
+            // Drawn at the size the person set, so it reads differently from Full Screen.
+            return UnitRect(x: (1 - size.width) / 2, y: (1 - size.height) / 2, width: size.width, height: size.height)
+        }
         if let action = preset.action {
             return featured.first { $0.action == action }?.unit
         }
@@ -90,15 +94,14 @@ final class SnapCustomPresets: ObservableObject {
     var onChange: (() -> Void)?
 
     private init() {
-        if let saved = WindowModulesStorage.load([SnapPreset].self, from: Self.fileName), !saved.isEmpty {
-            items = saved
-        } else {
-            items = Self.starter
-            save()
-        }
+        // Nothing is written here: an unreadable file was moved aside by the loader, a partly
+        // readable one keeps its good entries, and an empty list stays empty (the person deleted
+        // them). The starter set appears only when there is no file yet, and is saved on the
+        // first edit.
+        items = WindowModulesStorage.loadArray(SnapPreset.self, from: Self.fileName) ?? Self.starter
     }
 
-    /// Seeded once, so "centred but compact" exists without the person having to draw it.
+    /// Shown until the first edit when no preset file exists, so "centred but compact" exists without the person having to draw it.
     private static let starter: [SnapPreset] = [
         SnapPreset(id: "custom:centered-compact", name: "Centered Compact",
                    action: nil, unit: UnitRect(x: 0.2, y: 0.15, width: 0.6, height: 0.7),
@@ -185,7 +188,7 @@ extension SnapModule {
                 return true
             }
             if let unit = preset.unit {
-                SnapEngine.shared.applyUnitRect(unit)
+                SnapEngine.shared.applyUnitRect(unit, presetID: preset.id)
                 return true
             }
             return false
@@ -202,38 +205,19 @@ extension SnapModule {
         guard isEnabled, !hotKeysSuspended else { return [] }
         return SnapCustomPresets.shared.items.compactMap { preset in
             guard preset.enabled, let code = preset.keyCode, preset.carbonFlags != 0 else { return nil }
-            return CarbonHotKeys.Binding(keyCode: code, carbonModifiers: preset.carbonFlags) {
-                if let unit = preset.unit { SnapEngine.shared.applyUnitRect(unit) }
+            return CarbonHotKeys.Binding(keyCode: code, carbonModifiers: preset.carbonFlags, id: "snap.preset.\(preset.id)") {
+                if let unit = preset.unit { SnapEngine.shared.applyUnitRect(unit, presetID: preset.id) }
             }
         }
     }
 }
 
 extension SnapEngine {
-    /// Applies a fraction of the visible frame to the focused window. Same guards as `perform`.
-    func applyUnitRect(_ unit: UnitRect) {
+    /// Applies a drawn preset to the focused window. Same guards as `perform`.
+    func applyUnitRect(_ unit: UnitRect, presetID: String) {
         guard SnapModule.isEnabled, WindowAX.isTrusted else { return }
-        guard let window = WindowAX.frontWindow(),
-              !SnapSettings.shared.isIgnored(bundleID: window.bundleID),
-              !WindowAX.isFullscreen(window), !WindowAX.isMinimized(window),
-              let current = WindowAX.frame(of: window) else { NSSound.beep(); return }
-
-        let screens = WindowAX.screens(stageInset: SnapSettings.shared.stageInset)
-        guard let screen = WindowAX.screen(for: current, in: screens) else { return }
-        AXUIElementSetMessagingTimeout(window.element, 1.0)
-        let target = SnapGeometry.frame(unit: unit.sanitized().cgRect, in: screen.visible)
-        // A preset is a snap too: keep the frame it had before, so Restore (⌃⌥⌫) and unsnapping
-        // by dragging work after a custom preset exactly as after a built-in one.
-        if WindowAX.restoreFrame(for: window) == nil {
-            WindowAX.rememberRestoreFrame(current, for: window)
-        }
-        applyUnit(target, to: window, from: current, visible: screen.visible)
-    }
-
-    /// Public wrapper over the private `apply`, so presets move windows the same way actions do
-    /// (footprint flash, Accessibility write, remembered frame for Restore).
-    func applyUnit(_ target: CGRect, to window: WindowAX.Window, from current: CGRect, visible: CGRect) {
-        SnapFootprint.shared.flash(from: current, to: target)
-        _ = WindowAX.apply(target, to: window, visible: visible)
+        DragShiftModule.shared.cancelGesture()
+        guard let window = WindowAX.frontWindow() else { NSSound.beep(); return }
+        applyPreset(id: presetID, unit: unit.sanitized().cgRect, to: window)
     }
 }

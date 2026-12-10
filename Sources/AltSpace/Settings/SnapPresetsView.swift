@@ -12,7 +12,12 @@ struct SnapPresetsView: View {
     @State private var monitor: Any?
     @State private var note: String?
 
+    @ObservedObject private var settings = SnapSettings.shared
+
     private var builtins: [SnapPreset] { SnapModule.catalog().filter(\.isBuiltin) }
+    private var almostMaximize: CGSize {
+        CGSize(width: settings.data.almostMaximizeWidth, height: settings.data.almostMaximizeHeight)
+    }
     private var grouped: [(String, [SnapPreset])] {
         var order: [String] = []
         var buckets: [String: [SnapPreset]] = [:]
@@ -26,7 +31,7 @@ struct SnapPresetsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 22) {
             header
 
             ForEach(grouped, id: \.0) { group, presets in
@@ -37,6 +42,7 @@ struct SnapPresetsView: View {
                                   spacing: 10) {
                             ForEach(presets) { preset in
                                 PresetTile(preset: preset,
+                                           unit: SnapCatalog.unit(for: preset, almostMaximize: almostMaximize),
                                            isRecording: recording == preset.id,
                                            onApply: { SnapModule.performPreset(id: preset.id) },
                                            onToggle: { setEnabled(preset, $0) },
@@ -62,13 +68,13 @@ struct SnapPresetsView: View {
                 SettingsCard {
                     if customs.items.isEmpty {
                         Text("No custom presets yet. Draw one and it appears here and in the Window menu.")
-                            .font(Design.Typeface.label)
-                            .foregroundStyle(.primary.opacity(0.55))
+                            .font(Design.Typeface.body)
+                            .foregroundStyle(SettingsPalette.secondaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         VStack(spacing: 10) {
                             ForEach(Array(customs.items.enumerated()), id: \.element.id) { index, preset in
-                                if index > 0 { Divider().opacity(0.55) }
+                                if index > 0 { SettingsDivider() }
                                 HStack(spacing: 10) {
                                     PresetGlyph(unit: preset.unit)
                                         .frame(width: 46, height: 29)
@@ -77,30 +83,20 @@ struct SnapPresetsView: View {
                                             .font(Design.Typeface.emphasis)
                                         Text(preset.unit?.summary ?? "")
                                             .font(Design.Typeface.label)
-                                            .foregroundStyle(.primary.opacity(0.62))
+                                            .foregroundStyle(SettingsPalette.secondaryText)
                                     }
                                     Spacer()
                                     ShortcutChip(text: preset.display, recording: recording == preset.id) {
                                         record(preset)
                                     }
-                                    Toggle("", isOn: Binding(
+                                    Toggle("Enable \(preset.name)", isOn: Binding(
                                         get: { preset.enabled },
                                         set: { setEnabled(preset, $0) }))
                                         .labelsHidden()
                                         .toggleStyle(.switch)
-                                        .controlSize(.mini)
-                                    Button {
-                                        editing = preset
-                                    } label: {
-                                        IconView(.rename, size: 11, color: .primary.opacity(0.6))
-                                    }
-                                    .buttonStyle(.plain)
-                                    Button {
-                                        customs.remove(preset.id)
-                                    } label: {
-                                        IconView(.close, size: 10, color: .primary.opacity(0.45))
-                                    }
-                                    .buttonStyle(.plain)
+                                        .controlSize(.small)
+                                    SettingsIconButton(icon: .rename, help: "Edit “\(preset.name)”") { editing = preset }
+                                    SettingsIconButton(icon: .close, help: "Delete “\(preset.name)”") { customs.remove(preset.id) }
                                 }
                             }
                         }
@@ -109,9 +105,7 @@ struct SnapPresetsView: View {
             }
 
             if let note {
-                Text(note)
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.6))
+                SettingsNoticeView(message: SettingsMessage(text: note, tone: .success))
             }
         }
         .sheet(item: $editing) { preset in
@@ -129,11 +123,9 @@ struct SnapPresetsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Presets")
-                .font(Design.Typeface.display)
-            Text("Click a preset to try it on the window in front. Click the shortcut chip to record a different combination.")
-                .font(Design.Typeface.label)
-                .foregroundStyle(.primary.opacity(0.6))
+            let unassigned = (builtins + customs.items).filter { $0.enabled && $0.keyCode == nil }.count
+            SettingsFootnote("Click a preset to try it on the window in front. Click its key chip and type a combination to give it a shortcut (Esc cancels)."
+                             + (unassigned > 0 ? " \(unassigned) preset\(unassigned == 1 ? " has" : "s have") no shortcut yet — look for “Add key”." : ""))
         }
     }
 
@@ -195,6 +187,7 @@ struct SnapPresetsView: View {
 
 private struct PresetTile: View {
     let preset: SnapPreset
+    let unit: UnitRect?
     let isRecording: Bool
     let onApply: () -> Void
     let onToggle: (Bool) -> Void
@@ -205,14 +198,14 @@ private struct PresetTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Button(action: onApply) {
-                PresetGlyph(unit: SnapCatalog.unit(for: preset))
+                PresetGlyph(unit: unit)
                     .frame(height: 64)
                     .frame(maxWidth: .infinity)
-                    .background(Color.primary.opacity(0.05),
+                    .background(SettingsPalette.cardFill,
                                 in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                            .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
                     )
                     .opacity(preset.enabled ? 1 : 0.4)
             }
@@ -220,14 +213,16 @@ private struct PresetTile: View {
             .help("Apply “\(preset.name)” to the window in front")
 
             Text(preset.name)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.primary.opacity(preset.enabled ? 0.88 : 0.45))
+                .font(Design.Typeface.label)
+                .foregroundStyle(preset.enabled ? SettingsPalette.primaryText : SettingsPalette.secondaryText)
                 .lineLimit(1)
 
             HStack(spacing: 6) {
                 ShortcutChip(text: preset.display, recording: isRecording, action: onShortcut)
+                    .accessibilityLabel(preset.keyCode == nil ? "Add a shortcut for \(preset.name)"
+                                                              : "Shortcut for \(preset.name): \(preset.display). Click to change")
                 Spacer(minLength: 0)
-                Toggle("", isOn: Binding(get: { preset.enabled }, set: onToggle))
+                Toggle("Enable \(preset.name)", isOn: Binding(get: { preset.enabled }, set: onToggle))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -248,7 +243,14 @@ private struct PresetGlyph: View {
                                height: max(1, geo.size.height - inset * 2))
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
+                    .fill(SettingsPalette.cardFill)
+                if let unit, unit.width < 0.999 || unit.height < 0.999, unit.width >= 0.75, unit.height >= 0.75 {
+                    // Near-full presets: the full area dashed behind, so the margin reads.
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2]))
+                        .frame(width: inner.width, height: inner.height)
+                        .offset(x: inner.minX, y: inner.minY)
+                }
                 if let unit {
                     let r = CGRect(x: inner.minX + unit.x * inner.width,
                                    y: inner.minY + unit.y * inner.height,
@@ -274,15 +276,17 @@ private struct ShortcutChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 3) {
-                IconView(.jump, size: 10, color: .primary.opacity(0.6))
-                Text(recording ? "press…" : text)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary.opacity(recording ? 0.95 : 0.85))
+                IconView(.jump, size: 10, color: SettingsPalette.secondaryText)
+                Text(recording ? "press…" : (text == "—" ? "Add key" : text))
+                    .font(.system(size: 11, weight: text == "—" ? .regular : .semibold, design: .rounded))
+                    .foregroundStyle(recording ? SettingsPalette.blue : text == "—" ? SettingsPalette.secondaryText : SettingsPalette.primaryText)
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(recording ? 0.14 : 0.06),
+            .background(recording ? Color.accentColor.opacity(0.14) : SettingsPalette.cardFill,
                         in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(recording ? Color.accentColor.opacity(0.5) : SettingsPalette.cardStroke, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -316,13 +320,13 @@ private struct SnapPresetEditor: View {
                 .font(Design.Typeface.title)
             Text("Drag on the screen to choose the area. It snaps to twelfths, so your rectangle lands on clean fractions.")
                 .font(Design.Typeface.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsPalette.secondaryText)
 
             GeometryReader { geo in
                 let size = geo.size
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
+                        .fill(SettingsPalette.cardFill)
                     grid(size: size)
                     let r = CGRect(x: unit.x * size.width, y: unit.y * size.height,
                                    width: unit.width * size.width, height: unit.height * size.height)
@@ -355,8 +359,8 @@ private struct SnapPresetEditor: View {
                 TextField("Name (e.g. Editor left)", text: $name)
                     .textFieldStyle(.roundedBorder)
                 Text(unit.summary)
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .frame(width: 150, alignment: .leading)
             }
 
@@ -385,7 +389,7 @@ private struct SnapPresetEditor: View {
                 path.addLine(to: CGPoint(x: size.width, y: y))
             }
         }
-        .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
+        .stroke(SettingsPalette.cardStroke, lineWidth: 0.5)
     }
 
     private func snapRect(from a: CGPoint, to b: CGPoint, in size: CGSize) -> UnitRect {

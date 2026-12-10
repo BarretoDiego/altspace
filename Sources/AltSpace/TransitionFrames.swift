@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import QuartzCore
 
@@ -47,11 +48,14 @@ enum TransitionFrames {
         guard let space = SpacesModel.shared.spaces.first(where: { $0.id == id }) else { return container }
         // Bottom-most first so the front window ends up on top.
         for window in SpacesModel.shared.cardWindows(for: space, limit: 10).reversed() {
-            let entry = Thumbnails.shared.entry(for: window.id)
+            // Only a real picture (`image(for:)` is nil for a window never seen on screen): the
+            // icon card stands in otherwise, never a black slab.
+            let image = Thumbnails.shared.image(for: window.id)
+            let content = image == nil ? nil : Thumbnails.shared.entry(for: window.id)?.content
             let rect = TransitionGeometry.layerRect(window: window.frame, display: display.quartzBounds,
-                                                    content: entry?.content ?? CGRect(x: 0, y: 0, width: 1, height: 1))
+                                                    content: content ?? CGRect(x: 0, y: 0, width: 1, height: 1))
             guard rect.width >= 8, rect.height >= 8, rect.intersects(bounds) else { continue }
-            container.addSublayer(windowLayer(rect: rect, image: entry?.image, pid: window.pid, scale: display.scale))
+            container.addSublayer(windowLayer(rect: rect, image: image, pid: window.pid, scale: display.scale))
         }
         return container
     }

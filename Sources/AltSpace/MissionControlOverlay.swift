@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import SwiftUI
 import CoreGraphics
@@ -221,14 +222,6 @@ final class MissionControlOverlay {
                 return
             }
             guard now - lastReplacementAt >= Self.debounce else { return }
-            // Never while one of our own full-size surfaces is up or just closed: our overview,
-            // Exposé, switcher or transition must not be able to look like (or race) the native one.
-            guard !oursGuardActive(now: now) else {
-                // Swallow this appearance entirely; it is not re-examined when the guard expires.
-                replaceState = .handled(kind, at: now, retried: true)
-                HotkeyLog.write("native \(kind.rawValue) seen while AltSpace's own panel is up/just closed: ignored")
-                return
-            }
             // Confirm on a second, independent probe 50 ms later (also tells Mission Control from
             // App Exposé: the shield can show up one frame before the Spaces bar).
             replaceState = .confirming(since: now)
@@ -238,8 +231,8 @@ final class MissionControlOverlay {
                 let confirmed = self.probe()
                 let at = ProcessInfo.processInfo.systemUptime
                 self.replaceState = .idle
-                guard let confirmedKind = confirmed.kind, !self.oursGuardActive(now: at) else { return }
-                self.replace(confirmedKind, now: at)
+                guard let confirmedKind = confirmed.kind else { return }
+                self.respond(to: confirmedKind, now: at)
             }
         case .confirming:
             return
@@ -255,6 +248,27 @@ final class MissionControlOverlay {
                 HotkeyLog.write("native \(handledKind.rawValue) still up after 1.5 s; Escape retried")
             }
         }
+    }
+
+    /// A confirmed native appearance. The native overlay never stays up under one of ours (it
+    /// would hold the keyboard): it is always dismissed. What else happens depends on ours:
+    /// - ours is showing: the press (MX button, F3, a gesture) means "close", as it would for
+    ///   the native one — ours closes too;
+    /// - ours closed less than `oursGrace` ago: the press that closed it may have reached the
+    ///   system as well — only dismiss;
+    /// - otherwise: replace it with ours.
+    private func respond(to kind: NativeKind, now: TimeInterval) {
+        if AltSpaceSurfaces.anyVisible || oursGuardActive(now: now) {
+            let closing = AltSpaceSurfaces.anyVisible
+            lastReplacementAt = now
+            replaceState = .handled(kind, at: now, retried: false)
+            hideAll()
+            postEscape()
+            if closing { AltSpaceSurfaces.closeAll() }
+            HotkeyLog.write("native \(kind.rawValue) while ours is \(closing ? "up: both closed" : "just closed: native dismissed")")
+            return
+        }
+        replace(kind, now: now)
     }
 
     private func replace(_ kind: NativeKind, now: TimeInterval) {
@@ -342,6 +356,7 @@ final class MissionControlOverlay {
         }
         let probe = self.probe()
         let now = ProcessInfo.processInfo.systemUptime
+        if AltSpaceSurfaces.anyVisible { oursLastSeenAt = now }
 
         // Replacement is independent from drawing the name strip: the strip is off by default,
         // the takeover is on.
@@ -428,7 +443,8 @@ final class MissionControlOverlay {
     /// excluded by pid before this check.
     private static let overlayOwners: Set<String> = ["WindowManager", "Dock"]
 
-    /// Last time (system uptime) a full-size window of ours was seen on screen.
+    /// Last time (system uptime) one of our surfaces (`AltSpaceSurfaces`) was seen up. The
+    /// Settings window does not count: it must never stop the replacement.
     private var oursLastSeenAt: TimeInterval = -.infinity
     private static let oursGrace: TimeInterval = 1.0
 
@@ -445,18 +461,10 @@ final class MissionControlOverlay {
         let ourPID = ProcessInfo.processInfo.processIdentifier
         var shields: [CGRect] = []
         var bars: [CGRect] = []
-        var oursVisible = false
         for info in list {
             let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
-            if pid == ourPID {
-                // Any sizeable surface of ours (overview, Exposé, switcher, transition snapshot)
-                // arms the guard; it never counts as native evidence.
-                if let dict = info[kCGWindowBounds as String] as? NSDictionary,
-                   let rect = CGRect(dictionaryRepresentation: dict), rect.width >= 400, rect.height >= 300 {
-                    oursVisible = true
-                }
-                continue
-            }
+            // Our own surfaces never count as native evidence.
+            if pid == ourPID { continue }
             guard let owner = info[kCGWindowOwnerName as String] as? String,
                   Self.overlayOwners.contains(owner),
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
@@ -468,19 +476,20 @@ final class MissionControlOverlay {
             if layer == 14 { bars.append(rect) }
         }
 
-        if oursVisible { oursLastSeenAt = ProcessInfo.processInfo.systemUptime }
-
         // A 66×82 Stage Manager stage icon also lives at level 19 on macOS 27; only a shield at
-        // least as big as a display is an overview. The native overview covers every display
-        // (measured: one shield per display for both Mission Control and App Exposé), so require
-        // a screen-sized shield on each of them — positive evidence, not one stray surface.
+        // least as big as a display is an overview. With separate Spaces per display the native
+        // overview draws one shield per display (measured, Mission Control and App Exposé), so
+        // require one each — positive evidence, not one stray surface. With "Displays have
+        // separate Spaces" off one Space spans every display and a single shield is all there is.
         let screens = NSScreen.screens
         let screenSized = shields.filter { shield in
             screens.contains { screen in
                 shield.width >= screen.frame.width - 1 && shield.height >= screen.frame.height - 1
             }
         }
-        let hasShield = !screens.isEmpty && screenSized.count >= screens.count
+        let hasShield = NSScreen.screensHaveSeparateSpaces
+            ? !screens.isEmpty && screenSized.count >= screens.count
+            : !screenSized.isEmpty
         let result = Probe(hasShield: hasShield, bars: hasShield ? bars : [])
         lastProbe = result
         lastProbeAt = now

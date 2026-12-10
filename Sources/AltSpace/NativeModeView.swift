@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 import CoreGraphics
@@ -78,7 +79,7 @@ struct NativeModeView: View {
                 PanelSurface(accent: accentColor, scrim: 0.66)
                 topScrim
                 VStack(spacing: 0) {
-                    strip(thumbWidth: thumbWidth)
+                    strip(thumbWidth: thumbWidth, width: geo.size.width)
                     preview
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     footer
@@ -115,7 +116,7 @@ struct NativeModeView: View {
         thumbWidth / aspect + style.type.size(13) + 5 + 9 + 40 + style.screen.safeArea.top
     }
 
-    private func strip(thumbWidth: CGFloat) -> some View {
+    private func strip(thumbWidth: CGFloat, width: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: style.gap) {
@@ -157,7 +158,9 @@ struct NativeModeView: View {
                 // Below the notch / menu bar on laptops.
                 .padding(.top, 20 + style.screen.safeArea.top)
                 .padding(.bottom, 20)
-                .frame(maxWidth: .infinity)
+                // A horizontal scroll view proposes no width, so `maxWidth: .infinity` left a short
+                // strip pinned to the left; at least the panel's width centres it.
+                .frame(minWidth: width, alignment: .center)
             }
             .onChange(of: selection) { _, newValue in
                 guard spaces.indices.contains(newValue) else { return }

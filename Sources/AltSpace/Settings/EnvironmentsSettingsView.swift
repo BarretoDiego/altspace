@@ -17,44 +17,50 @@ struct EnvironmentsSettingsView: View {
     @State private var message: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("An environment remembers your monitors, the Spaces on each one, and where every window goes — so home and work are ready the moment you plug in.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
+        VStack(alignment: .leading, spacing: 22) {
             if let suggestion = manager.suggestion {
                 SuggestionBanner(suggestion: suggestion,
                                  accept: { manager.acceptSuggestion() },
                                  dismiss: { manager.dismissSuggestion() })
             }
 
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Label("Connected now", systemImage: "display.2")
-                            .font(.headline)
-                        Spacer(minLength: 8)
-                        Button("Re-check") { manager.evaluateDisplays(reason: "settings") }
-                            .controlSize(.small)
-                            .help("Look at the monitors again and apply the matching environment")
+            SettingsGroup("Connected now") {
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        EnvironmentMonitorDiagram(displays: manager.currentDisplays, highlighted: [])
+                            .frame(height: 86)
+                        SettingsRow(manager.currentDisplays.map { "\($0.name) — \($0.resolutionLabel)" }.joined(separator: " · "),
+                                    detail: nil) {
+                            SoftButton(title: "Re-check") { manager.evaluateDisplays(reason: "settings") }
+                                .help("Look at the monitors again and apply the matching environment")
+                        }
                     }
-                    EnvironmentMonitorDiagram(displays: manager.currentDisplays, highlighted: [])
-                        .frame(height: 86)
-                    Text(manager.currentDisplays.map { "\($0.name) — \($0.resolutionLabel)" }.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(4)
             }
 
             toolbar
 
+            ForEach(manager.duplicateGroups, id: \.first?.id) { group in
+                DuplicatesBanner(group: group) { keep in
+                    let moved = manager.mergeDuplicates(keeping: keep.id)
+                    if selection != keep.id { selection = nil }
+                    show("Kept “\(keep.name)”; \(moved) duplicate\(moved == 1 ? "" : "s") moved to the “superseded” folder (nothing was deleted).")
+                }
+            }
+
+            if manager.duplicateGroups.isEmpty, let unnamed = unnamedMigrated.first {
+                NameSetupBanner(environment: unnamed, remaining: unnamedMigrated.count) { name, mode in
+                    var updated = unnamed
+                    updated.name = name
+                    updated.applyMode = mode
+                    updated.icon = Self.icon(forName: name) ?? updated.icon
+                    manager.save(updated)
+                    show("“\(name)” is set to “\(mode.label.lowercased())”.")
+                }
+            }
+
             if let message {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                SettingsNoticeView(message: SettingsMessage(text: message))
                     .transition(.opacity)
             }
 
@@ -107,6 +113,20 @@ struct EnvironmentsSettingsView: View {
         }
     }
 
+    /// Environments made from old layout snapshots that the person has not named, edited or
+    /// applied yet: they still say "Monitor setup N" and never apply on their own.
+    private var unnamedMigrated: [EnvironmentSetup] {
+        manager.environments.filter { EnvironmentConsolidation.isMigrated($0) && !EnvironmentConsolidation.isTouched($0) }
+    }
+
+    private static func icon(forName name: String) -> String? {
+        switch name.lowercased() {
+        case "home", "casa": return "house"
+        case "work", "trabalho", "office", "escritório": return "building.2"
+        default: return nil
+        }
+    }
+
     // MARK: Toolbar
 
     private var toolbar: some View {
@@ -136,11 +156,13 @@ struct EnvironmentsSettingsView: View {
                 let count = manager.importOldLayouts()
                 show(count == 0 ? "No new layout snapshots to import." : "Imported \(count) layout snapshot(s).")
             }
-            Button("Re-check Monitors Now") { manager.evaluateDisplays(reason: "settings") }
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityLabel("More environment actions")
     }
 
     // MARK: List
@@ -148,23 +170,24 @@ struct EnvironmentsSettingsView: View {
     @ViewBuilder
     private var environmentList: some View {
         if manager.environments.isEmpty {
-            GroupBox {
+            SettingsCard {
                 VStack(spacing: 6) {
                     Image(systemName: "display.2")
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 18))
+                        .foregroundStyle(SettingsPalette.tertiary)
                     Text("No environments yet")
-                        .font(.headline)
+                        .font(Design.Typeface.emphasis)
                     Text("Arrange your windows the way you like them, then choose Save Current Setup.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(SettingsPalette.secondaryText)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
             }
         } else {
-            GroupBox {
+            SettingsGroup("Environments") {
+            SettingsCard(padding: 6) {
                 VStack(spacing: 0) {
                     ForEach(manager.environments) { environment in
                         if environment.id != manager.environments.first?.id { Divider() }
@@ -177,6 +200,7 @@ struct EnvironmentsSettingsView: View {
                                        apply: { apply(environment.id) })
                     }
                 }
+            }
             }
         }
     }
@@ -260,15 +284,15 @@ private struct MatchBadge: View {
 
     var body: some View {
         let (text, color): (String, Color) = {
-            if isActive { return ("Active", .green) }
+            if isActive { return ("Active", SettingsPalette.green) }
             switch quality {
-            case .exact, .sameDisplays, .sameModels: return (quality.shortLabel, .accentColor)
-            case .partial: return ("Partial", .orange)
-            case .none: return ("Not connected", .secondary)
+            case .exact, .sameDisplays, .sameModels: return (quality.shortLabel, SettingsPalette.blue)
+            case .partial: return ("Partial", SettingsPalette.orange)
+            case .none: return ("Not connected", SettingsPalette.secondaryText)
             }
         }()
         Text(text)
-            .font(.caption2.weight(.semibold))
+            .font(Design.Typeface.caps)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .foregroundStyle(color)
@@ -292,25 +316,30 @@ private struct EnvironmentRow: View {
             Button(action: select) {
                 HStack(spacing: 10) {
                     Image(systemName: environment.icon)
-                        .font(.title3)
+                        .font(.system(size: 15))
                         .frame(width: 26)
-                        .foregroundStyle(isActive ? Color.green : Color.accentColor)
+                        .foregroundStyle(isActive ? SettingsPalette.green : SettingsPalette.blue)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(environment.name)
-                                .font(.body.weight(.semibold))
+                                .font(Design.Typeface.emphasis)
                                 .lineLimit(1)
                             MatchBadge(quality: match.quality, isActive: isActive)
+                            ModeBadge(mode: environment.applyMode)
+                            if environment.enforcement.enabled {
+                                StateBadge(text: "Kept", symbol: "lock", color: SettingsPalette.primaryText,
+                                           help: "While active, windows that drift are put back (\(environment.enforcement.userMove.label.lowercased()))")
+                            }
                         }
                         Text(summary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(Design.Typeface.label)
+                            .foregroundStyle(SettingsPalette.secondaryText)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.tertiary)
                         .rotationEffect(.degrees(isSelected ? 90 : 0))
                 }
                 .contentShape(Rectangle())
@@ -324,21 +353,126 @@ private struct EnvironmentRow: View {
                 ProgressView().controlSize(.small)
             } else {
                 Button("Apply", action: apply)
-                    .controlSize(.small)
                     .help("Apply “\(environment.name)” now")
             }
         }
         .padding(.vertical, 7)
-        .padding(.horizontal, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.08) : .clear))
+        .padding(.horizontal, 6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.10) : .clear))
     }
 
     private var summary: String {
         let monitors = environment.displays.count == 1 ? "1 monitor" : "\(environment.displays.count) monitors"
-        var parts = [monitors, "\(environment.spaceCount) Spaces", "\(environment.windowCount) windows"]
-        if environment.applyMode == .automatic { parts.append("auto") }
-        if environment.enforcement.enabled { parts.append("kept") }
+        let parts = [monitors, "\(environment.spaceCount) Spaces", "\(environment.windowCount) windows"]
         return parts.joined(separator: " · ")
+    }
+}
+
+private struct StateBadge: View {
+    let text: String
+    let symbol: String
+    let color: Color
+    let help: String
+
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .labelStyle(.titleAndIcon)
+            .font(Design.Typeface.caps)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(color)
+            .background(Capsule().fill(color.opacity(0.14)))
+            .help(help)
+            .accessibilityLabel(help)
+    }
+}
+
+/// When the environment applies itself: on its own, after asking, or only when asked.
+private struct ModeBadge: View {
+    let mode: AutoApplyMode
+
+    var body: some View {
+        switch mode {
+        case .automatic: StateBadge(text: "Auto", symbol: "bolt", color: SettingsPalette.blue, help: mode.label)
+        case .ask: StateBadge(text: "Asks", symbol: "bell", color: SettingsPalette.orange, help: mode.label)
+        case .never: StateBadge(text: "Manual", symbol: "hand.tap", color: SettingsPalette.secondaryText, help: mode.label)
+        }
+    }
+}
+
+/// Several environments for the same monitors (left by older builds): keep one, move the rest
+/// aside.
+private struct DuplicatesBanner: View {
+    let group: [EnvironmentSetup]
+    let merge: (EnvironmentSetup) -> Void
+    @State private var keepID: String?
+
+    var body: some View {
+        let keep = group.first { $0.id == keepID } ?? Self.suggested(group)
+        VStack(alignment: .leading, spacing: 8) {
+            Label("\(group.map(\.name).joined(separator: ", ")) are for the same monitors.", systemImage: "square.on.square")
+                .font(Design.Typeface.emphasis)
+                .fixedSize(horizontal: false, vertical: true)
+            SettingsFootnote("Keep one; the others move to the “superseded” folder next to your environments (nothing is deleted, and moving a file back restores it).")
+            HStack(spacing: 8) {
+                Picker("Keep", selection: Binding(get: { keep.id }, set: { keepID = $0 })) {
+                    ForEach(group) { environment in
+                        Text("\(environment.name) — \(environment.windowCount) windows").tag(environment.id)
+                    }
+                }
+                .fixedSize()
+                SoftButton(title: "Merge Duplicates", prominent: true) { merge(keep) }
+            }
+        }
+        .modifier(BannerBackground(tint: SettingsPalette.orange))
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The one the person used (edited or applied) most recently, else the newest.
+    static func suggested(_ group: [EnvironmentSetup]) -> EnvironmentSetup {
+        group.max { a, b in
+            let ta = EnvironmentConsolidation.isTouched(a), tb = EnvironmentConsolidation.isTouched(b)
+            if ta != tb { return !ta }
+            return max(a.updatedAt, a.lastAppliedAt ?? .distantPast) < max(b.updatedAt, b.lastAppliedAt ?? .distantPast)
+        } ?? group[0]
+    }
+}
+
+/// An environment migrated from an old snapshot: give it a real name (Home, Work…) and say when
+/// it should apply. Until then it only applies when asked.
+private struct NameSetupBanner: View {
+    let environment: EnvironmentSetup
+    let remaining: Int
+    let save: (String, AutoApplyMode) -> Void
+    @State private var name = ""
+    @State private var mode: AutoApplyMode = .ask
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("“\(environment.name)” came from an old layout snapshot\(remaining > 1 ? " (1 of \(remaining))" : ""). Name it and choose when it applies.",
+                  systemImage: "tag")
+                .font(Design.Typeface.emphasis)
+                .fixedSize(horizontal: false, vertical: true)
+            EnvironmentMonitorDiagram(displays: environment.fingerprint, highlighted: [])
+                .frame(height: 54)
+            HStack(spacing: 8) {
+                TextField("Name", text: $name, prompt: Text("Home, Work…"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 180)
+                Button("Home") { name = "Home" }
+                Button("Work") { name = "Work" }
+                Picker("When these monitors connect", selection: $mode) {
+                    ForEach(AutoApplyMode.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Button("Save") { save(name.trimmingCharacters(in: .whitespaces), mode) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .modifier(BannerBackground(tint: SettingsPalette.blue))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -350,25 +484,38 @@ private struct SuggestionBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "questionmark.circle.fill")
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(SettingsPalette.blue)
+                .accessibilityHidden(true)
             Text(suggestion.text)
-                .font(.callout)
+                .font(Design.Typeface.body)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
             Button(acceptTitle, action: accept)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
             Button("Not Now", action: dismiss)
-                .controlSize(.small)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.10)))
+        .modifier(BannerBackground(tint: SettingsPalette.blue))
         .accessibilityElement(children: .contain)
     }
 
     private var acceptTitle: String {
         if case .update = suggestion.kind { return "Update" }
         return "Apply"
+    }
+}
+
+/// The tinted box the page's banners share, drawn like `SettingsNoticeView`.
+private struct BannerBackground: ViewModifier {
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .fill(tint.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(tint.opacity(0.30), lineWidth: 1))
     }
 }
 
@@ -392,15 +539,15 @@ struct EnvironmentMonitorDiagram: View {
                     .insetBy(dx: 1.5, dy: 1.5)
                 let path = Path(roundedRect: rect, cornerRadius: 4)
                 let lit = highlighted.contains(display.uuid)
-                context.fill(path, with: .color(lit ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.07)))
-                context.stroke(path, with: .color(lit ? Color.accentColor : Color.primary.opacity(0.35)),
+                context.fill(path, with: .color(lit ? Color.accentColor.opacity(0.22) : SettingsPalette.cardFill))
+                context.stroke(path, with: .color(lit ? Color.accentColor : SettingsPalette.tertiary),
                                style: StrokeStyle(lineWidth: 1, dash: display.approximate ? [3, 2] : []))
                 if display.isMain {
                     context.fill(Path(CGRect(x: rect.minX + 3, y: rect.minY + 3, width: rect.width - 6, height: 2)),
-                                 with: .color(Color.primary.opacity(0.35)))
+                                 with: .color(SettingsPalette.tertiary))
                 }
                 if rect.width > 50 {
-                    context.draw(Text(display.name).font(.system(size: 9)).foregroundStyle(.secondary),
+                    context.draw(Text(display.name).font(.system(size: 9)).foregroundStyle(SettingsPalette.secondaryText),
                                  in: rect.insetBy(dx: 4, dy: 7))
                 }
             }
@@ -428,8 +575,8 @@ private struct SpaceLayoutDiagram: View {
             let width = min(size.width, size.height * aspect)
             let height = width / aspect
             let screen = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
-            context.fill(Path(roundedRect: screen, cornerRadius: 3), with: .color(Color.primary.opacity(0.06)))
-            context.stroke(Path(roundedRect: screen, cornerRadius: 3), with: .color(Color.primary.opacity(0.25)), lineWidth: 1)
+            context.fill(Path(roundedRect: screen, cornerRadius: 3), with: .color(SettingsPalette.cardFill))
+            context.stroke(Path(roundedRect: screen, cornerRadius: 3), with: .color(SettingsPalette.tertiary), lineWidth: 1)
             for (index, window) in windows.enumerated() where window.enabled {
                 let r = window.relative
                 let rect = CGRect(x: screen.minX + r.minX * width, y: screen.minY + r.minY * height,
@@ -467,7 +614,7 @@ private struct EnvironmentDetailView: View {
     private var isDirty: Bool { stored != nil && stored != environment }
 
     var body: some View {
-        GroupBox {
+        SettingsCard {
             VStack(alignment: .leading, spacing: 14) {
                 header
                 actions
@@ -482,7 +629,6 @@ private struct EnvironmentDetailView: View {
                 Divider()
                 RulesEditor(rules: $environment.rules, displays: environment.displays)
             }
-            .padding(6)
         }
         .confirmationDialog("Delete “\(environment.name)”?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive, action: onDelete)
@@ -515,14 +661,12 @@ private struct EnvironmentDetailView: View {
 
             TextField("Name", text: $environment.name)
                 .textFieldStyle(.roundedBorder)
-                .font(.title3)
+                .font(Design.Typeface.title)
 
             if isDirty {
                 Button("Revert") { if let stored { environment = stored } }
-                    .controlSize(.small)
                 Button("Save", action: onSave)
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                     .keyboardShortcut("s", modifiers: .command)
             }
         }
@@ -553,29 +697,43 @@ private struct EnvironmentDetailView: View {
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityLabel("More actions for \(environment.name)")
     }
 
     private var behaviour: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Behaviour").font(.headline)
-            Picker("When these monitors connect", selection: $environment.applyMode) {
-                ForEach(AutoApplyMode.allCases) { Text($0.label).tag($0) }
+        VStack(alignment: .leading, spacing: 10) {
+            DetailHeading("Behaviour")
+            SettingsRow("When these monitors connect", detail: nil) {
+                Picker("When these monitors connect", selection: $environment.applyMode) {
+                    ForEach(AutoApplyMode.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
-            Toggle("Add missing Spaces when applying automatically", isOn: $environment.createSpacesAutomatically)
-                .help("Adding a Space briefly opens Mission Control under a cover. Manual applies always add them.")
-            Toggle("Keep this environment respected", isOn: $environment.enforcement.enabled)
-                .help("New windows of the apps in this environment go to their Space and position.")
+            SettingsToggleRow("Add missing Spaces when applying automatically",
+                              detail: "Adding a Space briefly opens Mission Control under a cover. Manual applies always add them.",
+                              isOn: $environment.createSpacesAutomatically)
+            SettingsToggleRow("Keep this environment respected",
+                              detail: "New windows of the apps in this environment go to their Space and position.",
+                              isOn: $environment.enforcement.enabled)
             if environment.enforcement.enabled {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Place new windows of these apps", isOn: $environment.enforcement.placeNewWindows)
-                    Picker("When I move a window myself", selection: $environment.enforcement.userMove) {
-                        ForEach(UserMovePolicy.allCases) { Text($0.label).tag($0) }
+                VStack(alignment: .leading, spacing: 10) {
+                    SettingsToggleRow("Place new windows of these apps", isOn: $environment.enforcement.placeNewWindows)
+                    SettingsRow("When I move a window myself", detail: nil) {
+                        Picker("When I move a window myself", selection: $environment.enforcement.userMove) {
+                            ForEach(UserMovePolicy.allCases) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
                     }
                     Stepper("At most \(environment.enforcement.maxCorrectionsPerMinute) corrections per window per minute",
                             value: $environment.enforcement.maxCorrectionsPerMinute, in: 1...10)
+                        .font(Design.Typeface.body)
                 }
-                .padding(.leading, 18)
+                .padding(.leading, 22)
             }
         }
     }
@@ -583,7 +741,7 @@ private struct EnvironmentDetailView: View {
     private var monitors: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Monitors").font(.headline)
+                DetailHeading("Monitors")
                 MatchBadge(quality: match.quality, isActive: isActive)
                 Spacer()
             }
@@ -593,10 +751,10 @@ private struct EnvironmentDetailView: View {
                 let d = display.descriptor
                 VStack(alignment: .leading, spacing: 1) {
                     Text(d.name + (d.isMain ? " (main)" : "") + (d.isBuiltin ? " · built-in" : ""))
-                        .font(.callout.weight(.medium))
+                        .font(Design.Typeface.emphasis)
                     Text("\(d.resolutionLabel) · \(d.scale == 2 ? "Retina" : "\(d.scale)x")\(d.approximate ? " · estimated from an old layout" : "")\(match.mapping[d.uuid] == nil ? " · not connected" : "")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(SettingsPalette.secondaryText)
                 }
             }
         }
@@ -604,7 +762,7 @@ private struct EnvironmentDetailView: View {
 
     private var spaces: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Spaces and windows").font(.headline)
+            DetailHeading("Spaces and windows")
             ForEach($environment.displays) { $display in
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 10) {
@@ -615,10 +773,22 @@ private struct EnvironmentDetailView: View {
                     .padding(.top, 6)
                 } label: {
                     Text("\(display.descriptor.name) — \(display.spaces.count) Spaces, \(display.windowCount) windows")
-                        .font(.callout.weight(.medium))
+                        .font(Design.Typeface.emphasis)
                 }
             }
         }
+    }
+}
+
+/// A heading inside the environment editor card.
+private struct DetailHeading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13, weight: .semibold))
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -630,10 +800,10 @@ private struct SpaceEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: (space.symbol ?? "").isEmpty ? "rectangle.on.rectangle" : space.symbol!)
-                    .foregroundStyle(space.color.flatMap(Color.init(hex:)) ?? .secondary)
+                    .foregroundStyle(space.color.flatMap(Color.init(hex:)) ?? SettingsPalette.secondaryText)
                     .frame(width: 18)
                 Text("Desktop \(space.position)")
-                    .font(.callout.weight(.medium))
+                    .font(Design.Typeface.emphasis)
                     .fixedSize()
                 TextField("Name", text: Binding(get: { space.name ?? "" },
                                                 set: { space.name = $0.isEmpty ? nil : $0 }))
@@ -645,7 +815,7 @@ private struct SpaceEditor: View {
                     .frame(width: 96, height: 60)
                 VStack(alignment: .leading, spacing: 4) {
                     if space.windows.isEmpty {
-                        Text("No windows").font(.caption).foregroundStyle(.secondary)
+                        Text("No windows").font(Design.Typeface.label).foregroundStyle(SettingsPalette.secondaryText)
                     }
                     ForEach($space.windows) { $window in
                         WindowPlacementRow(window: $window)
@@ -654,7 +824,7 @@ private struct SpaceEditor: View {
             }
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.035)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(SettingsPalette.cardFill))
     }
 }
 
@@ -665,14 +835,14 @@ private struct WindowPlacementRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Toggle("", isOn: $window.enabled)
+                Toggle("Place \(window.appName)", isOn: $window.enabled)
                     .labelsHidden()
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .accessibilityLabel("Place \(window.appName)")
                 AppIcon(bundleID: window.bundleID)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(window.appName).font(.caption.weight(.medium)).lineLimit(1)
-                    Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(window.appName).font(Design.Typeface.body).lineLimit(1)
+                    Text(subtitle).font(Design.Typeface.label).foregroundStyle(SettingsPalette.secondaryText).lineLimit(1)
                 }
                 Spacer(minLength: 2)
                 Button {
@@ -701,7 +871,7 @@ private struct WindowPlacementRow: View {
                 .padding(.leading, 26)
             }
         }
-        .opacity(window.enabled ? 1 : 0.55)
+        .opacity(window.enabled ? 1 : 0.6)
     }
 
     private var subtitle: String {
@@ -742,7 +912,7 @@ private struct AppsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Apps to launch").font(.headline)
+                DetailHeading("Apps to launch")
                 Spacer()
                 Menu("Add App") {
                     ForEach(runningAppChoices(), id: \.bundleID) { choice in
@@ -757,15 +927,15 @@ private struct AppsEditor: View {
             }
             if apps.isEmpty {
                 Text("Apps listed here are opened when the environment is applied and they are not running.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach($apps) { $app in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         AppIcon(bundleID: app.bundleID)
-                        Text(app.name).font(.callout)
+                        Text(app.name).font(Design.Typeface.body)
                         Spacer()
                         Toggle("Hidden", isOn: $app.hidden).controlSize(.small)
                         Button {
@@ -798,7 +968,7 @@ private struct RulesEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Rules").font(.headline)
+                DetailHeading("Rules")
                 Spacer()
                 Menu("Add Rule") {
                     ForEach(runningAppChoices(), id: \.bundleID) { choice in
@@ -815,8 +985,8 @@ private struct RulesEditor: View {
             }
             if rules.isEmpty {
                 Text("“Always on this Space” for an app, only while this environment is active. Needs “Keep this environment respected”.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach($rules) { $rule in
@@ -832,7 +1002,7 @@ private struct RulesEditor: View {
     private func ruleControls(_ rule: Binding<EnvironmentRule>) -> some View {
         HStack(spacing: 6) {
             AppIcon(bundleID: rule.wrappedValue.bundleID)
-            Text(rule.wrappedValue.appName).font(.callout).lineLimit(1)
+            Text(rule.wrappedValue.appName).font(Design.Typeface.body).lineLimit(1)
         }
         Picker("Monitor", selection: rule.displayUUID) {
             ForEach(displays) { Text($0.descriptor.name).tag($0.descriptor.uuid) }
@@ -869,13 +1039,13 @@ private struct CaptureSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Save Current Setup").font(.title2.weight(.semibold))
+            Text("Save Current Setup").font(Design.Typeface.title)
             TextField("Name (Casa, Trabalho…)", text: $name)
                 .textFieldStyle(.roundedBorder)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    GroupBox("Monitors") {
+                    SettingsGroup("Monitors") { SettingsCard {
                         VStack(alignment: .leading, spacing: 4) {
                             EnvironmentMonitorDiagram(displays: allDisplays, highlighted: includedDisplays)
                                 .frame(height: 70)
@@ -884,16 +1054,16 @@ private struct CaptureSheet: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    GroupBox("Include") {
+                    } }
+                    SettingsGroup("Include") { SettingsCard {
                         VStack(alignment: .leading, spacing: 4) {
                             Toggle("Window positions", isOn: $options.includeWindows)
                             Toggle("Space names, icons, colours and notes", isOn: $options.includeMetadata)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    } }
                     if options.includeWindows && !allApps.isEmpty {
-                        GroupBox("Apps") {
+                        SettingsGroup("Apps") { SettingsCard {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(allApps, id: \.bundleID) { app in
                                     HStack {
@@ -906,28 +1076,28 @@ private struct CaptureSheet: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        } }
                     }
                     if let preview {
-                        GroupBox("Preview") {
+                        SettingsGroup("Preview") { SettingsCard {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(preview.displays) { display in
                                     Text("\(display.descriptor.name): \(display.spaces.count) Spaces, \(display.windowCount) windows")
-                                        .font(.callout)
+                                        .font(Design.Typeface.body)
                                     ForEach(display.spaces.filter { !$0.windows.isEmpty }) { space in
                                         HStack(alignment: .top, spacing: 8) {
                                             SpaceLayoutDiagram(display: display.descriptor, windows: space.windows)
                                                 .frame(width: 72, height: 44)
                                             Text("\(space.name ?? "Desktop \(space.position)"): " + space.windows.map(\.appName).joined(separator: ", "))
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
+                                                .font(Design.Typeface.label)
+                                                .foregroundStyle(SettingsPalette.secondaryText)
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        } }
                     }
                 }
             }
@@ -996,7 +1166,7 @@ private struct ApplyReportView: View {
     @State private var expanded = false
 
     var body: some View {
-        GroupBox {
+        SettingsCard {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(report.items) { item in
@@ -1006,11 +1176,11 @@ private struct ApplyReportView: View {
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text("\(item.appName)\(item.title.isEmpty ? "" : " — \(item.title)")")
-                                    .font(.caption)
+                                    .font(Design.Typeface.label)
                                     .lineLimit(1)
                                 Text("\(item.spaceLabel) · \(item.outcome.label)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .font(Design.Typeface.label)
+                                    .foregroundStyle(SettingsPalette.secondaryText)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -1020,10 +1190,10 @@ private struct ApplyReportView: View {
                 .padding(.top, 4)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Last apply: \(report.name) (\(report.trigger))").font(.callout.weight(.medium))
+                    Text("Last apply: \(report.name) (\(report.trigger))").font(Design.Typeface.emphasis)
                     Text(report.summary)
-                        .font(.caption)
-                        .foregroundStyle(report.error == nil ? Color.secondary : Color.red)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(report.error == nil ? SettingsPalette.secondaryText : SettingsPalette.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1037,8 +1207,8 @@ private struct ApplyReportView: View {
     }
 
     private func color(_ outcome: PlacementOutcome) -> Color {
-        if outcome.isSuccess { return .green }
-        if outcome.isPending { return .orange }
-        return .secondary
+        if outcome.isSuccess { return SettingsPalette.green }
+        if outcome.isPending { return SettingsPalette.orange }
+        return SettingsPalette.secondaryText
     }
 }

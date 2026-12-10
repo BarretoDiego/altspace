@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import CoreGraphics
 import ApplicationServices
@@ -32,6 +33,38 @@ import ApplicationServices
 /// window was not seen on the destination in time. Cursor, front app and active Spaces are put
 /// back unless the caller wants to follow the window.
 enum WindowMover {
+    // MARK: Synthetic input marker
+
+    /// `eventSourceUserData` of every mouse/key event the titlebar strategy posts ("ALTSPACE").
+    static let syntheticEventTag: Int64 = 0x414C_5453_5041_4345
+
+    private static let synthesizingLock = NSLock()
+    private static var synthesizingDepth = 0
+
+    /// True while the titlebar strategy is driving the mouse. Any thread.
+    static var isSynthesizingInput: Bool {
+        synthesizingLock.lock()
+        defer { synthesizingLock.unlock() }
+        return synthesizingDepth > 0
+    }
+
+    /// An event this process posted to carry a window (tagged), or any event while it does so.
+    static func isSynthetic(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.eventSourceUserData) == syntheticEventTag || isSynthesizingInput
+    }
+
+    private static func beginSynthesizing() {
+        synthesizingLock.lock()
+        synthesizingDepth += 1
+        synthesizingLock.unlock()
+    }
+
+    private static func endSynthesizing() {
+        synthesizingLock.lock()
+        synthesizingDepth = max(0, synthesizingDepth - 1)
+        synthesizingLock.unlock()
+    }
+
     enum MoveError: Error, Equatable, LocalizedError {
         /// Source or destination is a fullscreen Space.
         case fullscreen
@@ -418,6 +451,10 @@ enum WindowMover {
         guard windowAt(grab) == windowID else { return .failure(.apiRefused(MoveError.notOnTopCode)) }
 
         let source = CGEventSource(stateID: .hidSystemState)
+        // Snap's drag tracker and the Drag module must not take this drag for the person's.
+        source?.userData = syntheticEventTag
+        beginSynthesizing()
+        defer { endSynthesizing() }
         func post(_ type: CGEventType, _ point: CGPoint) {
             CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
                 .post(tap: .cghidEventTap)

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 import Carbon.HIToolbox
@@ -5,24 +6,68 @@ import ServiceManagement
 
 // MARK: - Sections
 
-private enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, modules, appearance, windows, environments, shortcuts, layout, profiles, permissions, diagnostics, about
-
-    /// Pages that bring their own scrolling Form instead of living in the shared ScrollView.
-    var ownsScrolling: Bool { false }
+/// The pages of the Settings window, in sidebar order. Every setting lives on exactly one page.
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case general, modules, appearance, shortcuts
+    case profiles, windows, environments
+    case switcher, launchpad
+    case permissions, diagnostics, about
 
     var id: String { rawValue }
+
+    /// Page ids other code may still pass to `SettingsWindow.show(section:)` or a deep link.
+    /// "layout" was its own page; window snapshots now live under Environments.
+    static func resolve(_ id: String) -> SettingsSection? {
+        switch id {
+        case "layout", "snapshots": return .environments
+        case "spaceProfiles": return .profiles
+        case "snap", "drag": return .windows
+        case "expose": return .switcher
+        default: return SettingsSection(rawValue: id)
+        }
+    }
+
+    /// Sidebar groups, like System Settings: a few top pages, then pages by subject.
+    enum Group: String, CaseIterable, Identifiable {
+        case main, spaces, apps, system
+
+        var id: String { rawValue }
+
+        var title: String? {
+            switch self {
+            case .main: return nil
+            case .spaces: return "Spaces & Windows"
+            case .apps: return "Apps"
+            case .system: return "System"
+            }
+        }
+
+        var sections: [SettingsSection] {
+            switch self {
+            case .main: return [.general, .modules, .appearance, .shortcuts]
+            case .spaces: return [.profiles, .windows, .environments]
+            case .apps: return [.switcher, .launchpad]
+            case .system: return [.permissions, .diagnostics, .about]
+            }
+        }
+    }
+
+    /// ⌘1 … ⌘9 select the first nine pages in sidebar order.
+    static var keyboardOrder: [SettingsSection] {
+        Array(Group.allCases.flatMap(\.sections).prefix(9))
+    }
 
     var title: String {
         switch self {
         case .general: return "General"
         case .modules: return "Modules"
         case .appearance: return "Appearance"
-        case .windows: return "Windows"
-        case .environments: return "Environments"
         case .shortcuts: return "Shortcuts"
-        case .layout: return "Layout"
-        case .profiles: return "Profiles"
+        case .profiles: return "Space Profiles"
+        case .windows: return "Snap & Drag"
+        case .environments: return "Environments"
+        case .switcher: return "Switcher"
+        case .launchpad: return "Launchpad"
         case .permissions: return "Permissions"
         case .diagnostics: return "Diagnostics"
         case .about: return "About"
@@ -31,187 +76,160 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .general: return "How AltSpace starts, saves and behaves."
+        case .general: return "How AltSpace starts, and the setup guide."
         case .modules: return "Turn each feature on or off. A module that is off answers none of its shortcuts."
-        case .appearance: return "Theme, translucency, colours, sizes and motion for every surface."
-        case .environments: return "Spaces and window layouts saved per monitor setup, ready at home and at work."
-        case .windows: return "Snap windows with shortcuts and screen edges, move and resize them with modifier drags."
-        case .shortcuts: return "Every combination AltSpace answers to."
-        case .layout: return "Window snapshots, one per monitor arrangement."
-        case .profiles: return "Names, icons and colours for your Spaces."
+        case .appearance: return "Theme, translucency, colors, sizes and motion of the overview, switcher and other overlays. This window follows your Mac's appearance."
+        case .shortcuts: return "Every key combination AltSpace answers to."
+        case .profiles: return "Names, icons and colors for your Spaces, saved as profiles you can apply again."
+        case .windows: return "Snap windows with shortcuts and screen edges; move and resize them with modifier drags."
+        case .environments: return "Monitor setups with their Spaces and window layouts, and the window snapshots AltSpace keeps for each arrangement."
+        case .switcher: return "How the app and window switcher looks and where it appears."
+        case .launchpad: return "Pages, density, hidden apps and the saved layout of the Launchpad."
         case .permissions: return "What macOS must allow, and how AltSpace proves it."
-        case .diagnostics: return "The app's own view of itself."
-        case .about: return "Licence, credits and the projects AltSpace learned from."
+        case .diagnostics: return "What AltSpace knows about itself, for troubleshooting."
+        case .about: return "Version, license and credits."
         }
     }
 
     var icon: Icon {
         switch self {
-        case .general: return .rule
+        case .general: return .general
         case .modules: return .modules
-        case .appearance: return .appearance
+        case .appearance: return .palette
+        case .shortcuts: return .keyboard
+        case .profiles: return .profiles
         case .windows: return .snap
-        case .environments: return .display
-        case .shortcuts: return .jump
-        case .layout: return .layout
-        case .profiles: return .profile
-        case .permissions: return .permission
-        case .diagnostics: return .info
-        case .about: return .about
+        case .environments: return .displays
+        case .switcher: return .switcher
+        case .launchpad: return .launchpad
+        case .permissions: return .shield
+        case .diagnostics: return .diagnostics
+        case .about: return .aboutCircle
+        }
+    }
+
+    /// Badge colour in the sidebar (white glyph on a filled rounded square, as in System Settings).
+    var tint: Color {
+        switch self {
+        case .general, .shortcuts, .about: return Color(nsColor: .systemGray)
+        case .modules: return Color(nsColor: .systemBlue)
+        case .appearance: return Color(nsColor: .systemIndigo)
+        case .profiles: return Color(nsColor: .systemPurple)
+        case .windows: return Color(nsColor: .systemTeal)
+        case .environments: return Color(nsColor: .systemBlue)
+        case .switcher: return Color(nsColor: .systemOrange)
+        case .launchpad: return Color(nsColor: .systemPink)
+        case .permissions: return Color(nsColor: .systemBlue)
+        case .diagnostics: return Color(nsColor: .systemGreen)
         }
     }
 }
 
+/// Fixed measurements of the window chrome.
+enum SettingsLayout {
+    /// Height of the unified toolbar the window carries (traffic lights sit centred in it).
+    static let toolbar: CGFloat = 52
+    static let sidebarWidth: CGFloat = 212
+    static let pagePadding: CGFloat = 24
+}
+
 // MARK: - Root
 
-/// The Settings window's content. A native sidebar on the left, one scrolled page on the
-/// right. Every value comes from the store that owns it; this view only writes through the
-/// same public API the menu uses.
+/// The Settings window's content: a native source-list sidebar (arrow keys, ⌘1–9, VoiceOver
+/// table semantics) and one scrolled page. Every value comes from the store that owns it; this
+/// view only writes through the same public API the menu uses.
 struct SettingsView: View {
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @ObservedObject private var permissions = Permissions.shared
 
-    @State private var section: SettingsSection = .general
-    @State private var hovered: SettingsSection?
+    @State private var selection: SettingsSection?
+    @FocusState private var sidebarFocused: Bool
+
+    init(section: String? = nil) {
+        _selection = State(initialValue: section.flatMap(SettingsSection.resolve) ?? .general)
+    }
+
+    private var section: SettingsSection { selection ?? .general }
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 1)
-            content
+            Divider()
+            detail
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 700, minHeight: 520)
-        .background(PanelSurface())
+        .environment(\.settingsChrome, true)
         .ignoresSafeArea()
         .onReceive(NotificationCenter.default.publisher(for: SettingsWindow.selectSection)) { note in
-            if let id = note.object as? String, let target = SettingsSection(rawValue: id) { section = target }
+            if let id = note.object as? String, let target = SettingsSection.resolve(id) { selection = target }
+        }
+        .onChange(of: selection) { old, new in
+            // A ⌘-click can clear a List selection; a Settings window always shows a page.
+            if new == nil { selection = old ?? .general }
         }
     }
 
     // MARK: Sidebar
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.16))
-                    IconView(.spaces, size: 12, color: .accentColor)
-                }
-                .frame(width: 25, height: 25)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("AltSpace")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary.opacity(0.92))
-                    Text("Settings")
-                        .font(Design.Typeface.label)
-                        .foregroundStyle(.primary.opacity(0.62))
+        List(selection: $selection) {
+            ForEach(SettingsSection.Group.allCases) { group in
+                Section {
+                    ForEach(group.sections) { item in
+                        SettingsSidebarRow(section: item)
+                            .tag(item)
+                    }
+                } header: {
+                    if let title = group.title { Text(title) }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 36)
-            .padding(.bottom, 18)
-
-            VStack(spacing: 2) {
-                ForEach(SettingsSection.allCases) { item in
-                    sidebarRow(item)
-                }
-            }
-            .padding(.horizontal, 8)
-
-            Spacer(minLength: 12)
-
-            Text("Local-first. No network.")
-                .font(Design.Typeface.label)
-                .foregroundStyle(.primary.opacity(0.62))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 14)
         }
-        .frame(width: 196)
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .focused($sidebarFocused)
+        .accessibilityLabel("Settings pages")
+        // The list starts below the toolbar row that holds the traffic lights.
+        .padding(.top, SettingsLayout.toolbar - 10)
+        .frame(width: SettingsLayout.sidebarWidth)
         .frame(maxHeight: .infinity)
-        .background(Color.primary.opacity(0.035))
+        .background(VisualEffect(material: .sidebar, blending: .behindWindow))
+        .onAppear { DispatchQueue.main.async { sidebarFocused = true } }
     }
 
-    private func sidebarRow(_ item: SettingsSection) -> some View {
-        let selected = section == item
+    // MARK: Detail
 
-        return Button {
-            withAnimation(.easeOut(duration: 0.14)) { section = item }
-        } label: {
-            sidebarRowLabel(item, selected: selected)
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside {
-                hovered = item
-            } else if hovered == item {
-                hovered = nil
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(section.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
             }
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
+            .padding(.horizontal, SettingsLayout.pagePadding)
+            .frame(height: SettingsLayout.toolbar)
 
-    @ViewBuilder
-    private func sidebarRowLabel(_ item: SettingsSection, selected: Bool) -> some View {
-        let row = HStack(spacing: 9) {
-            IconView(item.icon, size: 12, color: .primary.opacity(selected ? 0.86 : 0.55))
-                .frame(width: 16)
-            Text(item.title)
-                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(.primary.opacity(selected ? 0.95 : 0.70))
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selected ? Color.primary.opacity(0.09)
-                      : (hovered == item ? Color.primary.opacity(0.05) : .clear))
-        )
-        .contentShape(Rectangle())
-
-        if selected {
-            row.glassSurface(radius: 8, tint: Color.accentColor.opacity(0.28), interactive: false)
-        } else {
-            row
-        }
-    }
-
-    // MARK: Content
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(section.title)
-                .font(Design.Typeface.display)
-                .foregroundStyle(.primary.opacity(0.94))
-            Text(section.subtitle)
-                .font(Design.Typeface.body)
-                .foregroundStyle(.primary.opacity(0.52))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        scrolledContent
-    }
-
-    private var scrolledContent: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                sectionContent
+            if section == .appearance {
+                AppearancePreviewBar()
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 36)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Text(section.subtitle)
+                        .font(Design.Typeface.body)
+                        .foregroundStyle(SettingsPalette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    sectionContent
+                }
+                .padding(.horizontal, SettingsLayout.pagePadding)
+                .padding(.top, section == .appearance ? 14 : 2)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .id(section)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsPalette.background)
     }
 
     @ViewBuilder
@@ -223,16 +241,21 @@ struct SettingsView: View {
             ModulesSettingsView()
         case .appearance:
             AppearanceSettingsView()
+        case .shortcuts:
+            ShortcutsSettingsView(store: shortcuts)
+        case .profiles:
+            ProfilesSettingsView()
         case .windows:
             WindowsSettingsView()
         case .environments:
-            EnvironmentsSettingsView()
-        case .shortcuts:
-            ShortcutsSettingsView(store: shortcuts)
-        case .layout:
-            LayoutSettingsView()
-        case .profiles:
-            ProfilesSettingsView()
+            VStack(alignment: .leading, spacing: 22) {
+                EnvironmentsSettingsView()
+                WindowSnapshotsSettingsView()
+            }
+        case .switcher:
+            SwitcherSettingsView()
+        case .launchpad:
+            LaunchpadSettingsView()
         case .permissions:
             PermissionsSettingsView(permissions: permissions)
         case .diagnostics:
@@ -243,33 +266,151 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - Modules
-
-private struct ModulesSettingsView: View {
-    @State private var states: [FeatureModule: Bool] = Dictionary(
-        uniqueKeysWithValues: FeatureModule.allCases.map { ($0, $0.isEnabled) })
+private struct SettingsSidebarRow: View {
+    let section: SettingsSection
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            group("Spaces", [.overview, .quickSwitch, .spaceShortcuts, .transition])
-            group("Apps and windows", [.switcher, .expose])
-            group("Window management", [.snap, .drag, .environments])
-            group("System", [.takeover])
+        Label {
+            Text(section.title)
+        } icon: {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(section.tint.gradient)
+                .frame(width: 20, height: 20)
+                .overlay(
+                    Image(systemName: section.icon.rawValue)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                )
+                .accessibilityHidden(true)
+        }
+        .help(shortcutHelp)
+    }
+
+    private var shortcutHelp: String {
+        guard let index = SettingsSection.keyboardOrder.firstIndex(of: section) else { return section.title }
+        return "\(section.title) (⌘\(index + 1))"
+    }
+}
+
+// MARK: - General
+
+private struct GeneralSettingsView: View {
+    @State private var loginStatus = LoginItem.status
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsGroup("Startup") {
+                SettingsCard {
+                    loginRow
+                }
+            }
+
+            SettingsGroup("Setup") {
+                SettingsCard {
+                    SettingsRow("Setup guide",
+                                detail: "Walks through the permissions AltSpace needs and its main shortcuts.") {
+                        SoftButton(title: "Show Setup Guide") { Panels.shared.showSetup() }
+                    }
+                }
+            }
+        }
+        .onAppear { loginStatus = LoginItem.status }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginStatus = LoginItem.status
         }
     }
 
+    @ViewBuilder
+    private var loginRow: some View {
+        switch loginStatus {
+        case .requiresApproval:
+            SettingsRow("Open at login", detail: "Approve AltSpace in System Settings › General › Login Items.",
+                        detailTint: SettingsPalette.orange) {
+                SoftButton(title: "Open Login Items…") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+            }
+        case .unsupported:
+            SettingsToggleRow("Open at login", detail: "Not available in this build.", isOn: .constant(false))
+                .disabled(true)
+        default:
+            SettingsToggleRow("Open at login",
+                              detail: loginStatus == .enabled ? "AltSpace starts with your Mac."
+                                                              : "AltSpace starts only when you open it.",
+                              isOn: Binding(
+                                get: { loginStatus == .enabled },
+                                set: { _ in loginStatus = LoginItem.toggle() }))
+        }
+    }
+}
+
+// MARK: - Modules
+
+private struct ModulesSettingsView: View {
+    @State private var states: [FeatureModule: Bool] = Self.readStates()
+    @State private var areas: [NativeTakeover.Area: Bool] = Self.readAreas()
+    @State private var owned: Set<NativeTakeover.Area> = Set(NativeTakeover.status.owned)
+    @State private var namesStrip = MissionControlOverlay.enabled
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            group("Spaces", [.overview, .missionControl, .quickSwitch, .spaceShortcuts, .transition])
+            group("Apps and windows", [.switcher, .expose, .launchpad])
+            group("Window management", [.snap, .drag, .environments])
+            nativeGroup
+        }
+        .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
+    }
+
     private func group(_ title: String, _ modules: [FeatureModule]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SettingsGroupLabel(title)
+        SettingsGroup(title) {
             SettingsCard {
                 VStack(spacing: 12) {
                     ForEach(modules) { module in
-                        if module != modules.first { Divider().opacity(0.55) }
+                        if module != modules.first { SettingsDivider() }
                         SettingsToggleRow(module.title, detail: module.detail, isOn: binding(module))
                     }
                 }
             }
         }
+    }
+
+    /// The takeover and the switches that only mean something with it on. The dependent rows are
+    /// always laid out (indented, disabled while the master is off) so the card never jumps.
+    private var nativeGroup: some View {
+        let takeover = states[.takeover] ?? FeatureModule.takeover.isEnabled
+        return SettingsGroup("Native Mission Control") {
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    SettingsToggleRow(FeatureModule.takeover.title, detail: FeatureModule.takeover.detail,
+                                      isOn: binding(.takeover))
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(NativeTakeover.Area.allCases, id: \.self) { area in
+                            SettingsToggleRow(area.title, detail: areaDetail(area, takeover: takeover),
+                                              isOn: areaBinding(area))
+                        }
+                    }
+                    .padding(.leading, 22)
+                    .disabled(!takeover)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("What AltSpace takes over")
+
+                    SettingsDivider()
+                    SettingsToggleRow("Show Space names in Mission Control",
+                                      detail: "A strip of names over Apple's own Mission Control, for when it still opens (an area above is left with macOS).",
+                                      isOn: Binding(get: { namesStrip },
+                                                    set: { MissionControlOverlay.enabled = $0; namesStrip = $0 }))
+                }
+            }
+        }
+    }
+
+    private func areaDetail(_ area: NativeTakeover.Area, takeover: Bool) -> String {
+        guard takeover else { return "Stays with macOS while the takeover is off." }
+        guard areas[area] ?? false else { return "Stays with macOS." }
+        return owned.contains(area) ? "Taken over now; given back when AltSpace quits."
+                                    : "Nothing to take over right now (already off, or its module is off)."
     }
 
     private func binding(_ module: FeatureModule) -> Binding<Bool> {
@@ -278,313 +419,148 @@ private struct ModulesSettingsView: View {
             set: { value in
                 module.setEnabled(value)
                 // Read back: Snap/Drag may refuse (for example while Rectangle is running).
-                states[module] = module.isEnabled
+                reload()
+                if value, !module.isEnabled { offerToQuitCompetitor(for: module) }
             })
     }
-}
 
-// MARK: - About
-
-/// Required by GPL-3.0 §5(d) ("Appropriate Legal Notices") and by AltSpace's own §7(b) term.
-private struct AboutSettingsView: View {
-    private struct Credit: Identifiable {
-        let name, licence, use, url: String
-        var id: String { name }
-    }
-
-    private let credits: [Credit] = [
-        .init(name: "AltTab", licence: "GPL-3.0", use: "Behaviour reference for the switcher",
-              url: "https://github.com/lwouis/alt-tab-macos"),
-        .init(name: "Rectangle", licence: "MIT", use: "Behaviour reference for Snap; imports your Rectangle settings",
-              url: "https://github.com/rxhanson/Rectangle"),
-        .init(name: "Swift Shift", licence: "MIT", use: "Behaviour reference for Drag; imports your Swift Shift settings",
-              url: "https://github.com/pablopunk/SwiftShift"),
-        .init(name: "spacepal-mcp", licence: "MIT", use: "MCP tool contract, reimplemented",
-              url: "https://github.com/HalberdLLC/spacepal-mcp"),
-    ]
-
-    private var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
-        let build = info?["CFBundleVersion"] as? String
-        return build.map { "\(short) (\($0))" } ?? short
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 7) {
-                SettingsGroupLabel("AltSpace \(version)")
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Copyright © 2026 AltSpace contributors.")
-                            .font(Design.Typeface.emphasis)
-                        Text("AltSpace is free software, licensed under the GNU General Public License, version 3 or later. It comes with ABSOLUTELY NO WARRANTY. You may share and change it under the terms of that licence; any work based on AltSpace must stay open under the same terms and credit AltSpace as its basis.")
-                            .font(Design.Typeface.label)
-                            .foregroundStyle(.primary.opacity(0.70))
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 14) {
-                            Link("GNU GPL v3", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
-                        }
-                        .font(Design.Typeface.label)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                SettingsGroupLabel("Credits")
-                SettingsCard {
-                    VStack(spacing: 10) {
-                        ForEach(credits) { credit in
-                            if credit.id != credits.first?.id { Divider().opacity(0.55) }
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Link(credit.name, destination: URL(string: credit.url)!)
-                                        .font(Design.Typeface.emphasis)
-                                    Text(credit.use)
-                                        .font(Design.Typeface.label)
-                                        .foregroundStyle(.primary.opacity(0.52))
-                                }
-                                Spacer(minLength: 8)
-                                Text(credit.licence)
-                                    .font(Design.Typeface.label)
-                                    .foregroundStyle(.primary.opacity(0.60))
-                            }
-                        }
-                        Divider().opacity(0.55)
-                        Text("No code from these projects is included. Mission Control, App Exposé and ⌘Tab are Apple's; AltSpace uses only public symbols and the system's APIs.")
-                            .font(Design.Typeface.label)
-                            .foregroundStyle(.primary.opacity(0.52))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
+    /// Snap or Drag refused to start because Rectangle / Swift Shift holds the same keys and
+    /// drags: offer to quit the other app (only on this explicit click) and try again.
+    private func offerToQuitCompetitor(for module: FeatureModule) {
+        let windowModule: WindowModules.Module
+        switch module {
+        case .snap: windowModule = .snap
+        case .drag: windowModule = .drag
+        default: return
+        }
+        guard let running = WindowModules.shared.runningCompetitor(for: windowModule) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Quit \(windowModule.competitorName) to Turn On \(module.title)?"
+        alert.informativeText = "\(windowModule.competitorName) is running and answers the same shortcuts and drags. Both can't be on at once."
+        alert.addButton(withTitle: "Quit \(windowModule.competitorName)")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        running.terminate()
+        // Give it a moment to exit, then try again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            module.setEnabled(true)
+            reload()
         }
     }
+
+    private func areaBinding(_ area: NativeTakeover.Area) -> Binding<Bool> {
+        Binding(
+            get: { areas[area] ?? NativeTakeover.isAreaEnabled(area) },
+            set: { value in
+                NativeTakeover.setArea(area, enabled: value)
+                reload()
+            })
+    }
+
+    private func reload() {
+        states = Self.readStates()
+        areas = Self.readAreas()
+        owned = Set(NativeTakeover.status.owned)
+        namesStrip = MissionControlOverlay.enabled
+    }
+
+    private static func readStates() -> [FeatureModule: Bool] {
+        Dictionary(uniqueKeysWithValues: FeatureModule.allCases.map { ($0, $0.isEnabled) })
+    }
+
+    private static func readAreas() -> [NativeTakeover.Area: Bool] {
+        Dictionary(uniqueKeysWithValues: NativeTakeover.Area.allCases.map { ($0, NativeTakeover.isAreaEnabled($0)) })
+    }
 }
 
-// MARK: - General
+// MARK: - Switcher
 
-private struct GeneralSettingsView: View {
-    @State private var restoreOnLaunch = Preferences.restoreOnLaunch
-    @State private var restoreOnDisplayChange = Preferences.restoreOnDisplayChange
-    @State private var autosave = Preferences.autosaveSeconds
-    @State private var animateSpaceSwitch = Preferences.animateSpaceSwitch
-    @State private var takeOverNative = Preferences.takeOverNative
-    @State private var replaceNative = MissionControlOverlay.replaceNative
-    @State private var overlayEnabled = MissionControlOverlay.enabled
-    @State private var loginStatus = LoginItem.status
-    @State private var switcherStyle = SwitcherStyle.current
-    @State private var switcherPreview = SwitcherSettings.preview
-    @State private var switcherScreen = SwitcherSettings.screen
-    @State private var takeoverHotCorners = NativeTakeover.isAreaEnabled(.hotCorners)
-    @State private var takeoverGestures = NativeTakeover.isAreaEnabled(.gestures)
-    @State private var takeoverKeys = NativeTakeover.isAreaEnabled(.keyboardShortcuts)
+private struct SwitcherSettingsView: View {
+    @State private var style = SwitcherStyle.current
+    @State private var preview = SwitcherSettings.preview
+    @State private var screen = SwitcherSettings.screen
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            group("Window layout") {
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsGroup("Window switcher") {
                 SettingsCard {
                     VStack(spacing: 12) {
-                        SettingsToggleRow("Restore windows on launch",
-                                          detail: "Put every window back on the Space and monitor it was on.",
-                                          isOn: $restoreOnLaunch)
-                        Divider().opacity(0.55)
-                        SettingsToggleRow("Restore when monitors change",
-                                          detail: "Reapply the snapshot when a display is plugged in or removed.",
-                                          isOn: $restoreOnDisplayChange)
-                        Divider().opacity(0.55)
-                        autosaveRow
-                    }
-                }
-            }
-
-            group("Space switching") {
-                SettingsCard {
-                    SettingsToggleRow("Animate Space changes",
-                                      detail: "Scroll through the Spaces to the one you picked. Turn off for the hard cut.",
-                                      isOn: $animateSpaceSwitch)
-                }
-            }
-
-            group("Mission Control") {
-                SettingsCard {
-                    VStack(spacing: 12) {
-                        SettingsToggleRow("Disable native Mission Control",
-                                          detail: "Turns off what opens Apple's Mission Control and App Exposé, and gives every setting back exactly as it was when AltSpace quits.",
-                                          isOn: $takeOverNative)
-                        if takeOverNative {
-                            SettingsToggleRow(NativeTakeover.Area.hotCorners.title, isOn: $takeoverHotCorners)
-                            SettingsToggleRow(NativeTakeover.Area.gestures.title, isOn: $takeoverGestures)
-                            SettingsToggleRow(NativeTakeover.Area.keyboardShortcuts.title, isOn: $takeoverKeys)
-                        }
-                        Divider().opacity(0.55)
-                        SettingsToggleRow("Replace native Mission Control",
-                                          detail: "Dismiss Apple's Mission Control and open AltSpace's overview instead.",
-                                          isOn: $replaceNative)
-                        Divider().opacity(0.55)
-                        SettingsToggleRow("Show Space names in Mission Control",
-                                          detail: "A strip of names over the native grid. Used when replacement is off and the overlay is running.",
-                                          isOn: $overlayEnabled)
-                    }
-                }
-            }
-
-            group("Window switcher") {
-                SettingsCard {
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("Style").font(Design.Typeface.emphasis)
-                            Spacer()
-                            Picker("Style", selection: $switcherStyle) {
+                        SettingsRow("Style", detail: nil) {
+                            Picker("Style", selection: $style) {
                                 ForEach(SwitcherStyle.allCases) { Text($0.title).tag($0) }
                             }
-                            .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 320)
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .fixedSize()
                         }
-                        Divider().opacity(0.55)
+                        SettingsDivider()
                         SettingsToggleRow("Preview the selected window",
                                           detail: "Shows the window where it really is while you pick it.",
-                                          isOn: $switcherPreview)
-                        Divider().opacity(0.55)
-                        HStack {
-                            Text("Show on").font(Design.Typeface.emphasis)
-                            Spacer()
-                            Picker("Show on", selection: $switcherScreen) {
+                                          isOn: $preview)
+                        SettingsDivider()
+                        SettingsRow("Show on", detail: nil) {
+                            Picker("Show on", selection: $screen) {
                                 ForEach(SwitcherScreenChoice.allCases) { Text($0.title).tag($0) }
                             }
-                            .labelsHidden().frame(maxWidth: 320)
+                            .labelsHidden()
+                            .fixedSize()
                         }
                     }
                 }
             }
 
-            group("Startup") {
-                SettingsCard {
-                    loginRow
-                }
-            }
+            SettingsFootnote("Shortcuts for the switcher and Exposé are in Shortcuts; turn either one off in Modules.")
         }
-        .onChange(of: switcherStyle) { _, value in SwitcherStyle.current = value }
-        .onChange(of: switcherPreview) { _, value in SwitcherSettings.preview = value }
-        .onChange(of: switcherScreen) { _, value in SwitcherSettings.screen = value }
-        .onChange(of: takeoverHotCorners) { _, value in NativeTakeover.setArea(.hotCorners, enabled: value) }
-        .onChange(of: takeoverGestures) { _, value in NativeTakeover.setArea(.gestures, enabled: value) }
-        .onChange(of: takeoverKeys) { _, value in NativeTakeover.setArea(.keyboardShortcuts, enabled: value) }
-        .onChange(of: restoreOnLaunch) { _, value in Preferences.restoreOnLaunch = value }
-        .onChange(of: restoreOnDisplayChange) { _, value in Preferences.restoreOnDisplayChange = value }
-        .onChange(of: autosave) { _, value in Preferences.autosaveSeconds = value }
-        .onChange(of: animateSpaceSwitch) { _, value in Preferences.animateSpaceSwitch = value }
-        .onChange(of: takeOverNative) { _, value in
-            Preferences.takeOverNative = value
-            if value { NativeTakeover.takeOver() } else { NativeTakeover.restore() }
-        }
-        .onChange(of: replaceNative) { _, value in MissionControlOverlay.replaceNative = value }
-        .onChange(of: overlayEnabled) { _, value in MissionControlOverlay.enabled = value }
-        .onAppear { loginStatus = LoginItem.status }
-    }
-
-    private var autosaveRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Autosave layout")
-                    .font(Design.Typeface.emphasis)
-                    .foregroundStyle(.primary.opacity(0.90))
-                Text("Snapshots are taken while AltSpace runs. The interval applies the next time it starts.")
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.52))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 6) {
-                Text("\(Int(autosave)) s")
-                    .font(Design.Typeface.number)
-                    .foregroundStyle(.primary.opacity(0.80))
-                    .frame(minWidth: 38, alignment: .trailing)
-                Stepper("Autosave interval", value: $autosave, in: 15...300, step: 15)
-                    .labelsHidden()
-            }
-        }
-    }
-
-    private var loginRow: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(loginTint)
-                .frame(width: 7, height: 7)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Open at login")
-                    .font(Design.Typeface.emphasis)
-                    .foregroundStyle(.primary.opacity(0.90))
-                Text(loginDetail)
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.52))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 6) {
-                loginAction
-                SettingsIconButton(icon: .restore, help: "Refresh login status") {
-                    loginStatus = LoginItem.status
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var loginAction: some View {
-        switch loginStatus {
-        case .unsupported:
-            Text("Unavailable")
-                .font(Design.Typeface.caption)
-                .foregroundStyle(.primary.opacity(0.38))
-        case .requiresApproval:
-            SoftButton(title: "Open Login Items") {
-                SMAppService.openSystemSettingsLoginItems()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    loginStatus = LoginItem.status
-                }
-            }
-        case .enabled:
-            SoftButton(title: "Turn Off") { loginStatus = LoginItem.toggle() }
-        default:
-            SoftButton(title: "Turn On") { loginStatus = LoginItem.toggle() }
-        }
-    }
-
-    private var loginDetail: String {
-        switch loginStatus {
-        case .enabled: return "AltSpace starts with your Mac."
-        case .disabled: return "AltSpace starts only when you open it."
-        case .requiresApproval: return "Approve AltSpace in System Settings › General › Login Items."
-        case .notFound: return "Not registered with the system yet."
-        case .unsupported: return "Not available in this build."
-        }
-    }
-
-    private var loginTint: Color {
-        switch loginStatus {
-        case .enabled: return SettingsTint.green
-        case .requiresApproval: return SettingsTint.orange
-        default: return Color.primary.opacity(0.28)
-        }
-    }
-
-    @ViewBuilder
-    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SettingsGroupLabel(title)
-            content()
-        }
+        .onChange(of: style) { _, value in SwitcherStyle.current = value }
+        .onChange(of: preview) { _, value in SwitcherSettings.preview = value }
+        .onChange(of: screen) { _, value in SwitcherSettings.screen = value }
     }
 }
 
 // MARK: - Shortcuts
+
+/// While the Shortcuts page records a combination, nothing AltSpace owns may fire on it: the
+/// typed keys have to reach the recorder. Snap's bindings, AltSpace's Carbon hot keys and the
+/// event tap are all stood down, then one full re-registration (`FeatureModules.onChange`, the
+/// app delegate's `registerHotKeys`) puts everything back, including the tap's bypass rule.
+private enum ShortcutRecorderGate {
+    private(set) static var isActive = false
+
+    static func begin() {
+        guard !isActive else { return }
+        isActive = true
+        HotKeys.shared.isSuspended = true            // the tap lets every key through
+        CarbonHotKeys.shared.suspend(true)           // AltSpace's own Carbon hot keys
+        SnapModule.suspendHotKeys(true)              // re-registers without Snap's bindings
+    }
+
+    static func end() {
+        guard isActive else { return }
+        isActive = false
+        SnapModule.suspendHotKeys(false)
+        CarbonHotKeys.shared.suspend(false)
+        HotKeys.shared.isSuspended = false
+        FeatureModules.onChange?()
+    }
+}
+
+/// Combinations macOS itself answers to (System Settings › Keyboard › Keyboard Shortcuts),
+/// read with the public `CopySymbolicHotKeys`. Only enabled ones count.
+private enum SystemShortcuts {
+    static func isTaken(keyCode: UInt32, carbonFlags: UInt32) -> Bool {
+        var unmanaged: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&unmanaged) == noErr,
+              let entries = unmanaged?.takeRetainedValue() as? [[String: Any]] else { return false }
+        let relevant = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        return entries.contains { entry in
+            guard (entry[kHISymbolicHotKeyEnabled as String] as? Bool) == true,
+                  let code = (entry[kHISymbolicHotKeyCode as String] as? NSNumber)?.uint32Value,
+                  let modifiers = (entry[kHISymbolicHotKeyModifiers as String] as? NSNumber)?.uint32Value
+            else { return false }
+            return code == keyCode && modifiers & relevant == carbonFlags & relevant
+        }
+    }
+}
 
 private struct ShortcutsSettingsView: View {
     @ObservedObject var store: ShortcutStore
@@ -592,6 +568,7 @@ private struct ShortcutsSettingsView: View {
     @State private var recording: String?
     @State private var monitor: Any?
     @State private var notice: SettingsMessage?
+    @State private var failed: Set<String> = CarbonHotKeys.shared.failedIDs
 
     private var groups: [(name: String, items: [Shortcut])] {
         store.groups.compactMap { name in
@@ -601,20 +578,23 @@ private struct ShortcutsSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 22) {
             if let notice {
                 SettingsNoticeView(message: notice)
             }
 
+            if !refusedTitles.isEmpty {
+                SettingsNoticeView(message: SettingsMessage(
+                    text: "macOS refused \(refusedTitles.count == 1 ? "one shortcut" : "\(refusedTitles.count) shortcuts") because another app already uses the combination: \(refusedTitles.joined(separator: ", ")). Record another combination or quit that app.",
+                    tone: .warning))
+            }
+
             ForEach(groups, id: \.name) { group in
-                VStack(alignment: .leading, spacing: 8) {
-                    SettingsGroupLabel(group.name)
+                SettingsGroup(group.name) {
                     SettingsCard(padding: 12) {
                         VStack(spacing: 0) {
                             ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                if index > 0 {
-                                    Divider().opacity(0.50)
-                                }
+                                if index > 0 { SettingsDivider() }
                                 shortcutRow(item)
                             }
                         }
@@ -623,38 +603,68 @@ private struct ShortcutsSettingsView: View {
             }
 
             HStack(alignment: .center, spacing: 14) {
-                Text("Changes apply immediately. A combination macOS reserves may never reach this window.")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.40))
-                    .fixedSize(horizontal: false, vertical: true)
-
+                SettingsFootnote("Changes apply immediately. While a row is recording, AltSpace's own shortcuts are paused. A combination macOS reserves (⌘Tab, ⌘Space) may never reach this window.")
                 Spacer(minLength: 8)
-
                 SoftButton(title: "Restore Defaults") {
                     stopRecording()
                     store.resetAll()
                     notice = SettingsMessage(text: "All shortcuts are back to their defaults.", tone: .success)
                 }
             }
-            .padding(.top, 2)
         }
         .onDisappear { stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: CarbonHotKeys.didChangeNotification)) { _ in
+            failed = CarbonHotKeys.shared.failedIDs
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            // Never leave the shortcuts paused behind a window the person moved away from.
+            if (note.object as? NSWindow)?.identifier?.rawValue == "altspace.settings" { stopRecording() }
+        }
+    }
+
+    private var refusedTitles: [String] {
+        store.items.filter { failed.contains($0.id) && $0.enabled }.map(\.title)
+    }
+
+    /// Why a row's combination will not fire right now, or nil when it will.
+    private func status(_ item: Shortcut) -> (text: String, tone: SettingsMessage.Tone)? {
+        guard item.enabled else { return nil }
+        if failed.contains(item.id) {
+            return ("Not registered: another app already uses this combination.", .warning)
+        }
+        if let action = store.snapOverride(for: item.id) {
+            return ("Snap’s “\(action.title)” uses this combination while Snap is on.", .warning)
+        }
+        if let module = FeatureModule.allCases.first(where: { $0.owns(shortcutID: item.id) }), !module.isEnabled {
+            return ("Inactive: the \(module.title) module is off.", .info)
+        }
+        return nil
     }
 
     private func shortcutRow(_ item: Shortcut) -> some View {
-        HStack(spacing: 8) {
-            Text(item.title)
-                .font(Design.Typeface.body)
-                .foregroundStyle(.primary.opacity(item.enabled ? 0.88 : 0.42))
-                .lineLimit(1)
-                .truncationMode(.tail)
+        let problem = status(item)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(Design.Typeface.body)
+                    .foregroundStyle(item.enabled ? SettingsPalette.primaryText : SettingsPalette.secondaryText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let problem {
+                    Text(problem.text)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(problem.tone == .warning ? SettingsPalette.orange : SettingsPalette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
             Spacer(minLength: 6)
 
             KeyCap(text: item.display)
-                .opacity(item.enabled ? 1 : 0.45)
+                .opacity(item.enabled ? 1 : 0.55)
+                .accessibilityLabel("Current combination \(item.display)")
 
-            RecordShortcutButton(recording: recording == item.id) {
+            Button(recording == item.id ? "Press Keys…" : "Record") {
                 if recording == item.id {
                     stopRecording()
                     notice = nil
@@ -662,21 +672,26 @@ private struct ShortcutsSettingsView: View {
                     beginRecording(item)
                 }
             }
+            .buttonStyle(.bordered)
+            .tint(recording == item.id ? Color.accentColor : nil)
+            .frame(width: 96)
+            .accessibilityLabel(recording == item.id ? "Listening for a new combination for \(item.title)"
+                                                     : "Record a new combination for \(item.title)")
 
-            SettingsIconButton(icon: .restore, help: "Reset \(item.title)") {
+            SettingsIconButton(icon: .restore, help: "Reset “\(item.title)” to its default") {
                 stopRecording()
                 store.reset(item.id)
                 notice = SettingsMessage(text: "“\(item.title)” is back to its default.", tone: .success)
             }
 
-            Toggle("", isOn: enabledBinding(item))
+            Toggle("Enable \(item.title)", isOn: enabledBinding(item))
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .controlSize(.mini)
-                .frame(width: 34)
-                .accessibilityLabel(Text("Enable \(item.title)"))
+                .controlSize(.small)
         }
-        .frame(height: 32)
+        .padding(.vertical, 6)
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .contain)
     }
 
     private func enabledBinding(_ item: Shortcut) -> Binding<Bool> {
@@ -691,8 +706,9 @@ private struct ShortcutsSettingsView: View {
     private func beginRecording(_ item: Shortcut) {
         stopRecording()
         recording = item.id
+        ShortcutRecorderGate.begin()
         notice = SettingsMessage(
-            text: "Listening for “\(item.title)”. Press a combination with ⌃, ⌥, ⇧ or ⌘. Esc cancels.",
+            text: "Listening for “\(item.title)”. Press a combination with ⌃, ⌥ or ⌘ (⇧ may be added). Esc cancels.",
             tone: .info
         )
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -706,6 +722,7 @@ private struct ShortcutsSettingsView: View {
         }
         monitor = nil
         recording = nil
+        ShortcutRecorderGate.end()
     }
 
     private func handle(_ event: NSEvent, for item: Shortcut) -> NSEvent? {
@@ -717,7 +734,7 @@ private struct ShortcutsSettingsView: View {
         }
 
         let keyCode = UInt32(event.keyCode)
-        if keyCode == 53 { // esc
+        if keyCode == UInt32(kVK_Escape) {
             stopRecording()
             notice = nil
             return nil
@@ -734,96 +751,123 @@ private struct ShortcutsSettingsView: View {
         if pressed.contains(.shift) { flags |= UInt32(shiftKey) }
         if pressed.contains(.command) { flags |= UInt32(cmdKey) }
 
-        guard flags != 0 else {
+        guard ShortcutStore.isUsableGlobal(keyCode: keyCode, carbonFlags: flags) else {
+            // Keep listening: the person is still looking for the right combination.
             notice = SettingsMessage(
-                text: "Add ⌃, ⌥, ⇧ or ⌘ — a shortcut without a modifier would fire while you type.",
+                text: "Add ⌃, ⌥ or ⌘ — a shortcut with only ⇧, or no modifier, would fire while you type.",
                 tone: .warning
             )
             return nil
         }
 
-        if let conflict = store.conflict(for: item.id, keyCode: keyCode, carbonFlags: flags) {
-            notice = SettingsMessage(
-                text: "That combination already belongs to “\(conflict.title)”. Choose another one.",
-                tone: .warning
-            )
+        let pressedName = Shortcut(id: "", title: "", group: "", keyCode: keyCode, carbonFlags: flags,
+                                   requiresTap: false, enabled: true).display
+
+        if let owner = store.conflictBy(item.id, keyCode: keyCode, carbonFlags: flags) {
+            notice = SettingsMessage(text: "\(pressedName): \(owner.message) Choose another one.", tone: .warning)
             stopRecording()
             return nil
         }
 
-        store.set(item.id, keyCode: keyCode, carbonFlags: flags)
-        let updated = store.item(item.id)?.display ?? Shortcut.keyName(keyCode)
-        notice = SettingsMessage(
-            text: "“\(item.title)” is now \(updated).",
-            tone: .success
-        )
-        stopRecording()
+        // A Carbon hot key on a combination macOS answers itself never fires; the event-tap
+        // shortcuts (⌥Tab, ⌃Space …) can take one over, so they only get a note.
+        let systemOwned = SystemShortcuts.isTaken(keyCode: keyCode, carbonFlags: flags)
+        if systemOwned && !item.requiresTap {
+            notice = SettingsMessage(
+                text: "macOS already uses \(pressedName) (System Settings › Keyboard › Keyboard Shortcuts). Choose another one, or turn it off there first.",
+                tone: .warning)
+            stopRecording()
+            return nil
+        }
+
+        guard store.set(item.id, keyCode: keyCode, carbonFlags: flags, origin: "settings") else {
+            notice = SettingsMessage(text: "\(pressedName) can't be a global shortcut. Choose another one.", tone: .warning)
+            stopRecording()
+            return nil
+        }
+        stopRecording()   // re-registers everything, so the result below is the real one
+
+        let updated = store.item(item.id)?.display ?? pressedName
+        if CarbonHotKeys.shared.failedIDs.contains(item.id) {
+            notice = SettingsMessage(
+                text: "“\(item.title)” is now \(updated), but macOS refused it: another app already uses that combination.",
+                tone: .warning)
+        } else if systemOwned {
+            notice = SettingsMessage(
+                text: "“\(item.title)” is now \(updated). macOS also uses it; AltSpace answers first while it runs.",
+                tone: .info)
+        } else {
+            notice = SettingsMessage(text: "“\(item.title)” is now \(updated).", tone: .success)
+        }
         return nil
     }
 }
 
-private struct RecordShortcutButton: View {
-    let recording: Bool
-    let action: () -> Void
+// MARK: - Window snapshots (Environments page)
 
-    var body: some View {
-        Button(action: action) {
-            Text(recording ? "Listening…" : "Record")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(recording ? Color.accentColor : Color.primary.opacity(0.82))
-                .frame(width: 80, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(recording ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.07))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(recording ? Color.accentColor.opacity(0.45)
-                                      : Color.primary.opacity(0.10), lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(recording ? "Listening for a shortcut" : "Record shortcut"))
-    }
-}
-
-// MARK: - Layout
-
-private struct LayoutSettingsView: View {
+/// The automatic per-arrangement window snapshots and their restore rules. Shown on the
+/// Environments page under its own heading; it used to be the separate "Layout" page plus a
+/// "Window layout" group on General.
+private struct WindowSnapshotsSettingsView: View {
     @State private var snapshots: [WindowLayout] = []
     @State private var message: SettingsMessage?
     @State private var applying: String?
+    @State private var restoreOnLaunch = Preferences.restoreOnLaunch
+    @State private var restoreOnDisplayChange = Preferences.restoreOnDisplayChange
+    @State private var autosave = Preferences.autosaveSeconds
 
     private var layouts: Layouts {
         Layouts(directory: Layouts.defaultDirectory.appendingPathComponent("layouts", isDirectory: true))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("A snapshot is kept for each monitor arrangement and is only applied to the arrangement it was saved from.")
-                .font(Design.Typeface.label)
-                .foregroundStyle(.primary.opacity(0.52))
-                .fixedSize(horizontal: false, vertical: true)
+        SettingsGroup("Window snapshots") {
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsFootnote("Besides environments, AltSpace keeps a snapshot of where every window is for each monitor arrangement, and only applies it to the arrangement it was saved from.")
 
-            if let message {
-                SettingsNoticeView(message: message)
-            }
-
-            SettingsCard {
-                HStack(spacing: 9) {
-                    SoftButton(title: "Save now", prominent: true) { saveNow() }
-                    SoftButton(title: "Restore now") { restoreNow() }
-                    Spacer(minLength: 8)
-                    SettingsIconButton(icon: .restore, help: "Reload snapshots") { load() }
+                if let message {
+                    SettingsNoticeView(message: message)
                 }
-            }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsGroupLabel("Snapshots")
+                SettingsCard {
+                    VStack(spacing: 12) {
+                        SettingsToggleRow("Restore windows on launch",
+                                          detail: "Put every window back on the Space and monitor it was on.",
+                                          isOn: $restoreOnLaunch)
+                        SettingsDivider()
+                        SettingsToggleRow("Restore when monitors change",
+                                          detail: "Reapply the snapshot when a display is plugged in or removed.",
+                                          isOn: $restoreOnDisplayChange)
+                        SettingsDivider()
+                        SettingsRow("Autosave every",
+                                    detail: "Applies the next time AltSpace starts.") {
+                            HStack(spacing: 6) {
+                                Text("\(Int(autosave)) s")
+                                    .font(Design.Typeface.body.monospacedDigit())
+                                    .frame(minWidth: 44, alignment: .trailing)
+                                Stepper("Autosave interval", value: $autosave, in: 15...300, step: 15)
+                                    .labelsHidden()
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Autosave interval, \(Int(autosave)) seconds")
+                        }
+                        SettingsDivider()
+                        HStack(spacing: 8) {
+                            SoftButton(title: "Save Now", prominent: true) { saveNow() }
+                            SoftButton(title: "Restore Now") { restoreNow() }
+                            Spacer(minLength: 8)
+                            SettingsIconButton(icon: .restore, help: "Reload the snapshot list") { load() }
+                        }
+                    }
+                }
+
                 snapshotList
             }
         }
         .onAppear { load() }
+        .onChange(of: restoreOnLaunch) { _, value in Preferences.restoreOnLaunch = value }
+        .onChange(of: restoreOnDisplayChange) { _, value in Preferences.restoreOnDisplayChange = value }
+        .onChange(of: autosave) { _, value in Preferences.autosaveSeconds = value }
     }
 
     @ViewBuilder
@@ -836,9 +880,7 @@ private struct LayoutSettingsView: View {
             SettingsCard(padding: 12) {
                 VStack(spacing: 0) {
                     ForEach(Array(snapshots.enumerated()), id: \.element.name) { index, layout in
-                        if index > 0 {
-                            Divider().opacity(0.50)
-                        }
+                        if index > 0 { SettingsDivider() }
                         snapshotRow(layout)
                     }
                 }
@@ -848,17 +890,16 @@ private struct LayoutSettingsView: View {
 
     private func snapshotRow(_ layout: WindowLayout) -> some View {
         HStack(spacing: 11) {
-            IconView(.layout, size: 11, color: .primary.opacity(0.45))
-                .frame(width: 16)
+            IconView(.layout, size: 12, color: SettingsPalette.tertiary)
+                .frame(width: 18)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(displayName(layout))
-                    .font(Design.Typeface.emphasis)
-                    .foregroundStyle(.primary.opacity(0.88))
+                    .font(Design.Typeface.body)
                     .lineLimit(1)
                 Text("\(SettingsFormat.snapshot.string(from: layout.savedAt)) · \(SettingsFormat.windows(layout.entries.count))")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.45))
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .lineLimit(1)
             }
 
@@ -867,13 +908,13 @@ private struct LayoutSettingsView: View {
             if applying == layout.name {
                 ProgressView()
                     .controlSize(.small)
-                    .scaleEffect(0.75)
-                    .frame(width: 54)
+                    .frame(width: 60)
             } else {
                 SoftButton(title: "Apply") { apply(layout) }
+                    .accessibilityLabel("Apply \(displayName(layout))")
             }
         }
-        .frame(height: 36)
+        .padding(.vertical, 6)
     }
 
     private func displayName(_ layout: WindowLayout) -> String {
@@ -929,7 +970,7 @@ private struct LayoutSettingsView: View {
     }
 }
 
-// MARK: - Profiles
+// MARK: - Space Profiles
 
 private struct ProfilesSettingsView: View {
     @State private var saved: [SpaceProfile] = []
@@ -937,39 +978,33 @@ private struct ProfilesSettingsView: View {
     @State private var message: SettingsMessage?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 22) {
             if let message {
                 SettingsNoticeView(message: message)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsGroupLabel("Templates")
+            SettingsGroup("Templates") {
                 SettingsCard(padding: 12) {
                     VStack(spacing: 0) {
                         let templates = SpaceProfiles.shared.templates()
                         ForEach(Array(templates.enumerated()), id: \.element.id) { index, profile in
-                            if index > 0 {
-                                Divider().opacity(0.50)
-                            }
+                            if index > 0 { SettingsDivider() }
                             profileRow(profile, dated: false)
                         }
                     }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsGroupLabel("Saved profiles")
+            SettingsGroup("Saved profiles") {
                 if saved.isEmpty {
                     SettingsEmptyState(icon: .profile,
                                        title: "No saved profiles yet",
-                                       detail: "Capture the current names, icons and colours to reuse them later.")
+                                       detail: "Capture the current names, icons and colors to reuse them later.")
                 } else {
                     SettingsCard(padding: 12) {
                         VStack(spacing: 0) {
                             ForEach(Array(saved.enumerated()), id: \.element.id) { index, profile in
-                                if index > 0 {
-                                    Divider().opacity(0.50)
-                                }
+                                if index > 0 { SettingsDivider() }
                                 profileRow(profile, dated: true)
                             }
                         }
@@ -977,21 +1012,18 @@ private struct ProfilesSettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsGroupLabel("Capture")
+            SettingsGroup("Capture") {
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
-                            TextField("Name this setup", text: $name)
+                            TextField("Profile name", text: $name, prompt: Text("Name this setup"))
                                 .textFieldStyle(.roundedBorder)
-                                .font(Design.Typeface.body)
+                                .labelsHidden()
                                 .onSubmit(capture)
-                            SoftButton(title: "Capture current", prominent: true, action: capture)
+                            SoftButton(title: "Capture Current", prominent: true, action: capture)
+                                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
-                        Text("Saves the name, icon and colour of every Space as a profile you can apply again.")
-                            .font(Design.Typeface.caption)
-                            .foregroundStyle(.primary.opacity(0.42))
-                            .fixedSize(horizontal: false, vertical: true)
+                        SettingsFootnote("Saves the name, icon and color of every Space as a profile you can apply again.")
                     }
                 }
             }
@@ -1004,28 +1036,29 @@ private struct ProfilesSettingsView: View {
             HStack(spacing: 3) {
                 ForEach(profile.entries.prefix(8), id: \.number) { entry in
                     Circle()
-                        .fill(Color(hex: entry.color) ?? Color.primary.opacity(0.18))
-                        .frame(width: 6, height: 6)
+                        .fill(Color(hex: entry.color) ?? SettingsPalette.tertiary)
+                        .frame(width: 7, height: 7)
                 }
             }
-            .frame(width: 56, alignment: .leading)
+            .frame(width: 60, alignment: .leading)
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(profile.name)
-                    .font(Design.Typeface.emphasis)
-                    .foregroundStyle(.primary.opacity(0.88))
+                    .font(Design.Typeface.body)
                     .lineLimit(1)
                 Text(subtitle(profile, dated: dated))
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.45))
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
             SoftButton(title: "Apply") { apply(profile) }
+                .accessibilityLabel("Apply \(profile.name)")
         }
-        .frame(height: 36)
+        .padding(.vertical, 6)
     }
 
     private func subtitle(_ profile: SpaceProfile, dated: Bool) -> String {
@@ -1070,7 +1103,7 @@ private struct PermissionsSettingsView: View {
     var body: some View {
         let capabilities = PermissionAudit.shared.audit()
 
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 22) {
             if adHoc {
                 SettingsNoticeView(message: SettingsMessage(
                     text: "This build is ad-hoc signed, so macOS ties every grant to the exact binary. Grants reset after each rebuild. Run tools/setup-signing.sh once to keep them.",
@@ -1079,40 +1112,28 @@ private struct PermissionsSettingsView: View {
             }
 
             if !permissions.conflicts.isEmpty {
-                HStack(alignment: .top, spacing: 9) {
-                    SettingsNoticeView(message: SettingsMessage(
-                        text: "\(conflictNames) is holding the shortcuts AltSpace needs. Quit it to hand them back.",
-                        tone: .warning
-                    ))
-                    SoftButton(title: "Quit", action: permissions.quitConflicts)
-                        .padding(.top, 6)
+                SettingsCard {
+                    SettingsRow("\(conflictNames) is running", detail: conflictDetail,
+                                detailTint: SettingsPalette.orange) {
+                        SoftButton(title: "Quit \(permissions.conflicts.count == 1 ? "It" : "Them")",
+                                   action: permissions.quitConflicts)
+                    }
                 }
             }
 
             SettingsCard(padding: 12) {
                 VStack(spacing: 0) {
                     ForEach(Array(capabilities.enumerated()), id: \.element.id) { index, capability in
-                        if index > 0 {
-                            Divider().opacity(0.50)
-                        }
+                        if index > 0 { SettingsDivider() }
                         capabilityRow(capability)
                     }
                 }
             }
 
             SettingsCard {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Grant everything")
-                            .font(Design.Typeface.emphasis)
-                            .foregroundStyle(.primary.opacity(0.90))
-                        Text("Asks macOS for Accessibility, then Screen Recording, in the order it expects.")
-                            .font(Design.Typeface.label)
-                            .foregroundStyle(.primary.opacity(0.52))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    SoftButton(title: "Grant everything", prominent: true) {
+                SettingsRow("Grant everything",
+                            detail: "Asks macOS for Accessibility, then Screen Recording, in the order it expects.") {
+                    SoftButton(title: "Grant Everything", prominent: true) {
                         PermissionAudit.shared.requestEverything()
                     }
                 }
@@ -1129,33 +1150,40 @@ private struct PermissionsSettingsView: View {
     }
 
     private var conflictNames: String {
-        permissions.conflicts.compactMap { $0.localizedName }.joined(separator: ", ")
+        let names = permissions.conflicts.compactMap { $0.localizedName }
+        return names.isEmpty ? "Another app" : names.joined(separator: " and ")
+    }
+
+    private var conflictDetail: String {
+        let reasons = permissions.conflicts.compactMap { app -> String? in
+            guard let reason = Permissions.conflictReason(for: app) else { return nil }
+            return "\(app.localizedName ?? "It") answers \(reason)"
+        }
+        let lead = reasons.isEmpty ? "It answers the same shortcuts as AltSpace" : reasons.joined(separator: "; ")
+        return "\(lead). Quit it to hand the keys back to AltSpace."
     }
 
     private func capabilityRow(_ capability: Capability) -> some View {
         HStack(alignment: .top, spacing: 11) {
             levelIcon(capability.level)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     Text(capability.title)
                         .font(Design.Typeface.emphasis)
-                        .foregroundStyle(.primary.opacity(0.90))
                     Text(levelLabel(capability.level))
                         .font(.system(size: 11, weight: .semibold))
-                        .textCase(.uppercase)
-                        .kerning(0.4)
                         .foregroundStyle(levelTint(capability.level))
                 }
 
                 Text(capability.detail)
                     .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.55))
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(capability.proof)
-                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.primary.opacity(0.52))
+                    .font(.system(size: 11, weight: .regular, design: .monospaced))
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -1166,32 +1194,26 @@ private struct PermissionsSettingsView: View {
                 .padding(.top, 1)
         }
         .padding(.vertical, 9)
+        .accessibilityElement(children: .contain)
     }
 
+    /// Login is a setting with one home (General); here it is only reported, and only the
+    /// approval that has to happen in System Settings gets a button.
     @ViewBuilder
     private func capabilityAction(_ capability: Capability) -> some View {
         if capability.id == "login" {
-            switch LoginItem.status {
-            case .enabled:
-                SoftButton(title: "Turn Off") {
-                    _ = LoginItem.toggle()
-                    permissions.refresh()
-                }
-            case .requiresApproval:
-                SoftButton(title: "Open Login Items") {
+            if LoginItem.status == .requiresApproval {
+                SoftButton(title: "Open Login Items…") {
                     SMAppService.openSystemSettingsLoginItems()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { permissions.refresh() }
                 }
-            case .unsupported:
-                EmptyView()
-            default:
-                SoftButton(title: "Turn On") {
-                    _ = LoginItem.toggle()
-                    permissions.refresh()
+            } else if LoginItem.status != .unsupported {
+                SoftButton(title: "Show in General") {
+                    NotificationCenter.default.post(name: SettingsWindow.selectSection, object: SettingsSection.general.rawValue)
                 }
             }
         } else {
-            SoftButton(title: capability.level == .missing ? "Grant Access" : "Open Settings") {
+            SoftButton(title: capability.level == .missing ? "Grant Access…" : "Open Settings…") {
                 PermissionAudit.shared.openSettings(for: capability.id)
             }
         }
@@ -1219,15 +1241,15 @@ private struct PermissionsSettingsView: View {
         switch level {
         case .granted: return "Granted"
         case .missing: return "Missing"
-        case .unknown: return "Check"
+        case .unknown: return "Unverified"
         }
     }
 
     private func levelTint(_ level: Capability.Level) -> Color {
         switch level {
-        case .granted: return SettingsTint.green
-        case .missing: return SettingsTint.orange
-        case .unknown: return SettingsTint.blue
+        case .granted: return SettingsPalette.green
+        case .missing: return SettingsPalette.orange
+        case .unknown: return SettingsPalette.blue
         }
     }
 }
@@ -1244,6 +1266,7 @@ private struct DiagnosticsSettingsView: View {
     @State private var entries: [HealthEntry] = []
     @State private var message: SettingsMessage?
     @State private var registered = CarbonHotKeys.shared.registered
+    @State private var refused = CarbonHotKeys.shared.failures.count
     @State private var tapInstalled = HotKeys.shared.isInstalled
     @State private var refreshTimer: Timer?
     @State private var lastHealthWrite: Date?
@@ -1269,76 +1292,71 @@ private struct DiagnosticsSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 12) {
-                statTile(title: "Carbon hot keys",
-                         value: "\(registered)",
-                         healthy: registered > 0)
-                statTile(title: "Event tap",
-                         value: tapInstalled ? "Installed" : "Off",
-                         healthy: tapInstalled)
+                statTile(title: "Carbon hot keys", value: "\(registered)", healthy: registered > 0)
+                statTile(title: "Refused by macOS", value: "\(refused)", healthy: refused == 0)
+                statTile(title: "Event tap", value: tapInstalled ? "Installed" : "Off", healthy: tapInstalled)
             }
 
             if let message {
                 SettingsNoticeView(message: message)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsGroupLabel("health.json")
-                if entries.isEmpty {
-                    SettingsEmptyState(icon: .info,
-                                       title: "No health report yet",
-                                       detail: "Launch AltSpace normally and the app writes one every ten seconds.")
-                } else {
-                    SettingsCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                                if index > 0 {
-                                    Divider().opacity(0.50)
+            SettingsGroup("Health report") {
+                VStack(alignment: .leading, spacing: 8) {
+                    if entries.isEmpty {
+                        SettingsEmptyState(icon: .info,
+                                           title: "No health report yet",
+                                           detail: "Launch AltSpace normally and it writes one every ten seconds.")
+                    } else {
+                        SettingsCard(padding: 0) {
+                            VStack(spacing: 0) {
+                                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                                    if index > 0 { SettingsDivider() }
+                                    HStack(spacing: 12) {
+                                        Text(entry.label)
+                                            .font(Design.Typeface.body)
+                                        Spacer(minLength: 8)
+                                        Text(entry.value)
+                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(SettingsPalette.secondaryText)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .textSelection(.enabled)
+                                            .help(entry.value)
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 30)
+                                    .accessibilityElement(children: .combine)
                                 }
-                                HStack(spacing: 12) {
-                                    Text(entry.label)
-                                        .font(Design.Typeface.body)
-                                        .foregroundStyle(.primary.opacity(0.72))
-                                    Spacer(minLength: 8)
-                                    Text(entry.value)
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(.primary.opacity(0.82))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .help(entry.value)
-                                }
-                                .padding(.horizontal, 14)
-                                .frame(height: 26)
                             }
                         }
                     }
-                }
 
-                HStack(spacing: 8) {
-                    Text(abbreviated(healthURL.path))
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.primary.opacity(0.32))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(healthURL.path)
-                    Spacer(minLength: 8)
-                    SettingsIconButton(icon: .restore, help: "Reload health.json") { loadHealth(force: true) }
+                    HStack(spacing: 8) {
+                        Text(abbreviated(healthURL.path))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(SettingsPalette.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help(healthURL.path)
+                        Spacer(minLength: 8)
+                        SettingsIconButton(icon: .restore, help: "Reload the health report") { loadHealth(force: true) }
+                    }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsGroupLabel("Support")
+            SettingsGroup("Support") {
                 SettingsCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 9) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
                             SoftButton(title: "Open Hotkey Log") { openLog() }
-                            SoftButton(title: "Reveal Data Folder") { revealDataFolder() }
+                            SoftButton(title: "Show Data Folder") { revealDataFolder() }
                             Spacer(minLength: 8)
                         }
-                        Text("The log records every shortcut registration and fire, capped at 300 lines.")
-                            .font(Design.Typeface.caption)
-                            .foregroundStyle(.primary.opacity(0.42))
+                        SettingsFootnote("The log records every shortcut registration and press, and is kept short.")
                     }
                 }
             }
@@ -1361,34 +1379,37 @@ private struct DiagnosticsSettingsView: View {
 
     private func refreshRuntime() {
         registered = CarbonHotKeys.shared.registered
+        refused = CarbonHotKeys.shared.failures.count
         tapInstalled = HotKeys.shared.isInstalled
     }
 
     private func statTile(title: String, value: String, healthy: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
-                Circle()
-                    .fill(healthy ? SettingsTint.green : SettingsTint.orange)
-                    .frame(width: 6, height: 6)
+                Image(systemName: healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(healthy ? SettingsPalette.green : SettingsPalette.orange)
                 Text(title)
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.52))
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .lineLimit(1)
             }
             Text(value)
                 .font(.system(size: 20, weight: .semibold, design: .rounded))
-                .foregroundStyle(.primary.opacity(0.90))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .fill(SettingsPalette.cardFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(healthy ? "OK" : "Needs attention")
     }
 
     private func loadHealth(force: Bool = false) {
@@ -1429,7 +1450,7 @@ private struct DiagnosticsSettingsView: View {
     }
 
     private func openLog() {
-        let url = URL(fileURLWithPath: "/tmp/altspace-hotkeys.log")
+        let url = HotkeyLog.url
         guard FileManager.default.fileExists(atPath: url.path) else {
             message = SettingsMessage(text: "No log yet. Use a shortcut once, then try again.", tone: .info)
             return
@@ -1440,7 +1461,7 @@ private struct DiagnosticsSettingsView: View {
     private func revealDataFolder() {
         let url = Layouts.defaultDirectory
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(url)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private func abbreviated(_ path: String) -> String {
@@ -1448,13 +1469,97 @@ private struct DiagnosticsSettingsView: View {
     }
 }
 
-// MARK: - Shared pieces
+// MARK: - About
 
-private enum SettingsTint {
-    static let green = Color(red: 0.36, green: 0.78, blue: 0.52)
-    static let orange = Color(red: 0.95, green: 0.67, blue: 0.30)
-    static let blue = Color(red: 0.42, green: 0.66, blue: 1.0)
+/// Required by GPL-3.0 §5(d) ("Appropriate Legal Notices") and by AltSpace's own §7(b) term.
+private struct AboutSettingsView: View {
+    private struct Credit: Identifiable {
+        let name, license, use, url: String
+        var id: String { name }
+    }
+
+    /// The public repository the corresponding source is offered from (GPL-3.0 §6). The owner
+    /// sets it here and in NOTICE when the repository is published; until then the row says so.
+    static let sourceCodeURL: URL? = nil
+
+    private let credits: [Credit] = [
+        .init(name: "AltTab", license: "GPL-3.0", use: "Behavior reference for the switcher",
+              url: "https://github.com/lwouis/alt-tab-macos"),
+        .init(name: "Rectangle", license: "MIT", use: "Behavior reference for Snap; imports your Rectangle settings",
+              url: "https://github.com/rxhanson/Rectangle"),
+        .init(name: "Swift Shift", license: "MIT", use: "Behavior reference for Drag; imports your Swift Shift settings",
+              url: "https://github.com/pablopunk/SwiftShift"),
+        .init(name: "spacepal-mcp", license: "MIT", use: "MCP tool contract, reimplemented",
+              url: "https://github.com/HalberdLLC/spacepal-mcp"),
+    ]
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = info?["CFBundleVersion"] as? String
+        return build.map { "\(short) (\($0))" } ?? short
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            SettingsGroup("AltSpace \(version)") {
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Copyright © 2026 AltSpace contributors.")
+                            .font(Design.Typeface.emphasis)
+                        Text("AltSpace is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY. Works based on AltSpace must keep its NOTICE and show the attribution it asks for in their legal notices.")
+                            .font(Design.Typeface.label)
+                            .foregroundStyle(SettingsPalette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 16) {
+                            Link("GNU GPL v3", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
+                            if let source = Self.sourceCodeURL {
+                                Link("Source Code", destination: source)
+                            } else {
+                                Text("Source code: offered with each release")
+                                    .foregroundStyle(SettingsPalette.secondaryText)
+                            }
+                        }
+                        .font(Design.Typeface.label)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            SettingsGroup("Credits") {
+                SettingsCard {
+                    VStack(spacing: 10) {
+                        ForEach(credits) { credit in
+                            if credit.id != credits.first?.id { SettingsDivider() }
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Link(credit.name, destination: URL(string: credit.url)!)
+                                        .font(Design.Typeface.emphasis)
+                                    Text(credit.use)
+                                        .font(Design.Typeface.label)
+                                        .foregroundStyle(SettingsPalette.secondaryText)
+                                }
+                                Spacer(minLength: 8)
+                                Text(credit.license)
+                                    .font(Design.Typeface.label)
+                                    .foregroundStyle(SettingsPalette.secondaryText)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                        SettingsDivider()
+                        Text("No code from these projects is included. Mission Control, App Exposé and ⌘Tab are Apple's. AltSpace uses Apple's public and some private macOS frameworks (SkyLight) to read and switch Spaces.")
+                            .font(Design.Typeface.label)
+                            .foregroundStyle(SettingsPalette.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
 }
+
+// MARK: - Shared pieces
 
 private enum SettingsFormat {
     static let snapshot: DateFormatter = {
@@ -1475,43 +1580,42 @@ private enum SettingsFormat {
     }
 }
 
-private struct SettingsMessage: Equatable {
+struct SettingsMessage: Equatable {
     enum Tone { case info, warning, success }
     var text: String
     var tone: Tone = .info
 }
 
-private struct SettingsNoticeView: View {
+struct SettingsNoticeView: View {
     let message: SettingsMessage
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            IconView(icon, size: 11, color: tint)
+            IconView(icon, size: 12, color: tint)
                 .padding(.top, 1)
             Text(message.text)
                 .font(Design.Typeface.label)
-                .foregroundStyle(.primary.opacity(0.82))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(tint.opacity(scheme == .dark ? 0.12 : 0.09))
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .fill(tint.opacity(0.10))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(tint.opacity(0.22), lineWidth: 1)
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(tint.opacity(0.30), lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
     }
 
     private var tint: Color {
         switch message.tone {
-        case .info: return SettingsTint.blue
-        case .warning: return SettingsTint.orange
-        case .success: return SettingsTint.green
+        case .info: return SettingsPalette.blue
+        case .warning: return SettingsPalette.orange
+        case .success: return SettingsPalette.green
         }
     }
 
@@ -1524,10 +1628,11 @@ private struct SettingsNoticeView: View {
     }
 }
 
+/// A grouped box, like a section of System Settings. Shared with pages other modules contribute
+/// (Launchpad, Appearance).
 struct SettingsCard<Content: View>: View {
     let padding: CGFloat
     let content: Content
-    @Environment(\.colorScheme) private var scheme
 
     init(padding: CGFloat = 12, @ViewBuilder content: () -> Content) {
         self.padding = padding
@@ -1539,17 +1644,86 @@ struct SettingsCard<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
-                    .fill(Color.primary.opacity(scheme == .dark ? 0.055 : 0.04))
+                RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                    .fill(SettingsPalette.cardFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                    .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
             )
     }
 }
 
-private struct SettingsToggleRow: View {
+/// A section heading above a card.
+struct SettingsGroupLabel: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.leading, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Heading plus content, with the spacing every page uses.
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsGroupLabel(title)
+            content
+        }
+    }
+}
+
+/// Title and optional explanation on the left, one control on the right.
+struct SettingsRow<Accessory: View>: View {
+    let title: String
+    let detail: String?
+    var detailTint: Color?
+    let accessory: Accessory
+
+    init(_ title: String, detail: String?, detailTint: Color? = nil, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.detail = detail
+        self.detailTint = detailTint
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Design.Typeface.body)
+                if let detail {
+                    Text(detail)
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(detailTint ?? SettingsPalette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            accessory
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A switch row. The switch carries the title as its accessibility label and the explanation as
+/// its hint, so VoiceOver reads one control instead of three loose texts.
+struct SettingsToggleRow: View {
     let title: String
     let detail: String?
     @Binding var isOn: Bool
@@ -1564,28 +1738,36 @@ private struct SettingsToggleRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(Design.Typeface.emphasis)
-                    .foregroundStyle(.primary.opacity(0.90))
+                    .font(Design.Typeface.body)
                 if let detail {
                     Text(detail)
                         .font(Design.Typeface.label)
-                        .foregroundStyle(.primary.opacity(0.52))
+                        .foregroundStyle(SettingsPalette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .accessibilityHidden(true)
 
             Spacer(minLength: 8)
 
-            Toggle("", isOn: $isOn)
+            Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .accessibilityLabel(Text(title))
+                .accessibilityHint(detail.map { Text($0) } ?? Text(""))
         }
+        .contentShape(Rectangle())
     }
 }
 
-struct SettingsGroupLabel: View {
+struct SettingsDivider: View {
+    var body: some View {
+        Divider()
+    }
+}
+
+/// Explanatory text under or between cards.
+struct SettingsFootnote: View {
     let text: String
 
     init(_ text: String) {
@@ -1594,32 +1776,26 @@ struct SettingsGroupLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .semibold))
-            .textCase(.uppercase)
-            .kerning(0.8)
-            .foregroundStyle(.primary.opacity(0.66))
-            .padding(.leading, 2)
+            .font(Design.Typeface.label)
+            .foregroundStyle(SettingsPalette.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct SettingsIconButton: View {
+/// A borderless symbol button with a 28 pt hit area, a tooltip and a VoiceOver label.
+struct SettingsIconButton: View {
     let icon: Icon
     let help: String
     let action: () -> Void
 
-    @State private var hovered = false
-
     var body: some View {
         Button(action: action) {
-            IconView(icon, size: 11, color: .primary.opacity(hovered ? 0.82 : 0.50))
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(hovered ? 0.10 : 0.055))
-                )
+            Image(systemName: icon.rawValue)
+                .font(.system(size: 13, weight: .regular))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .buttonStyle(.borderless)
         .help(help)
         .accessibilityLabel(Text(help))
     }
@@ -1632,13 +1808,12 @@ private struct SettingsEmptyState: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            IconView(icon, size: 18, weight: .regular, color: .primary.opacity(0.25))
+            IconView(icon, size: 18, weight: .regular, color: SettingsPalette.tertiary)
             Text(title)
                 .font(Design.Typeface.emphasis)
-                .foregroundStyle(.primary.opacity(0.68))
             Text(detail)
                 .font(Design.Typeface.label)
-                .foregroundStyle(.primary.opacity(0.62))
+                .foregroundStyle(SettingsPalette.secondaryText)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1646,10 +1821,11 @@ private struct SettingsEmptyState: View {
         .padding(.vertical, 20)
         .padding(.horizontal, 18)
         .background(
-            RoundedRectangle(cornerRadius: Design.cardRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10),
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(SettingsPalette.cardStroke,
                               style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
         )
+        .accessibilityElement(children: .combine)
     }
 }
 

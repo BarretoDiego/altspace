@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
@@ -6,9 +7,10 @@ import UniformTypeIdentifiers
 ///
 /// The thumbnail is aspect-fit and centred inside the part of the window that actually has pixels
 /// (`Thumbnails.Entry.content`), so overlay-style windows with a small opaque area no longer show a
-/// big empty frame with a tiny picture in one corner. Fully transparent windows draw nothing.
-/// The tile observes only its own `ThumbBox`: a capture landing re-renders this tile alone, and
-/// the image fades in instead of popping.
+/// big empty frame with a tiny picture in one corner. Fully transparent windows draw nothing; a
+/// window with no real picture yet (never seen on screen) draws a ghost tile, never a black slab.
+/// The tile observes only its own `ThumbBox`, and live frames go straight to a layer
+/// (`ThumbnailLayer`), so a playing video does not re-render SwiftUI on every frame.
 struct OverviewWindowTile: View {
     let window: WindowInfo
     let cornerRadius: CGFloat
@@ -52,16 +54,14 @@ struct OverviewWindowTile: View {
         let shape = RoundedRectangle(cornerRadius: min(cornerRadius, min(size.width, size.height) / 4),
                                      style: .continuous)
         return ZStack {
-            shape.fill(Color.black.opacity(0.32))
-            if let image = box.entry?.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.medium)
-                    .aspectRatio(contentMode: .fit)
+            if box.entry != nil {
+                shape.fill(Color.black.opacity(0.32))
+                ThumbnailLayer(box: box)
                     .frame(width: size.width, height: size.height)
+                    .allowsHitTesting(false)
                     .transition(.opacity)
             } else {
-                placeholderIcon(size: size)
+                MissionControlGhostTile(window: window, compact: size.width < 90 || size.height < 64)
                     .transition(.opacity)
             }
         }
@@ -91,20 +91,81 @@ struct OverviewWindowTile: View {
         }
     }
 
-    @ViewBuilder
-    private func placeholderIcon(size: CGSize) -> some View {
-        let side = min(maxIconSize, min(size.width, size.height) * 0.62)
-        if NSRunningApplication(processIdentifier: window.pid) != nil {
-            Image(nsImage: SwitcherIcons.icon(for: window.pid))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: side, height: side)
-                .opacity(0.9)
-        } else {
-            Image(systemName: "macwindow")
-                .font(.system(size: max(8, side * 0.8), weight: .light))
-                .foregroundStyle(.white.opacity(0.38))
+}
+
+/// A window's thumbnail as a layer's contents. SwiftUI builds it once per tile; every later frame is
+/// set on the layer directly from the `ThumbBox`, without invalidating any view.
+struct ThumbnailLayer: NSViewRepresentable {
+    let box: ThumbBox
+
+    func makeNSView(context: Context) -> ThumbnailLayerView { ThumbnailLayerView() }
+
+    func updateNSView(_ view: ThumbnailLayerView, context: Context) { view.attach(box) }
+
+    static func dismantleNSView(_ view: ThumbnailLayerView, coordinator: ()) { view.attach(nil) }
+}
+
+final class ThumbnailLayerView: NSView {
+    private var box: ThumbBox?
+    private var sink: UUID?
+    private var image: CGImage?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        layer?.contentsGravity = .resizeAspect
+        layer?.minificationFilter = .linear
+        layer?.magnificationFilter = .linear
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let sink { box?.removeSink(sink) }
+    }
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+    /// Clicks, drags and context menus belong to the SwiftUI tile around it.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateLayer() {
+        layer?.contents = image
+    }
+
+    /// Only for `cacheDisplay` (offscreen renders); on screen the layer shows `contents`.
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
+        let fit = min(bounds.width / CGFloat(image.width), bounds.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * fit, height: CGFloat(image.height) * fit)
+        let rect = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                          width: size.width, height: size.height)
+        context.saveGState()
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height))
+        context.restoreGState()
+    }
+
+    func attach(_ box: ThumbBox?) {
+        if box !== self.box {
+            if let sink { self.box?.removeSink(sink) }
+            sink = nil
+            self.box = box
+            sink = box?.addSink { [weak self] image in self?.show(image) }
         }
+        show(box?.latest?.image)
+    }
+
+    private func show(_ image: CGImage?) {
+        guard image !== self.image else { return }
+        self.image = image
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contents = image
+        CATransaction.commit()
     }
 }
 
@@ -211,39 +272,70 @@ struct OverviewWindowInteractions: ViewModifier {
 
 /// Reordering as this macOS allows: the OS keeps its own Space order, so a drag between two
 /// cards exchanges their contents — every window and the name/icon/colour — and the layout the
-/// person sees follows the drag.
+/// person sees follows the drag. The question is asked on the target card (an `NSAlert` would open
+/// under the overview, which sits at the screen-saver level), Return confirms and Esc cancels.
 enum OverviewSpaceActions {
-    static func swapContents(ofSpace number: Int, with target: SpaceRef) {
+    /// A card was dropped on another: ask on the target card.
+    static func requestSwap(ofSpace number: Int, with target: SpaceRef) {
         let model = SpacesModel.shared
-        guard let source = model.spaces.first(where: { $0.number == number }) else { return }
-        guard source.id != target.id else { return }
+        guard let source = model.spaces.first(where: { $0.number == number }), source.id != target.id else { return }
         guard !source.isFullscreen, !target.isFullscreen else {
             OverviewFeedback.shared.show("Full-screen Spaces can't be swapped.")
             return
         }
+        let ui = SpaceLifecycleUI.shared
+        withAnimation(AppearanceStore.shared.motion.spring(response: 0.28)) {
+            ui.confirming = nil
+            ui.swapping = SpaceSwapRequest(source: source.id, target: target.id)
+        }
+        if let index = model.visibleSpaces.firstIndex(of: target) { model.selection = index }
+    }
 
+    static func cancelSwap() {
+        withAnimation(AppearanceStore.shared.motion.ease(0.15)) { SpaceLifecycleUI.shared.swapping = nil }
+    }
+
+    /// Confirmed. The overview stays open; it steps aside (`setOverviewPassThrough`) only while a
+    /// move needs the real windows, and comes back with its selection and filter.
+    static func confirmSwap() {
+        let ui = SpaceLifecycleUI.shared
+        guard let request = ui.swapping else { return }
+        withAnimation(AppearanceStore.shared.motion.ease(0.15)) { ui.swapping = nil }
+        let model = SpacesModel.shared
+        guard let source = model.spaces.first(where: { $0.id == request.source }),
+              let target = model.spaces.first(where: { $0.id == request.target }) else {
+            OverviewFeedback.shared.show("That Space is gone.")
+            return
+        }
         let sourceName = Store.shared.name(for: source)
         let targetName = Store.shared.name(for: target)
-        let alert = NSAlert()
-        alert.messageText = "Swap “\(sourceName)” and “\(targetName)”?"
-        alert.informativeText = "Their windows and their name, icon and colour change places. macOS keeps the desktop order; what is on each one follows the drag."
-        alert.addButton(withTitle: "Swap")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-        Panels.shared.closeAll(animated: false)
-        let sourceWindows = model.windows.filter { $0.spaceIDs.contains(source.id) }
-        let targetWindows = model.windows.filter { $0.spaceIDs.contains(target.id) }
+        // Windows shown on every Space stay where they are.
+        let sourceWindows = model.windows.filter { $0.spaceIDs == [source.id] }
+        let targetWindows = model.windows.filter { $0.spaceIDs == [target.id] }
+        OverviewFeedback.shared.show("Swapping “\(sourceName)” and “\(targetName)”…", isError: false, sticky: true)
 
         DispatchQueue.global(qos: .userInitiated).async {
-            for window in sourceWindows { _ = WindowMover.move(window, to: target) }
-            for window in targetWindows { _ = WindowMover.move(window, to: source) }
+            let moves = sourceWindows.map { ($0, target) } + targetWindows.map { ($0, source) }
+            let clearScreen = moves.contains { window, space in
+                guard case .success(let plan) = WindowMover.plan(window, to: space) else { return false }
+                return !plan.isSilent
+            }
+            if clearScreen { DispatchQueue.main.sync { Panels.shared.setOverviewPassThrough(true) } }
+            let failed = moves.filter { window, space in
+                if case .success = WindowMover.move(window, to: space) { return false }
+                return true
+            }.count
             DispatchQueue.main.async {
+                if clearScreen { Panels.shared.setOverviewPassThrough(false) }
                 Store.shared.swap(source, target)
                 model.refresh()
-                OverviewFeedback.shared.show("“\(sourceName)” ↔ “\(targetName)” swapped")
-                HotkeyLog.write("overview swap \(number)↔\(target.number) windows=\(sourceWindows.count)/\(targetWindows.count)")
+                model.prefetchThumbnails()
+                if failed == 0 {
+                    OverviewFeedback.shared.show("“\(sourceName)” ↔ “\(targetName)” swapped", isError: false)
+                } else {
+                    OverviewFeedback.shared.show("Swapped, but \(failed) window\(failed == 1 ? "" : "s") didn’t move.")
+                }
+                HotkeyLog.write("overview swap \(source.number)↔\(target.number) windows=\(sourceWindows.count)/\(targetWindows.count) failed=\(failed) clearScreen=\(clearScreen)")
             }
         }
     }
@@ -289,7 +381,7 @@ struct OverviewSpaceDrop: ViewModifier {
                         return
                     }
                     if let number = OverviewDragPayload.spaceNumber(from: string) {
-                        OverviewSpaceActions.swapContents(ofSpace: number, with: space)
+                        OverviewSpaceActions.requestSwap(ofSpace: number, with: space)
                     }
                 }
             }

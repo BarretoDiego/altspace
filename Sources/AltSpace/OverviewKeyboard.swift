@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AppKit
 import SwiftUI
 
@@ -104,8 +105,11 @@ enum OverviewKeyboard {
         case 48: // tab
             step(by: event.modifierFlags.contains(.shift) ? -1 : 1)
             return true
-        case 123: move(.left); return true
-        case 124: move(.right); return true
+        case 123, 124:
+            // Typing in the search field: ←/→ move its cursor (↑/↓ and Tab still move the selection).
+            if !model.filter.isEmpty, event.window?.firstResponder is NSTextView { return false }
+            move(event.keyCode == 123 ? .left : .right)
+            return true
         case 125: move(.down); return true
         case 126: move(.up); return true
         default:

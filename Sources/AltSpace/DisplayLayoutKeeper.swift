@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
 import AppKit
 import CoreGraphics
@@ -53,26 +54,44 @@ enum Preferences {
 /// Keeps one window-layout snapshot per monitor arrangement and puts it back when that exact
 /// arrangement returns — after a reboot, after unplugging a display, after waking.
 ///
-/// The identity of an arrangement is its display signature: the sorted display UUIDs plus how
-/// many Spaces each one has. Space numbers shift when a monitor leaves, so a snapshot is only
-/// ever applied to the arrangement it was taken on.
+/// The identity of an arrangement is its display signature: the sorted display UUIDs. Adding or
+/// removing a Space is not a new arrangement (it used to be, and every extra Space produced
+/// another snapshot — and, migrated, another "Monitor setup N" environment).
+///
+/// After a display change or wake macOS shuffles windows before the settle restore runs; while
+/// that is pending (`isSettling`) nothing is saved, so the shuffled layout never replaces the
+/// good snapshot.
 final class DisplayLayoutKeeper {
     static let shared = DisplayLayoutKeeper()
 
     private var observers: [NSObjectProtocol] = []
     private var autosave: Timer?
     private var settleWork: DispatchWorkItem?
+    private var saveWork: DispatchWorkItem?
     private var lastSignature: String?
     private var lastSaveAt: Date = .distantPast
     private var isRestoring = false
+    /// A display change, wake or launch restore is pending: the layout on screen is not the
+    /// person's yet. Cleared when that restore finishes or is skipped.
+    private var isSettling = false
     private(set) var isRunning = false
 
     private init() {}
 
     // MARK: - Identity of an arrangement
 
-    /// e.g. "9F84F0C1…:4|F5EE2458…:2" — sorted so the order of connection does not matter.
+    /// e.g. "9F84F0C1…|F5EE2458…" — sorted so the order of connection does not matter.
     static func signature() -> String {
+        signature(displayUUIDs: CGS.shared.displays().map(\.uuid))
+    }
+
+    static func signature(displayUUIDs: [String]) -> String {
+        displayUUIDs.sorted().joined(separator: "|")
+    }
+
+    /// The signature snapshots were named by before Space counts were dropped from it, so the
+    /// first restore after an update still finds the arrangement's snapshot.
+    private static func legacySignature() -> String {
         CGS.shared.displays()
             .map { "\($0.uuid):\($0.spaceIDs.count)" }
             .sorted()
@@ -125,6 +144,8 @@ final class DisplayLayoutKeeper {
         autosave = timer
 
         if Preferences.restoreOnLaunch {
+            // Until the launch restore ran, what is on screen is macOS's guess, not the layout.
+            isSettling = true
             // Late enough that the menu bar and the first interaction are settled, and skipped
             // entirely while a panel is open: moving windows under the person is worse than
             // restoring a minute later.
@@ -151,21 +172,24 @@ final class DisplayLayoutKeeper {
         autosave?.invalidate()
         autosave = nil
         settleWork?.cancel()
+        saveWork?.cancel()
         saveNow(reason: "quit")
     }
 
     // MARK: - Save
 
     /// Debounced: a single display change fires several notifications.
+    /// Its own work item: a Space change must not cancel a pending display-change restore.
     private func saveSoon() {
-        settleWork?.cancel()
+        saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveNow(reason: "change") }
-        settleWork = work
+        saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
 
     func saveNow(reason: String) {
         guard !isRestoring else { return }
+        if reason != "quit", isSettling { return }
         // An Environment apply is moving windows right now: the layout on screen is half-applied
         // and must not overwrite the snapshot of this arrangement.
         if reason != "quit", EnvironmentManager.shared.suppressesLayoutAutosave { return }
@@ -191,6 +215,7 @@ final class DisplayLayoutKeeper {
     /// Wait for the WindowServer to settle after a display change, then put things back.
     private func scheduleSettle(reason: String) {
         settleWork?.cancel()
+        isSettling = true
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let signature = Self.signature()
@@ -199,7 +224,7 @@ final class DisplayLayoutKeeper {
                 HotkeyLog.write("arrangement changed \(self.lastSignature ?? "-") → \(signature)")
                 self.lastSignature = signature
             }
-            guard Preferences.restoreOnDisplayChange else { return }
+            guard Preferences.restoreOnDisplayChange else { self.isSettling = false; return }
             self.restoreCurrentArrangement(reason: reason)
         }
         settleWork = work
@@ -209,15 +234,28 @@ final class DisplayLayoutKeeper {
     /// Applies the snapshot for the current arrangement, if it is recent enough.
     func restoreCurrentArrangement(reason: String) {
         guard !isRestoring else { return }
+        var dispatched = false
+        // Every way out of here except the restore itself ends the settling period.
+        defer { if !dispatched { isSettling = false } }
         // An environment set to apply itself (automatic or ask) owns this monitor configuration:
         // it restores Spaces, apps and windows itself, so the snapshot restore stands down
-        // instead of racing it. A restore the person asks for still runs.
-        if !Self.manualReasons.contains(reason), EnvironmentManager.shared.claimsCurrentArrangement() {
+        // instead of racing it. So does an environment that is active now (applied, its
+        // monitors connected): its layout is the one to keep. A restore the person asks for
+        // still runs.
+        let manual = Self.manualReasons.contains(reason)
+        if !manual, EnvironmentManager.shared.claimsCurrentArrangement() {
             HotkeyLog.write("restore skipped (\(reason)): an environment owns this monitor configuration")
             return
         }
+        if !manual, EnvironmentManager.shared.activeEnvironmentID != nil {
+            HotkeyLog.write("restore skipped (\(reason)): an environment is active")
+            return
+        }
         let signature = Self.signature()
-        let name = Self.snapshotName(for: signature)
+        var name = Self.snapshotName(for: signature)
+        if (try? layouts.load(name: name)) == nil {
+            name = Self.snapshotName(for: Self.legacySignature())
+        }
 
         guard let layout = try? layouts.load(name: name) else {
             HotkeyLog.write("restore skipped (\(reason)): no snapshot for \(signature)")
@@ -234,12 +272,18 @@ final class DisplayLayoutKeeper {
         }
 
         isRestoring = true
+        dispatched = true
         let layouts = self.layouts
         // Automatic restores (launch, display change, wake) only use the silent strategies: never
         // drag a title bar or flip a Space under the person. A restore they asked for may.
         let interactive = Self.manualReasons.contains(reason)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            defer { DispatchQueue.main.async { self?.isRestoring = false } }
+            defer {
+                DispatchQueue.main.async {
+                    self?.isRestoring = false
+                    self?.isSettling = false
+                }
+            }
             do {
                 let report = try layouts.restore(name: name, mover: WindowMoverAdapter(interactive: interactive))
                 HotkeyLog.write("restored (\(reason)): \(report.summary)")

@@ -4,19 +4,55 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retryTimer: Timer?
     private let model = SpacesModel.shared
+    private var signalSources: [DispatchSourceSignal] = []
+    private var secondLaunchObserver: NSObjectProtocol?
+    /// Last screen-capture probe for health.json: (preflight it ran under, result, when).
+    private var captureProbe: (preflight: Bool, works: Bool, at: Date)?
 
     func applicationWillTerminate(_ notification: Notification) {
-        AppearanceStore.shared.saveNow()
+        // First: the system's own Mission Control entry points must come back even if anything
+        // below misbehaves.
         NativeTakeover.restore()
+        AppearanceStore.shared.saveNow()
         DisplayLayoutKeeper.shared.stop()
         MissionControlOverlay.shared.stop()
         TimeTracker.shared.stop()
+        HotkeyLog.write("quit: native settings restored")
+        HotkeyLog.flush()
+    }
+
+    /// `kill`, `pkill`, `launchctl stop`, Ctrl-C in a terminal: quit through the normal path so
+    /// `applicationWillTerminate` gives the native settings back. If `terminate` cannot finish
+    /// (a modal alert holding it), restore and exit after 3 s anyway.
+    private func installSignalHandlers() {
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler {
+                HotkeyLog.write("signal \(number): quitting")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    NativeTakeover.restore()
+                    HotkeyLog.flush()
+                    exit(0)
+                }
+                NSApp.terminate(nil)
+            }
+            source.resume()
+            signalSources.append(source)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        installSignalHandlers()
+        // Before anything writes a default: the takeover's one-time adoption of what older
+        // builds left unrecorded needs to know whether AltSpace ran here before.
+        NativeTakeover.reconcileOnLaunch()
+        // A second launch (Finder, `open -n`, a script) asks this instance to show Settings.
+        secondLaunchObserver = SingleInstance.observeSecondLaunch { SettingsWindow.shared.show() }
 
         StatusItemController.shared.onOpenSettings = { SettingsWindow.shared.show() }
+        LaunchpadSurface.shared.onOpenSettings = { SettingsWindow.shared.show(section: "launchpad") }
         EnvironmentMenu.shared.onOpenSettings = { SettingsWindow.shared.show(section: "environments") }
         StatusItemController.shared.start()
         CommandRouter.shared.install()
@@ -48,8 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        HotCorners.shared.reconcile()
-        NativeTakeover.reconcileOnLaunch()
         TimeTracker.shared.start()
         MissionControlOverlay.shared.start()
         DisplayLayoutKeeper.shared.start()
@@ -88,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "eventTap": HotKeys.shared.isInstalled,
             "carbonHotKeys": CarbonHotKeys.shared.registered,
             "screenRecording": CGPreflightScreenCaptureAccess(),
-            "captureWorks": (model.windows.first.flatMap { CGS.shared.captureLegacy(windowID: $0.id) }) != nil,
+            "captureWorks": captureWorks(),
+            "carbonHotKeysRefused": CarbonHotKeys.shared.failures.map { $0.id ?? "key \($0.keyCode)" },
             "signing": PermissionAudit.isAdHoc ? "ad-hoc" : "stable",
             "bundle": Bundle.main.bundlePath,
             "updatedAt": ISO8601DateFormatter().string(from: Date()),
@@ -97,6 +132,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let url = URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent("Library/Application Support/AltSpace/health.json")
         try? data.write(to: url, options: .atomic)
+    }
+
+    /// Whether a window capture really works. A best-resolution capture is not free, so it is
+    /// re-probed only when the Screen Recording preflight flips, or every 2 min while it fails.
+    private func captureWorks() -> Bool {
+        let preflight = CGPreflightScreenCaptureAccess()
+        if let probe = captureProbe, probe.preflight == preflight,
+           probe.works || Date().timeIntervalSince(probe.at) < 120 {
+            return probe.works
+        }
+        let works = model.windows.first.flatMap { CGS.shared.captureLegacy(windowID: $0.id) } != nil
+        captureProbe = (preflight, works, Date())
+        return works
     }
 
     /// Used by --doctor: registration happens before the run loop in that mode.
@@ -118,40 +166,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch shortcut.id {
             case "switcher":
                 tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) {
-                    SwitcherController.shared.begin(.windows)
+                                 allowsRepeat: true) { flags in
+                    SwitcherController.shared.begin(.windows, holdModifiers: flags, modifiersDown: true)
+                })
+            case "switcherReverse":
+                // Owned by the switcher module even before FeatureModules lists this id.
+                guard FeatureModules.allows(shortcutID: "switcher") else { break }
+                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
+                                 allowsRepeat: true) { flags in
+                    SwitcherController.shared.begin(.windows, reverse: true, holdModifiers: flags, modifiersDown: true)
                 })
             case "switcherCommand":
                 tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) {
-                    SwitcherController.shared.begin(.apps)
+                                 allowsRepeat: true) { flags in
+                    SwitcherController.shared.begin(.apps, holdModifiers: flags, modifiersDown: true)
                 })
             case "switcherCommandReverse":
                 tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) {
-                    SwitcherController.shared.begin(.apps, reverse: true)
+                                 allowsRepeat: true) { flags in
+                    SwitcherController.shared.begin(.apps, reverse: true, holdModifiers: flags, modifiersDown: true)
                 })
             case "switcherSameApp":
                 tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) {
-                    SwitcherController.shared.begin(.sameApp)
+                                 allowsRepeat: true) { flags in
+                    SwitcherController.shared.begin(.sameApp, holdModifiers: flags, modifiersDown: true)
                 })
             case "overviewControl":
                 tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) {
+                                 allowsRepeat: true) { flags in
                     Panels.shared.beginOrAdvanceHold(.overview)
+                    // Commit on release, including a release that happened before main got here.
+                    HoldWatch.shared.watch(flags, isHolding: { Panels.shared.isHolding },
+                                           onRelease: { Panels.shared.commitHold() })
                 })
             case "overview":
                 tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id,
-                                 allowsRepeat: true) {
+                                 allowsRepeat: true) { flags in
                     Panels.shared.beginOrAdvanceHold(.overview)
+                    // Commit on release, including a release that happened before main got here.
+                    HoldWatch.shared.watch(flags, isHolding: { Panels.shared.isHolding },
+                                           onRelease: { Panels.shared.commitHold() })
                 })
             case "quickSwitch":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) {
+                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) { _ in
                     Panels.shared.toggleQuickSwitch()
                 })
             case "appExpose":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) {
+                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) { _ in
                     ExposeController.shared.toggle(.application(nil))
                 })
             case "exposeSpace":
@@ -175,8 +236,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.model.goBack()
                 })
             case "missionControlF3", "missionControlUp":
-                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) {
+                tap.append(.init(keyCode: CGKeyCode(keyCode), flags: shortcut.cgFlags, id: shortcut.id) { _ in
                     if MissionControlOverlay.replaceNative { Panels.shared.toggleOverview() }
+                })
+            case "launchpad":
+                carbon.append(.init(keyCode: keyCode, carbonModifiers: shortcut.carbonFlags) {
+                    LaunchpadSurface.shared.toggle()
+                })
+            case "missionControlSurface":
+                carbon.append(.init(keyCode: keyCode, carbonModifiers: shortcut.carbonFlags) {
+                    if MissionControlSurface.shared.isVisible { MissionControlSurface.shared.close() }
+                    else { MissionControlSurface.shared.show() }
                 })
             case "overviewO":
                 carbon.append(.init(keyCode: keyCode, carbonModifiers: shortcut.carbonFlags) {
@@ -204,17 +274,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         CarbonHotKeys.shared.install(carbon)
 
+        // Main thread. Modifier released with the Spaces overview held open: commit the
+        // highlighted Space. The window switcher watches its own modifier inside SwitcherController.
         HotKeys.shared.onFlagsChanged = { flags in
-            // Modifier released with the Spaces overview held open: commit the highlighted Space.
-            // The window switcher watches its own modifier inside SwitcherController.
-            if !flags.contains(.maskAlternate), !flags.contains(.maskControl), Panels.shared.isHolding {
-                Panels.shared.commitHold()
-            }
+            HoldWatch.shared.flagsChanged(flags)
         }
-        // While the switcher session owns the keyboard, its own tap handles Tab/⇧Tab/arrows;
-        // our Escape that dismisses native Mission Control must never trigger a binding either.
+        // Tap thread: thread-safe reads only. While the switcher session owns the keyboard, its
+        // own tap handles Tab/⇧Tab/arrows; our Escape that dismisses native Mission Control must
+        // never trigger a binding either.
+        let switcher = SwitcherController.shared
         HotKeys.shared.shouldBypass = { event in
-            SwitcherController.shared.isActive
+            switcher.ownsKeyboard
                 || event.getIntegerValueField(.eventSourceUserData) == MissionControlOverlay.syntheticEventTag
         }
         HotKeys.shared.start(tap)
@@ -243,20 +313,19 @@ NativeTakeover.runWatchdogIfRequested()
 // file handles everything else (a second copy of the binary, `open -n`, a stripped bundle).
 // A second copy cannot own the same global shortcuts and would add a second menu-bar item,
 // which is exactly what reads as "the shortcuts stopped working".
-if let other = SingleInstance.otherInstance() {
-    HotkeyLog.write("second instance refused before start: pid \(other)")
-    FileHandle.standardError.write(Data("AltSpace is already running (pid \(other)).\n".utf8))
-    exit(0)
-}
-
-if !SingleInstance.acquire() {
-    if let bundleID = Bundle.main.bundleIdentifier,
-       let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-        running.activate()
+// Self-tests, `--doctor` and the watchdog are short-lived companions and never compete with the app.
+// A refused launch tells the running one to show Settings (so a double-click visibly does
+// something) and exits 1, so scripts see that this process did not start the app.
+if !SingleInstance.isCompanionMode(CommandLine.arguments) {
+    let other = SingleInstance.otherInstance()
+    if other != nil || !SingleInstance.acquire() {
+        let pid = other ?? SingleInstance.ownerPID ?? -1
+        SingleInstance.notifyRunningInstance()
+        HotkeyLog.write("second instance refused: pid \(pid) is running; asked it to show Settings")
+        HotkeyLog.flush()
+        FileHandle.standardError.write(Data("AltSpace is already running (pid \(pid)).\n".utf8))
+        exit(1)
     }
-    HotkeyLog.write("second instance refused; owner pid \(SingleInstance.ownerPID ?? -1)")
-    FileHandle.standardError.write(Data("AltSpace is already running (pid \(SingleInstance.ownerPID ?? -1)).\n".utf8))
-    exit(0)
 }
 
 let app = NSApplication.shared
@@ -296,8 +365,28 @@ if let index = CommandLine.arguments.firstIndex(of: "--appearance-snapshots") {
     exit(result.passed ? 0 : 1)
 }
 
+if CommandLine.arguments.contains("--mission-control-selftest") {
+    let result = MissionControlSnap.selfCheck()
+    print(result.report)
+    exit(result.failures.isEmpty ? 0 : 1)
+}
+
+if let index = CommandLine.arguments.firstIndex(of: "--mission-control-snapshots") {
+    let arguments = CommandLine.arguments
+    let directory = URL(fileURLWithPath: arguments.count > index + 1 ? arguments[index + 1] : "/tmp/altspace-mc")
+    let result = MainActor.assumeIsolated { MissionControlSnapshots.render(to: directory) }
+    print("files:", result.files.count, "failures:", result.failures)
+    exit(result.failures.isEmpty ? 0 : 1)
+}
+
 if CommandLine.arguments.contains("--environments-selftest") {
     let result = MainActor.assumeIsolated { EnvironmentCore.selfTest() }
+    print(result.report)
+    exit(result.passed ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--switcher-selftest") {
+    let result = SwitcherSelfTest.run(extra: SwitcherSelfTest.layoutChecks())
     print(result.report)
     exit(result.passed ? 0 : 1)
 }
@@ -306,6 +395,13 @@ if CommandLine.arguments.contains("--windows-selftest") {
     let result = MainActor.assumeIsolated { SnapGeometry.selfTest() }
     print(result.report)
     exit(result.failures.isEmpty ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--takeover-selftest") {
+    // In-memory preferences only: never reads or writes a real default, file or the Dock.
+    let result = NativeTakeover.selfTest()
+    print(result.report)
+    exit(result.passed ? 0 : 1)
 }
 
 if CommandLine.arguments.contains("--expose-selftest") {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import SwiftUI
 import AppKit
 
@@ -26,6 +27,16 @@ final class Panels {
     /// Our own bookkeeping, not `NSWindow.isVisible`: a panel at the screen-saver level can
     /// report false while it is still on screen, which made the toggle reopen instead of close.
     var isVisible: Bool { !windows.isEmpty || !overviewPanels.isEmpty }
+    var isOverviewVisible: Bool { !overviewPanels.isEmpty }
+
+    /// The display whose overview panel took the keyboard when it opened (the active display).
+    private(set) var keyDisplayUUID: String?
+    /// The app and window that were in front before a panel took the keyboard. A cancelled panel
+    /// gives focus back to them; "Send the front window here" moves that window.
+    private(set) var previousApp: NSRunningApplication?
+    private(set) var previousFrontWindow: WindowInfo?
+    /// A move that needs the real windows (a titlebar drag) hides the overview for its duration.
+    private(set) var isPassThrough = false
 
     /// True while a shortcut is being held open (AltTab-style cycling).
     private(set) var isHolding = false
@@ -33,7 +44,7 @@ final class Panels {
 
     private init() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isVisible, let mode = self.mode else { return event }
+            guard let self, self.isVisible, !self.isPassThrough, let mode = self.mode else { return event }
             return self.handle(event, mode: mode) ? nil : event
         }
     }
@@ -51,16 +62,76 @@ final class Panels {
         ExposeController.shared.toggle(.application(nil))
     }
 
-    /// Only one of our full-screen surfaces at a time: the overview/quick switch replace an open
-    /// Exposé or switcher session instead of stacking on top of it.
-    private func closeOtherSurfaces() {
-        if ExposeController.shared.isVisible { ExposeController.shared.close(animated: false) }
-        if SwitcherController.shared.isActive { SwitcherController.shared.cancel() }
+    /// AltSpace's full-screen surfaces, for `closeOtherSurfaces(keeping:)`.
+    enum Surface { case panels, expose, switcher, missionControl, launchpad }
+
+    /// Only one of our surfaces at a time: whatever opens closes Exposé, the window switcher, the
+    /// Mission Control surface and Launchpad (all but `keep`) instead of stacking on top of them.
+    /// The overview/quick switch panels themselves are closed by `closeAllSurfaces`.
+    func closeOtherSurfaces(keeping keep: Surface? = nil) {
+        if keep != .expose, ExposeController.shared.isVisible { ExposeController.shared.close(animated: false) }
+        if keep != .switcher, SwitcherController.shared.isActive { SwitcherController.shared.cancel() }
+        if keep != .missionControl, MissionControlSurface.shared.isVisible { MissionControlSurface.shared.close() }
+        if keep != .launchpad, LaunchpadSurface.shared.isVisible { LaunchpadSurface.shared.close() }
+    }
+
+    /// Every AltSpace surface — these panels included — except `keep`. For a surface that is about
+    /// to open (e.g. `SwitcherController.start` passes `.switcher`).
+    func closeAllSurfaces(keeping keep: Surface? = nil) {
+        if keep != .panels, isVisible { closeAll(animated: false) }
+        closeOtherSurfaces(keeping: keep)
+    }
+
+    /// Before a panel takes the keyboard: remember who had it.
+    private func rememberFrontmost() {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() else { return }
+        previousApp = front
+        previousFrontWindow = CGS.shared.frontWindow(of: front.processIdentifier)
+    }
+
+    /// A panel was cancelled (Esc, a click outside, the toggle): give the keyboard back to the app
+    /// that had it. Only when that app's window is still on screen — activating an app whose
+    /// windows live on another Space would pull the person there.
+    private func restorePreviousApp() {
+        let app = previousApp
+        previousApp = nil
+        previousFrontWindow = nil
+        guard NSApp.isActive, let app, !app.isTerminated else { return }
+        // Our own Settings window took the keyboard meanwhile: leave it there.
+        if let key = NSApp.keyWindow, !(key is AltPanel), key.isVisible { return }
+        if CGS.shared.frontWindow(of: app.processIdentifier) != nil {
+            app.activate(from: NSRunningApplication.current, options: [])
+        } else {
+            NSApp.deactivate()
+        }
+    }
+
+    /// Hide the overview while a move drives the real windows (titlebar drag, Space flip), then
+    /// bring it back exactly as it was — selection, filter and scroll position included.
+    func setOverviewPassThrough(_ on: Bool) {
+        guard isPassThrough != on else { return }
+        isPassThrough = on
+        for panel in overviewPanels.values {
+            panel.ignoresMouseEvents = on
+            panel.alphaValue = on ? 0 : 1
+        }
+        guard !on, !overviewPanels.isEmpty else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        (keyDisplayUUID.flatMap { overviewPanels[$0] } ?? overviewPanels.values.first)?.makeKeyAndOrderFront(nil)
     }
 
     func toggleOverview() {
-        if !overviewPanels.isEmpty { dismissOverview(); return }
+        if !overviewPanels.isEmpty { cancelOverview(); return }
         showOverview()
+    }
+
+    /// Esc / click outside / toggle: close and hand the keyboard back. Not while a Space is being
+    /// added or removed: the native Mission Control is up under the overview, and closing now would
+    /// uncover it, abort the change and send a stray Esc to the app in front.
+    func cancelOverview() {
+        guard !SpaceLifecycle.shared.isBusy else { return }
+        dismissOverview()
+        MissionControlOverlay.shared.dismissNativeIfVisible()
     }
 
     /// Fades and scales the overview out (SwiftUI-driven, ~140 ms), then destroys its panels.
@@ -73,7 +144,11 @@ final class Panels {
         mode = nil
         isHolding = false
         holdMode = nil
-        Thumbnails.shared.stopLive()
+        isPassThrough = false
+        keyDisplayUUID = nil
+        Thumbnails.shared.stopLive(owner: SpacesModel.liveOwner)
+        SpacesModel.shared.setPolling(false)
+        restorePreviousApp()
         fadingPanels.append(contentsOf: fading)
         fading.forEach { $0.ignoresMouseEvents = true }
         OverviewPresentation.shared.hide()
@@ -83,8 +158,9 @@ final class Panels {
         }
     }
 
+    /// Destroys the faded panels only. Live previews were stopped at dismiss; an overview reopened
+    /// during the fade owns them again and must keep them.
     private func reap(_ panels: [AltPanel]) {
-        Thumbnails.shared.stopLive()
         for panel in panels {
             guard let index = fadingPanels.firstIndex(where: { $0 === panel }) else { continue }
             fadingPanels.remove(at: index)
@@ -102,19 +178,26 @@ final class Panels {
     /// two screens would lay every group out against the combined width and look wrong.
     private func showOverview() {
         let started = CACurrentMediaTime()
+        let model = SpacesModel.shared
+        // Read before anything of ours closes: an open surface's key panel names the active display.
+        let activeUUID = model.activeDisplayUUID
+        rememberFrontmost()
+        let previous = (previousApp, previousFrontWindow)
         closeAll()
         closeOtherSurfaces()
-        let model = SpacesModel.shared
+        (previousApp, previousFrontWindow) = previous
         model.refresh()
         model.filter = ""
         model.selection = 0
         OverviewFeedback.shared.clear()
+        model.liveTilePixels = 400
         // No Thumbnails.clear(): the warm cache is what lets the first frame carry real previews.
         mode = .overview
         let refreshed = CACurrentMediaTime()
 
         let native = UserDefaults.standard.bool(forKey: "Overview.nativeMode")
-        let currentUUID = model.currentSpace?.displayUUID
+        let currentUUID = activeUUID ?? model.currentSpace?.displayUUID
+        keyDisplayUUID = currentUUID
         var keyPanel: AltPanel?
         OverviewPresentation.shared.begin(at: started)
 
@@ -153,6 +236,7 @@ final class Panels {
             "\(uuid.prefix(8))=\(Int(panel.frame.minX)),\(Int(panel.frame.minY)) \(Int(panel.frame.width))x\(Int(panel.frame.height))"
         }.sorted().joined(separator: " ")
         HotkeyLog.write("showOverview: \(overviewPanels.count) panels refresh=\(Int((refreshed - started) * 1000))ms build=\(Int((CACurrentMediaTime() - refreshed) * 1000))ms \(frames)")
+        model.setPolling(true)
         model.prefetchThumbnails()
     }
 
@@ -197,8 +281,14 @@ final class Panels {
     }
 
     func toggleQuickSwitch() {
-        if windows[.quickSwitch] != nil { closeAll(); return }
+        if windows[.quickSwitch] != nil { cancelPanel(); return }
         show(.quickSwitch, size: nil, level: .popUpMenu)
+    }
+
+    /// The quick switch / setup panel was cancelled: close it and give the keyboard back.
+    private func cancelPanel() {
+        closeAll()
+        restorePreviousApp()
     }
 
     /// ⌥Tab pressed: open the panel, or step through it if it is already held open.
@@ -246,9 +336,10 @@ final class Panels {
     }
 
     func cancelHold() {
+        let wasOverview = holdMode == .overview
         isHolding = false
         holdMode = nil
-        closeAll()
+        if wasOverview, isOverviewVisible { cancelOverview() } else { cancelPanel() }
     }
 
     func showSetup() {
@@ -266,13 +357,17 @@ final class Panels {
     /// The quick switch and setup panels. The overview always goes through `showOverview()`.
     private func show(_ mode: Mode, size: NSSize?, level: NSWindow.Level) {
         guard mode != .overview else { showOverview(); return }
+        let model = SpacesModel.shared
+        let activeUUID = model.activeDisplayUUID
+        if mode == .quickSwitch { rememberFrontmost() }
+        let previous = (previousApp, previousFrontWindow)
         closeAll()
         closeOtherSurfaces()
-        let model = SpacesModel.shared
+        (previousApp, previousFrontWindow) = previous
         model.refresh()
         model.filter = ""
         model.selection = 0
-        Thumbnails.shared.clear()
+        // No Thumbnails.clear(): wiping the warm cache made every surface open with ghosts.
 
         // Panels are created per show and destroyed on close: window levels above Mission
         // Control do not always survive a plain `orderOut`, and a stale panel is a frozen
@@ -295,7 +390,7 @@ final class Panels {
         panel.isReleasedWhenClosed = false
         windows[mode] = panel
 
-        let screen = NSScreen.screens.first { $0.displayUUID == model.currentSpace?.displayUUID } ?? NSScreen.main
+        let screen = NSScreen.screens.first { $0.displayUUID == (activeUUID ?? model.currentSpace?.displayUUID) } ?? NSScreen.main
         let screenFrame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         var size = size
 
@@ -366,8 +461,13 @@ final class Panels {
         mode = nil
         isHolding = false
         holdMode = nil
+        isPassThrough = false
+        keyDisplayUUID = nil
+        previousApp = nil
+        previousFrontWindow = nil
         HotkeyLog.write("closeAll: \(visible.count) visible, \(overviewPanels.count) overview after clear")
-        Thumbnails.shared.stopLive()
+        Thumbnails.shared.stopLive(owner: SpacesModel.liveOwner)
+        SpacesModel.shared.setPolling(false)
         visible.forEach { panel in
             panel.orderOut(nil)
             panel.contentView = nil
@@ -381,14 +481,11 @@ final class Panels {
     private func handle(_ event: NSEvent, mode: Mode) -> Bool {
         let model = SpacesModel.shared
         if mode == .overview {
-            return OverviewKeyboard.handle(event, close: { [weak self] in
-                self?.dismissOverview()
-                MissionControlOverlay.shared.dismissNativeIfVisible()
-            })
+            return OverviewKeyboard.handle(event, close: { [weak self] in self?.cancelOverview() })
         }
         switch event.keyCode {
         case 53: // esc
-            closeAll()
+            cancelPanel()
             // If we opened on top of Mission Control, leaving it open underneath would look
             // like the panel vanished into a frozen screen.
             MissionControlOverlay.shared.dismissNativeIfVisible()
