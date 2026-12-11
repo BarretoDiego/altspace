@@ -19,7 +19,11 @@ Needs Pillow (`python3 -m pip install --user pillow`).
 import os
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+try:  # Pillow is only needed to render; --check runs in CI images that do not carry it.
+    from PIL import Image, ImageDraw, ImageFont
+    HAVE_PIL = True
+except ImportError:  # pragma: no cover - the message below is the whole point
+    HAVE_PIL = False
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 ASSETS = os.path.join(ROOT, "docs", "assets")
@@ -32,6 +36,11 @@ WHITE = (255, 255, 255)
 
 FONT_DISPLAY = "/System/Library/Fonts/HelveticaNeue.ttc"  # Bold at index 1
 FONT_TEXT = "/System/Library/Fonts/Helvetica.ttc"  # Regular at index 0
+
+
+def require_pillow():
+    if not HAVE_PIL:
+        sys.exit("Pillow is required to render the artwork: python3 -m pip install --user pillow")
 
 
 def load_font(path, size, index=0):
@@ -67,6 +76,7 @@ def gradient(width, height):
 
 
 def build_hero():
+    require_pillow()
     hero = Image.open(os.path.join(ASSETS, "hero.png")).convert("RGBA")
     small = resized(hero, 900)
     large = resized(hero, 1800)
@@ -76,6 +86,7 @@ def build_hero():
 
 
 def build_screenshots():
+    require_pillow()
     """The feature grid: 11 shots, each a UI render with flat areas that compress well as WebP."""
     folder = os.path.join(ASSETS, "screenshots")
     for name in sorted(os.listdir(folder)):
@@ -86,6 +97,7 @@ def build_screenshots():
 
 
 def build_banners():
+    require_pillow()
     for name in ("light", "dark"):
         banner = Image.open(os.path.join(ASSETS, f"banner-{name}.png")).convert("RGBA")
         half = resized(banner, 1440)
@@ -94,6 +106,7 @@ def build_banners():
 
 
 def build_icons():
+    require_pillow()
     icon = Image.open(os.path.join(ASSETS, "icon-256.png")).convert("RGBA")
     for size, name in ((32, "favicon-32.png"), (180, "apple-touch-icon.png"),
                        (192, "icon-192.png"), (512, "icon-512.png")):
@@ -101,6 +114,7 @@ def build_icons():
 
 
 def build_og():
+    require_pillow()
     """1200×630, what Slack, X, LinkedIn and iMessage show for the link."""
     card = gradient(1200, 630)
     draw = ImageDraw.Draw(card)
@@ -149,27 +163,41 @@ def build_og():
 
 
 def expected_outputs():
-    names = [f"screenshots/{n[:-4]}.webp" for n in sorted(os.listdir(os.path.join(ASSETS, "screenshots")))
-             if n.endswith(".png")]
-    names += ["hero-900.webp", "hero-1800.webp", "hero-1800.png", "og.png", "favicon-32.png",
-             "apple-touch-icon.png", "icon-192.png", "icon-512.png"]
+    """output name -> the PNG it is rendered from."""
+    outputs = {
+        "hero-900.webp": "hero.png",
+        "hero-1800.webp": "hero.png",
+        "hero-1800.png": "hero.png",
+        "og.png": "icon-256.png",
+        "favicon-32.png": "icon-256.png",
+        "apple-touch-icon.png": "icon-256.png",
+        "icon-192.png": "icon-256.png",
+        "icon-512.png": "icon-256.png",
+    }
     for name in ("light", "dark"):
-        names += [f"banner-{name}-1440.webp", f"banner-{name}-1440.png"]
-    return names
+        outputs[f"banner-{name}-1440.webp"] = f"banner-{name}.png"
+        outputs[f"banner-{name}-1440.png"] = f"banner-{name}.png"
+    folder = os.path.join(ASSETS, "screenshots")
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".png"):
+            outputs[f"screenshots/{name[:-4]}.webp"] = f"screenshots/{name}"
+    return outputs
 
 
 def main():
+    outputs = expected_outputs()
     if "--check" in sys.argv[1:]:
-        missing = [n for n in expected_outputs() if not os.path.exists(os.path.join(ASSETS, n))]
-        stale = [n for n in expected_outputs()
-                 if os.path.exists(os.path.join(ASSETS, n))
-                 and os.path.getmtime(os.path.join(ASSETS, n)) < os.path.getmtime(
-                     os.path.join(ASSETS, n.split("-")[0] if n.startswith("banner") else "hero.png"))]
-        for name in missing:
-            print(f"missing: docs/assets/{name}")
-        for name in stale:
-            print(f"stale: docs/assets/{name}")
-        sys.exit(1 if missing or stale else 0)
+        problems = []
+        for output, source in outputs.items():
+            out = os.path.join(ASSETS, output)
+            src = os.path.join(ASSETS, source)
+            if not os.path.exists(out):
+                problems.append(f"missing: docs/assets/{output}")
+            elif os.path.exists(src) and os.path.getmtime(out) < os.path.getmtime(src):
+                problems.append(f"stale: docs/assets/{output} (from {source})")
+        for line in problems:
+            print(line)
+        sys.exit(1 if problems else 0)
 
     build_hero()
     build_screenshots()
@@ -177,7 +205,7 @@ def main():
     build_icons()
     build_og()
     total = 0
-    for name in expected_outputs():
+    for name in outputs:
         path = os.path.join(ASSETS, name)
         size = os.path.getsize(path)
         total += size
