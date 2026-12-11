@@ -15,17 +15,38 @@ concurrency:
 jobs:
   app:
     name: Build and checks
-    runs-on: macos-latest
+    # The code targets the macOS 27 SDK; macos-latest (macOS 26) ships Xcode 26.x only.
+    runs-on: macos-26
+    env:
+      XCODE_APP: /Applications/Xcode_27.2.app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      # Publishing rule: nothing private in the tree, ever. Same script developers run locally.
+      - name: No private data
+        run: ./scripts/guard-private-data.sh
 
       - name: Toolchain
         run: |
+          if [ -d "$XCODE_APP" ]; then sudo xcode-select -s "$XCODE_APP"; fi
           sw_vers
           swift --version
 
       - name: Build (release)
         run: swift build -c release
+
+      - name: App bundle (ad-hoc, Sparkle embedded and signed inside-out)
+        run: |
+          ./build.sh release
+          codesign --verify --strict --deep build/AltSpace.app
+          build/AltSpace.app/Contents/MacOS/AltSpace --l10n-selftest
+
+      - name: Disk image
+        run: |
+          DMG_VENV="$RUNNER_TEMP/dmg-venv" tools/make-dmg.sh build/AltSpace.app build/AltSpace.dmg
+
+      - name: Appcast generator
+        run: python3 tools/make-appcast-test.py
 
       - name: Localization catalog
         run: swift tools/l10n.swift check
@@ -40,7 +61,7 @@ jobs:
       run:
         working-directory: mcp
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:

@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0",
+  "build": "14",
+  "minimumSystemVersion": "14.0",
+  "archive": "AltSpace-0.2.0.zip",
+  "length": 8700000,
+  "edSignature": "FAKEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+  "dmg": "AltSpace-0.2.0.dmg",
+  "signing": "self-signed",
+  "notarized": false
+}

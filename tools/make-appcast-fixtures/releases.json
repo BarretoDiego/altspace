@@ -1,0 +1,162 @@
+[
+  {
+    "tag_name": "v0.3.0",
+    "name": "AltSpace 0.3.0",
+    "draft": true,
+    "prerelease": false,
+    "created_at": "2027-01-20T10:00:00Z",
+    "published_at": null,
+    "html_url": "https://github.com/BarretoDiego/altspace/releases/tag/v0.3.0",
+    "body": "* Draft, never published",
+    "assets": [],
+    "body_html": "<h2>What's Changed</h2>\n<ul>\n<li>Draft, never published</li>\n</ul>\n<script>alert(1)</script>"
+  },
+  {
+    "tag_name": "v0.3.0-beta.1",
+    "name": "AltSpace 0.3.0-beta.1",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2027-01-10T10:00:00Z",
+    "published_at": "2027-01-10T10:00:00Z",
+    "html_url": "https://github.com/BarretoDiego/altspace/releases/tag/v0.3.0-beta.1",
+    "body": "* Beta: new Launchpad groups",
+    "assets": [
+      {
+        "name": "AltSpace-0.3.0-beta.1.dmg",
+        "size": 9100000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.3.0-beta.1/AltSpace-0.3.0-beta.1.dmg",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "AltSpace-0.3.0-beta.1.zip",
+        "size": 8800000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.3.0-beta.1/AltSpace-0.3.0-beta.1.zip",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "update.json",
+        "size": 400,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.3.0-beta.1/update.json",
+        "content_type": "application/octet-stream"
+      }
+    ],
+    "body_html": "<h2>What's Changed</h2>\n<ul>\n<li>Beta: new Launchpad groups</li>\n</ul>\n<script>alert(1)</script>"
+  },
+  {
+    "tag_name": "v0.2.1",
+    "name": "AltSpace 0.2.1",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2027-01-05T10:00:00Z",
+    "published_at": "2027-01-05T10:00:00Z",
+    "html_url": "https://github.com/BarretoDiego/altspace/releases/tag/v0.2.1",
+    "body": "* Broken upload: length mismatch",
+    "assets": [
+      {
+        "name": "AltSpace-0.2.1.dmg",
+        "size": 9050000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.1/AltSpace-0.2.1.dmg",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "AltSpace-0.2.1.zip",
+        "size": 8750000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.1/AltSpace-0.2.1.zip",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "update.json",
+        "size": 400,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.1/update.json",
+        "content_type": "application/octet-stream"
+      }
+    ],
+    "body_html": "<h2>What's Changed</h2>\n<ul>\n<li>Broken upload: length mismatch</li>\n</ul>\n<script>alert(1)</script>"
+  },
+  {
+    "tag_name": "v0.2.0",
+    "name": "AltSpace 0.2.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-20T10:00:00Z",
+    "published_at": "2026-12-20T10:00:00Z",
+    "html_url": "https://github.com/BarretoDiego/altspace/releases/tag/v0.2.0",
+    "body": "* Sparkle auto-update & signed releases",
+    "assets": [
+      {
+        "name": "AltSpace-0.2.0.dmg",
+        "size": 9000000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.0/AltSpace-0.2.0.dmg",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "AltSpace.dmg",
+        "size": 9000000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.0/AltSpace.dmg",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "AltSpace-0.2.0.zip",
+        "size": 8700000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.0/AltSpace-0.2.0.zip",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "update.json",
+        "size": 400,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.2.0/update.json",
+        "content_type": "application/octet-stream"
+      }
+    ],
+    "body_html": "<h2>What's Changed</h2>\n<ul>\n<li>Sparkle auto-update & signed releases</li>\n</ul>\n<script>alert(1)</script>"
+  },
+  {
+    "tag_name": "v0.1.0",
+    "name": "AltSpace 0.1.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-12T10:00:00Z",
+    "published_at": "2026-12-12T10:00:00Z",
+    "html_url": "https://github.com/BarretoDiego/altspace/releases/tag/v0.1.0",
+    "body": "* First public release",
+    "assets": [
+      {
+        "name": "AltSpace-0.1.0.dmg",
+        "size": 8990000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.1.0/AltSpace-0.1.0.dmg",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "AltSpace-0.1.0.zip",
+        "size": 8690000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.1.0/AltSpace-0.1.0.zip",
+        "content_type": "application/octet-stream"
+      },
+      {
+        "name": "update.json",
+        "size": 400,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.1.0/update.json",
+        "content_type": "application/octet-stream"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.0.9",
+    "name": "AltSpace 0.0.9",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-01T10:00:00Z",
+    "published_at": "2026-12-01T10:00:00Z",
+    "html_url": "https://github.com/BarretoDiego/altspace/releases/tag/v0.0.9",
+    "body": "* Before auto-update: no update.json",
+    "assets": [
+      {
+        "name": "AltSpace-0.0.9.dmg",
+        "size": 8000000,
+        "browser_download_url": "https://github.com/BarretoDiego/altspace/releases/download/v0.0.9/AltSpace-0.0.9.dmg",
+        "content_type": "application/octet-stream"
+      }
+    ],
+    "body_html": "<h2>What's Changed</h2>\n<ul>\n<li>Before auto-update: no update.json</li>\n</ul>\n<script>alert(1)</script>"
+  }
+]

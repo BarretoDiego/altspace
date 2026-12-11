@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AltSpace: Spaces, windows and apps for macOS</title>
+  <meta name="description" content="AltSpace is a free, open-source menu-bar app for macOS: a Spaces overview with live previews, a window switcher, Exposé, Launchpad, Snap and per-monitor layouts.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0e1430">
+  <meta property="og:title" content="AltSpace for macOS">
+  <meta property="og:description" content="Spaces, windows and apps in one fluid overview. Free and open source.">
+  <meta property="og:image" content="assets/hero.png">
+  <link rel="icon" type="image/png" href="assets/icon-256.png">
+  <link rel="apple-touch-icon" href="assets/icon-256.png">
+  <link rel="alternate" type="application/rss+xml" title="AltSpace updates" href="appcast.xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="#" aria-label="AltSpace">
+        <img src="assets/icon-256.png" alt="" width="28" height="28">
+        <span>AltSpace</span>
+      </a>
+      <nav aria-label="Sections" class="nav">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#install" data-i18n="nav.install">Install</a>
+        <a href="#changelog" data-i18n="nav.changelog">Changelog</a>
+        <a href="https://github.com/BarretoDiego/altspace">GitHub</a>
+      </nav>
+      <div class="lang" role="group" aria-label="Language" data-i18n-aria="lang.label">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="pt-BR" aria-pressed="false">PT</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-copy">
+        <img class="hero-icon" src="assets/icon-256.png" alt="" width="112" height="112">
+        <h1 id="hero-title">AltSpace</h1>
+        <p class="pitch" data-i18n="hero.pitch">Every Space, window and app on your Mac in one fluid overview. Switch instantly, move windows between desktops, and keep each monitor setup the way you left it.</p>
+        <div class="cta">
+          <a class="download" id="download" href="https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="M10 2.5v10m0 0-4-4m4 4 4-4M3.5 15.5h13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span data-i18n="hero.download">Download for Mac</span>
+          </a>
+          <p class="meta" id="release-meta" aria-live="polite">
+            <span id="meta-version" data-i18n="hero.latest">Latest release</span>
+            <span id="meta-size" hidden></span>
+            <span id="meta-req" data-i18n="hero.requires">macOS 14 Sonoma or later</span>
+          </p>
+        </div>
+        <p class="free" data-i18n="hero.free">Free and open source (GPL-3.0). No account, no telemetry. Updates itself.</p>
+      </div>
+      <figure class="wrap hero-shot">
+        <img src="assets/hero.png" width="2400" height="1350" alt="The AltSpace overview: seven desktops on two displays, each card showing its windows, with a search field at the top." data-i18n-alt="hero.alt">
+      </figure>
+    </section>
+
+    <section id="features" class="section" aria-labelledby="features-title">
+      <div class="wrap">
+        <h2 id="features-title" data-i18n="features.title">What AltSpace does</h2>
+        <p class="lede" data-i18n="features.lede">Each feature is a module. Turn off what you don't use and it stops answering its shortcuts.</p>
+        <div class="features">
+          <figure class="feature wide">
+            <img src="assets/screenshots/overview.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.overview.t">Spaces overview</h3>
+              <p data-i18n="f.overview.d">Every Space on every display with live window previews. Name and colour your desktops, search by app or window title, drag windows between Spaces, and swap whole desktops.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/switcher.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.switcher.t">Window and app switcher</h3>
+              <p data-i18n="f.switcher.d">⌥Tab for windows and ⌘Tab for apps, across every Space. Type to search; close, hide or bring a window here without leaving the keyboard.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/expose.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.expose.t">Exposé</h3>
+              <p data-i18n="f.expose.d">This Space's windows side by side, or every window grouped by Space. Drop a window on another desktop to move it.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/app-expose.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.appexpose.t">App Exposé</h3>
+              <p data-i18n="f.appexpose.d">Only the front app's windows, from every Space, in place of the native App Exposé.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/mission-control.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.mc.t">Mission Control</h3>
+              <p data-i18n="f.mc.d">A display's Spaces along the top and the selected one's windows at their real positions. Drag a window onto a Space to send it there.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/launchpad.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.launchpad.t">Launchpad</h3>
+              <p data-i18n="f.launchpad.d">A full-screen grid of your apps with search, pages and drag reordering. It answers the keyboard's Launchpad key.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/launchpad-groups.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.groups.t">Folders and groups</h3>
+              <p data-i18n="f.groups.d">Gather apps into folders, hide the ones you never open, and keep the layout you arranged.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/snap.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.snap.t">Snap and Drag</h3>
+              <p data-i18n="f.snap.d">Halves, quarters and thirds from the keyboard or the screen edges, with a preview of where the window lands. Hold ⌃⇧ to move or resize the window under the pointer.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/environments.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.env.t">Environments</h3>
+              <p data-i18n="f.env.d">AltSpace recognises the monitors you plug in and restores that setup's Spaces, apps and window positions.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/menu-bar.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.menu.t">In the menu bar</h3>
+              <p data-i18n="f.menu.d">The current Space's name and colour, today's time per Space, and every surface one click away.</p>
+            </figcaption>
+          </figure>
+          <figure class="feature">
+            <img src="assets/screenshots/settings.png" alt="" loading="lazy" decoding="async">
+            <figcaption>
+              <h3 data-i18n="f.settings.t">Make it yours</h3>
+              <p data-i18n="f.settings.d">Themes, translucency and sizes per surface, every shortcut, and a switch for each module. In English and Brazilian Portuguese.</p>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section install" aria-labelledby="install-title">
+      <div class="wrap two">
+        <div>
+          <h2 id="install-title" data-i18n="install.title">Install in a minute</h2>
+          <ol class="steps">
+            <li>
+              <h3 data-i18n="install.1.t">Open the disk image</h3>
+              <p data-i18n="install.1.d">Download AltSpace.dmg and double-click it.</p>
+            </li>
+            <li>
+              <h3 data-i18n="install.2.t">Drag AltSpace to Applications</h3>
+              <p data-i18n="install.2.d">Then eject the disk image.</p>
+            </li>
+            <li>
+              <h3 data-i18n="install.3.t">Open it the first time</h3>
+              <p data-i18n="install.3.d">While releases are not notarized, macOS asks before opening an app from the internet. Control-click AltSpace in Applications and choose Open. On macOS 15 or later, open System Settings › Privacy &amp; Security and click Open Anyway.</p>
+            </li>
+            <li>
+              <h3 data-i18n="install.4.t">Grant two permissions</h3>
+              <p data-i18n="install.4.d">The setup window walks you through Accessibility (shortcuts and moving windows) and Screen Recording (live previews). Without Screen Recording, cards show app icons and nothing breaks.</p>
+            </li>
+          </ol>
+        </div>
+        <aside class="updates" aria-labelledby="updates-title">
+          <h2 id="updates-title" data-i18n="updates.title">Updates arrive by themselves</h2>
+          <p data-i18n="updates.d1">AltSpace checks this site once a day for a new version, shows you what changed, and installs it when you agree. Every update is signed, and AltSpace refuses one whose signature does not match.</p>
+          <p data-i18n="updates.d2">Change it in Settings › About › Updates, or choose Check for Updates… in the menu bar.</p>
+          <p class="source"><span data-i18n="updates.source">Prefer to build it yourself?</span> <a href="https://github.com/BarretoDiego/altspace#install" data-i18n="updates.sourceLink">Build from source</a></p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="changelog" class="section" aria-labelledby="changelog-title">
+      <div class="wrap narrow">
+        <h2 id="changelog-title" data-i18n="changelog.title">What's new</h2>
+        <div id="releases" class="releases">
+          <p class="muted" data-i18n="changelog.empty">The release notes live on GitHub.</p>
+        </div>
+        <p><a href="https://github.com/BarretoDiego/altspace/releases" data-i18n="changelog.all">All releases on GitHub</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <p data-i18n="footer.privacy">AltSpace collects nothing. It goes online only to check this site for updates once a day and, when you accept one, to download it from GitHub.</p>
+      <nav aria-label="Project" class="foot-links">
+        <a href="https://github.com/BarretoDiego/altspace">GitHub</a>
+        <a href="https://github.com/BarretoDiego/altspace/blob/main/LICENSE" data-i18n="footer.license">License (GPL-3.0)</a>
+        <a href="https://github.com/BarretoDiego/altspace/blob/main/docs/PERMISSIONS.md" data-i18n="footer.privacyLink">Privacy and permissions</a>
+        <a href="https://github.com/BarretoDiego/altspace/issues" data-i18n="footer.issues">Report a problem</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

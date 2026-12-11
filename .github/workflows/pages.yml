@@ -1,0 +1,68 @@
+name: Pages
+
+# The download site (site/) plus the Sparkle feed, rebuilt from every published release:
+#   https://barretodiego.github.io/altspace/             landing page
+#   https://barretodiego.github.io/altspace/appcast.xml  what installed copies check for updates
+#   https://barretodiego.github.io/altspace/releases.json version, size and changelog for the page
+# Repository settings › Pages › Source must be "GitHub Actions" (docs/RELEASING.md).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/assets/**"
+      - "tools/make-appcast.py"
+      - ".github/workflows/pages.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site and appcast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/configure-pages@v6
+
+      - name: Assemble
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/assets
+          cp -R site/. _site/
+          # Artwork lives once in docs/assets; the page references assets/<name>.
+          cp docs/assets/*.png _site/assets/
+          if [ -d docs/assets/screenshots ]; then cp -R docs/assets/screenshots _site/assets/; fi
+          python3 tools/make-appcast.py --repo "$GITHUB_REPOSITORY" --out _site
+          python3 -c "import xml.etree.ElementTree as E; E.parse('_site/appcast.xml')"
+          find _site -type f | sort
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

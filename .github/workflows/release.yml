@@ -1,0 +1,299 @@
+name: Release
+
+# Cuts a release from the Actions tab or `gh workflow run release.yml -f bump=minor`:
+# next version from the latest v* tag → build (universal) → sign → optional notarization →
+# DMG + Sparkle update archive → tag + GitHub Release → Pages deploy (site + appcast.xml).
+# Secrets and one-time setup: docs/RELEASING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Explicit version (x.y.z), overrides bump
+        type: string
+        required: false
+      prerelease:
+        description: Mark as a prerelease (appcast "beta" channel; not offered by default)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # create the tag and the release
+  actions: write  # dispatch the Pages workflow
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  XCODE_APP: /Applications/Xcode_27.2.app
+  SCRATCH_PATH: ${{ github.workspace }}/.build
+  DIST: ${{ github.workspace }}/dist
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tags and the commit count
+
+      - name: Toolchain
+        run: |
+          if [ -d "$XCODE_APP" ]; then sudo xcode-select -s "$XCODE_APP"; fi
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          latest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          if [ -n "$EXPLICIT" ]; then
+            version=${EXPLICIT#v}
+          elif [ -z "$latest" ]; then
+            version=0.1.0 # first release
+          else
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            case "$BUMP" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="$major.$((minor + 1)).0" ;;
+              *)     version="$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::'$version' is not a version (x.y.z or x.y.z-beta.1)"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::tag v$version already exists"; exit 1
+          fi
+          # CFBundleVersion, the number Sparkle compares: never lower than the last release's.
+          build=$(git rev-list --count HEAD)
+          if [ -n "$latest" ]; then
+            previous=$(gh release download "$latest" -p update.json -O - 2>/dev/null | jq -r '.build // 0' || echo 0)
+            if [ "${previous:-0}" -ge "$build" ]; then build=$((previous + 1)); fi
+          fi
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "previous=$latest"
+          } >> "$GITHUB_OUTPUT"
+          echo "### AltSpace $version (build $build), previous: ${latest:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Import signing certificate
+        id: signing
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERT_P12" ]; then
+            echo "::warning::No MACOS_CERT_P12_BASE64 secret: the app is signed ad-hoc. macOS will ask for Accessibility and Screen Recording again after every update. See docs/RELEASING.md."
+            { echo "identity=-"; echo "kind=ad-hoc"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/altspace-signing.keychain-db"
+          keychain_password=$(openssl rand -base64 24)
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          existing=()
+          while IFS= read -r line; do existing+=("$(echo "$line" | tr -d '" ')"); done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security find-identity -p codesigning "$keychain"
+          if [ -z "$IDENTITY" ]; then
+            # The only identity in the p12.
+            IDENTITY=$(security find-identity -p codesigning "$keychain" | sed -n 's/^ *1) [0-9A-F]* "\(.*\)".*$/\1/p' | head -1)
+          fi
+          kind=self-signed
+          if [[ "$IDENTITY" == "Developer ID Application"* ]]; then kind=developer-id; fi
+          {
+            echo "identity=$IDENTITY"
+            echo "keychain=$keychain"
+            echo "kind=$kind"
+          } >> "$GITHUB_OUTPUT"
+          echo "Signing with: $IDENTITY ($kind)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build AltSpace.app (universal)
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build }}
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          SIGN_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          UNIVERSAL: "1"
+        run: |
+          ./build.sh release
+          lipo -archs build/AltSpace.app/Contents/MacOS/AltSpace
+          codesign -dv --verbose=2 build/AltSpace.app 2>&1 | grep -E "Identifier|Authority|Signature|Runtime" || true
+          codesign -d -r- build/AltSpace.app 2>&1 | tail -1
+
+      - name: Notarize the app
+        id: notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          KIND: ${{ steps.signing.outputs.kind }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_PASSWORD" ]; then
+            echo "notarized=0" >> "$GITHUB_OUTPUT"
+            echo "Not notarized (no APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$KIND" != "developer-id" ]; then
+            echo "::warning::Notarization secrets are set but the identity is not a Developer ID Application certificate; skipping notarization."
+            echo "notarized=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ditto -c -k --sequesterRsrc --keepParent build/AltSpace.app "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait --timeout 30m
+          xcrun stapler staple build/AltSpace.app
+          spctl --assess --type execute --verbose=2 build/AltSpace.app
+          echo "notarized=1" >> "$GITHUB_OUTPUT"
+
+      - name: Disk image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTARIZED: ${{ steps.notarize.outputs.notarized }}
+          SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          SIGN_KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIST"
+          DMG_VENV="$RUNNER_TEMP/dmg-venv" tools/make-dmg.sh build/AltSpace.app "$DIST/AltSpace-$VERSION.dmg"
+          if [ "$NOTARIZED" = "1" ]; then
+            xcrun notarytool submit "$DIST/AltSpace-$VERSION.dmg" --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait --timeout 30m
+            xcrun stapler staple "$DIST/AltSpace-$VERSION.dmg"
+          fi
+          # A stable name, so releases/latest/download/AltSpace.dmg always resolves.
+          cp "$DIST/AltSpace-$VERSION.dmg" "$DIST/AltSpace.dmg"
+          hdiutil imageinfo "$DIST/AltSpace-$VERSION.dmg" | grep -E "^Format:|Total Bytes" || true
+
+      - name: Sparkle update archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          KIND: ${{ steps.signing.outputs.kind }}
+          NOTARIZED: ${{ steps.notarize.outputs.notarized }}
+        run: |
+          set -euo pipefail
+          zip="AltSpace-$VERSION.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/AltSpace.app "$DIST/$zip"
+          app_key=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' build/AltSpace.app/Contents/Info.plist 2>/dev/null || true)
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            if [ -n "$app_key" ]; then
+              echo "::error::The app carries SUPublicEDKey but SPARKLE_PRIVATE_KEY is not set: installed copies could never verify this update."
+              exit 1
+            fi
+            echo "::warning::No SPARKLE_PRIVATE_KEY and no resources/sparkle-public-key.txt: this release is not offered as an in-app update."
+            exit 0
+          fi
+          if [ -z "$app_key" ]; then
+            echo "::error::SPARKLE_PRIVATE_KEY is set but resources/sparkle-public-key.txt is missing: the app could not verify updates."
+            exit 1
+          fi
+          sign_update=$(find "$SCRATCH_PATH/artifacts" -type f -path '*/Sparkle/bin/sign_update' | head -1)
+          [ -x "$sign_update" ] || { echo "::error::sign_update not found in the Sparkle package artifact"; exit 1; }
+          signature=$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$sign_update" --ed-key-file - -p "$DIST/$zip")
+          # The signature must verify against the key inside the app, not only the private key.
+          printf '%s' "$signature" | base64 --decode > "$RUNNER_TEMP/update.sig"
+          { printf '302a300506032b6570032100' | xxd -r -p; printf '%s' "$app_key" | base64 --decode; } > "$RUNNER_TEMP/pub.der"
+          openssl pkey -pubin -inform DER -in "$RUNNER_TEMP/pub.der" -out "$RUNNER_TEMP/pub.pem"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin \
+            -in "$DIST/$zip" -sigfile "$RUNNER_TEMP/update.sig"
+          length=$(stat -f %z "$DIST/$zip")
+          jq -n --arg version "$VERSION" --arg build "$BUILD" --arg archive "$zip" \
+                --argjson length "$length" --arg signature "$signature" \
+                --arg dmg "AltSpace-$VERSION.dmg" --arg signing "$KIND" \
+                --argjson notarized "$([ "$NOTARIZED" = "1" ] && echo true || echo false)" \
+                --arg commit "$GITHUB_SHA" \
+                '{version: $version, build: $build, minimumSystemVersion: "14.0", archive: $archive,
+                  length: $length, edSignature: $signature, dmg: $dmg, signing: $signing,
+                  notarized: $notarized, commit: $commit}' > "$DIST/update.json"
+          cat "$DIST/update.json"
+
+      - name: Checksums
+        run: |
+          cd "$DIST"
+          shasum -a 256 AltSpace-*.dmg AltSpace-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The CHANGELOG.md section for this version, if there is one; GitHub appends the
+          # generated list of merged pull requests.
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            found { print }' CHANGELOG.md > "$RUNNER_TEMP/notes.md" || true
+          {
+            echo
+            echo "**Download:** \`AltSpace-$VERSION.dmg\` below. Requires macOS 14 or later."
+            echo "Installed copies update themselves (AltSpace › Settings › About › Updates)."
+          } >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: altspace-${{ steps.version.outputs.version }}
+          path: dist/
+          retention-days: 14
+
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=(--latest)
+          if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
+          files=("$DIST/AltSpace-$VERSION.dmg" "$DIST/AltSpace-$VERSION.zip" "$DIST/SHA256SUMS.txt")
+          if [ "$PRERELEASE" != "true" ]; then files+=("$DIST/AltSpace.dmg"); fi
+          if [ -f "$DIST/update.json" ]; then files+=("$DIST/update.json"); fi
+          gh release create "v$VERSION" "${files[@]}" \
+            --target "$GITHUB_SHA" \
+            --title "AltSpace $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --generate-notes \
+            "${flags[@]}"
+          echo "Released [v$VERSION](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/v$VERSION)" >> "$GITHUB_STEP_SUMMARY"
+
+      # A release made with GITHUB_TOKEN does not fire `release: published` for other workflows,
+      # so ask for the Pages deploy (site, releases.json, appcast.xml) explicitly.
+      - name: Deploy the site and appcast
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref "${{ github.event.repository.default_branch }}"
+
+      - name: Remove the signing keychain
+        if: always() && steps.signing.outputs.keychain != ''
+        env:
+          KEYCHAIN: ${{ steps.signing.outputs.keychain }}
+        run: security delete-keychain "$KEYCHAIN" || true

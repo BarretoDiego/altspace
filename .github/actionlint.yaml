@@ -1,0 +1,5 @@
+# actionlint 1.7.12 predates the GitHub-hosted `xcode-27` runner label (macOS 27, Xcode 27.x,
+# generally available since 2026-10); declare it so the label check passes.
+self-hosted-runner:
+  labels:
+    - xcode-27

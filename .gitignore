@@ -3,3 +3,8 @@ build/
 _research/
 .signing/
 *.log
+
+# Local signing material (never commit)
+.release/
+*.p12
+*.pem
