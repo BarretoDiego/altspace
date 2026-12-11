@@ -51,6 +51,9 @@ jobs:
       - name: Site artwork is up to date
         run: python3 tools/optimize-site-images.py --check
 
+      - name: Site check (translations, assets, structured data)
+        run: python3 tools/check-site.py
+
       - name: Localization catalog
         run: swift tools/l10n.swift check
 

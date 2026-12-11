@@ -22,6 +22,7 @@ pages below go deeper.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Processes, modules, how Spaces are read and switched, panels, persistence, threading |
 | [TESTING.md](TESTING.md) | Static checks, self-test modes and the end-to-end QA scripts |
 | [../scripts/README.md](../scripts/README.md) | The QA helpers in `scripts/` |
+| [SITE.md](SITE.md) | The download page: structure, artwork pipeline, SEO and the custom domain |
 | [RELEASING.md](RELEASING.md) | How a release is cut: workflow, version, secrets, signing, appcast, rollback |
 | [../ROADMAP.md](../ROADMAP.md) | What's planned and what isn't |
 

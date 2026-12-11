@@ -49,6 +49,7 @@ jobs:
           cp -R docs/assets/. _site/assets/
           # The social card is regenerated from the sources, never hand-edited.
           python3 tools/optimize-site-images.py --check
+          python3 tools/check-site.py
           python3 tools/make-appcast.py --repo "$GITHUB_REPOSITORY" --out _site
           python3 -c "import xml.etree.ElementTree as E; E.parse('_site/appcast.xml')"
           find _site -type f | sort
