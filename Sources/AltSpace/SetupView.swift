@@ -12,9 +12,8 @@ struct SetupRow: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    private var tint: Color {
-        done ? Color(red: 0.36, green: 0.78, blue: 0.52) : Color(red: 0.95, green: 0.67, blue: 0.30)
-    }
+    /// The text-safe status colours of the Settings window, in Light and Dark.
+    private var tint: Color { done ? SettingsPalette.green : SettingsPalette.orange }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -43,32 +42,39 @@ struct SetupRow: View {
                 }
                 Text(loc(detail))
                     .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.60))
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            Spacer(minLength: 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if !done {
                 SoftButton(title: actionTitle, action: action)
+                    .fixedSize()
             }
         }
         .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(scheme == .dark ? 0.05 : 0.04))
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .fill(SettingsPalette.cardFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
     }
 }
 
 /// The window that explains, in order, why a shortcut might not answer yet.
+///
+/// It is app chrome, like Settings: it follows the system's Light/Dark appearance (`SettingsPalette`,
+/// native buttons) instead of the dark overlay surface. On its own (first launch, menu bar) it is a
+/// floating panel; opened from Settings it is a sheet on the Settings window.
 struct SetupView: View {
+    enum Presentation { case panel, sheet }
+
     @ObservedObject private var permissions = Permissions.shared
+    var presentation: Presentation = .panel
     let openOverview: () -> Void
     let close: () -> Void
 
@@ -102,13 +108,32 @@ struct SetupView: View {
             }
 
             tryBlock
+
+            if presentation == .sheet {
+                HStack {
+                    Spacer()
+                    Button("Done", action: close)
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
         }
         .padding(20)
-        .frame(width: 470, alignment: .leading)
+        .frame(width: 500, alignment: .leading)
         // Intrinsic height: the panel is sized from the content, never the other way round,
         // so the action buttons can never be clipped by a guessed window height.
         .fixedSize(horizontal: false, vertical: true)
-        .background(PanelSurface())
+        .foregroundStyle(SettingsPalette.primaryText)
+        .background {
+            if presentation == .panel {
+                ZStack {
+                    VisualEffect(material: .windowBackground, blending: .behindWindow)
+                    RoundedRectangle(cornerRadius: Design.panelRadius, style: .continuous)
+                        .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
+                }
+                .ignoresSafeArea()
+            }
+        }
+        .environment(\.settingsChrome, true)
         .opacity(appeared ? 1 : 0)
         .scaleEffect(appeared ? 1 : 0.985)
         .animation(.easeOut(duration: 0.2), value: appeared)
@@ -127,26 +152,30 @@ struct SetupView: View {
                     .foregroundStyle(.primary)
                 Text("Spaces, names and windows in one place.")
                     .font(Design.Typeface.body)
-                    .foregroundStyle(.primary.opacity(0.58))
+                    .foregroundStyle(SettingsPalette.secondaryText)
             }
 
             Spacer()
 
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.primary.opacity(0.55))
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(Color.primary.opacity(0.06)))
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            if presentation == .panel {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(SettingsPalette.secondaryText)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(SettingsPalette.cardFill))
+                        .overlay(Circle().strokeBorder(SettingsPalette.cardStroke, lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close setup")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close setup")
         }
     }
 
     private var conflictRow: some View {
-        let tint = Color(red: 0.95, green: 0.67, blue: 0.30)
+        let tint = SettingsPalette.orange
         let names = permissions.conflicts.map { $0.localizedName ?? String(localized: "Another app") }.joined(separator: ", ")
 
         return HStack(alignment: .top, spacing: 12) {
@@ -164,52 +193,56 @@ struct SetupView: View {
                     .foregroundStyle(.primary)
                 Text(String(localized: "\(names) claims ⌥Tab and the number combinations first. Quit it to hand them back."))
                     .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.60))
+                    .foregroundStyle(SettingsPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            Spacer(minLength: 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             SoftButton(title: "Quit", action: permissions.quitConflicts)
+                .fixedSize()
         }
         .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(tint.opacity(scheme == .dark ? 0.07 : 0.06))
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .fill(tint.opacity(scheme == .dark ? 0.10 : 0.08))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(tint.opacity(0.22), lineWidth: 1)
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(tint.opacity(0.30), lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
     }
 
     private var tryBlock: some View {
-        HStack(spacing: 12) {
+        let needsGrant = !(permissions.accessibility && permissions.screenRecording)
+        return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Ready to try it")
-                    .font(Design.Typeface.label)
-                    .foregroundStyle(.primary.opacity(0.82))
+                    .font(Design.Typeface.emphasis)
                 Text("⌃⌥1–0 jump straight to a Space, ⌃⌥Tab shows them all, and ⌥Tab switches windows.")
-                    .font(Design.Typeface.caption)
-                    .foregroundStyle(.primary.opacity(0.52))
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 10)
-            SoftButton(title: "Open Overview", prominent: true, action: openOverview)
-            if !(permissions.accessibility && permissions.screenRecording) {
-                SoftButton(title: "Grant Everything", prominent: true) {
-                    PermissionAudit.shared.requestEverything()
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                if needsGrant {
+                    SoftButton(title: "Grant Everything") {
+                        PermissionAudit.shared.requestEverything()
+                    }
                 }
+                SoftButton(title: "Open Overview", prominent: true, action: openOverview)
             }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(scheme == .dark ? 0.035 : 0.03))
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .fill(SettingsPalette.cardFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            RoundedRectangle(cornerRadius: SettingsPalette.cardRadius, style: .continuous)
+                .strokeBorder(SettingsPalette.cardStroke, lineWidth: 1)
         )
     }
 }

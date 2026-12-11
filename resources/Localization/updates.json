@@ -1,0 +1,17 @@
+{
+  "Updates": "Atualizações",
+  "Check for Updates…": "Procurar Atualizações…",
+  "Automatically check for updates": "Procurar atualizações automaticamente",
+  "Looks for a new version once a day. Nothing else is sent.": "Procura uma nova versão uma vez por dia. Nada mais é enviado.",
+  "Automatically download and install": "Baixar e instalar automaticamente",
+  "Downloads updates in the background and installs them when AltSpace quits.": "Baixa as atualizações em segundo plano e as instala quando o AltSpace é encerrado.",
+  "Updates are off in development builds.": "As atualizações ficam desligadas em builds de desenvolvimento.",
+  "This build has no update feed. Download new versions from the website.": "Este build não tem um canal de atualizações. Baixe as novas versões no site.",
+  "Updates are turned off for this run.": "As atualizações estão desligadas nesta execução.",
+  "Version %@ is available.": "A versão %@ está disponível.",
+  "Last checked %@.": "Última verificação %@.",
+  "Updates come from the AltSpace releases on GitHub.": "As atualizações vêm das versões do AltSpace publicadas no GitHub.",
+  "Update Available: %@": "Atualização disponível: %@",
+  "Install AltSpace %@…": "Instalar AltSpace %@…",
+  "Automatic updates": "Atualizações automáticas"
+}

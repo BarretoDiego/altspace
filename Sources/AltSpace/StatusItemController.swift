@@ -188,8 +188,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     /// work) only when pressing it would really open that surface right now.
     func menuNeedsUpdate(_ menu: NSMenu) {
         // Live but cheap: the audit is cached for a second, the topology read is a handful of
-        // SkyLight calls, and nothing captures thumbnails.
-        Permissions.shared.refresh()
+        // SkyLight calls, and nothing captures thumbnails. Sample renders (`--render-screenshots`)
+        // never probe this Mac: they show the menu of a setup with everything granted.
+        let sample = SpacesModel.sampleMode
+        if !sample { Permissions.shared.refresh() }
         model.refresh()
         refreshButton()
 
@@ -232,7 +234,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(timeItem())
         menu.addItem(.separator())
 
-        let missing = PermissionAudit.shared.audit().filter { $0.level != .granted }.count
+        let missing = sample ? 0 : PermissionAudit.shared.audit().filter { $0.level != .granted }.count
         let permissions = NSMenuItem(title: String(localized: "Permissions"), action: #selector(openPermissions), keyEquivalent: "")
         permissions.target = self
         permissions.image = missing == 0
@@ -259,6 +261,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     /// Apps fighting AltSpace for its keys, and shortcuts macOS refused to register.
     private func addWarnings(_ menu: NSMenu) {
+        guard !SpacesModel.sampleMode else { return }
         let conflicts = Permissions.shared.conflicts
         let refused = ShortcutStore.shared.items.filter {
             $0.enabled && CarbonHotKeys.shared.failedIDs.contains($0.id)

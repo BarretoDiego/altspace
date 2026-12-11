@@ -383,6 +383,13 @@ if !SingleInstance.isCompanionMode(CommandLine.arguments) {
 }
 
 let app = NSApplication.shared
+
+// Marketing screenshots from fixture data, drawn offscreen. Before `AppDelegate`, whose models
+// would otherwise read this Mac's real Spaces and windows.
+if CommandLine.arguments.contains(ScreenshotRun.flag) {
+    exit(MainActor.assumeIsolated { ScreenshotRun.main(CommandLine.arguments) })
+}
+
 let delegate = AppDelegate()
 
 if CommandLine.arguments.contains("--doctor") {
@@ -466,6 +473,12 @@ if CommandLine.arguments.contains("--overview-selftest") {
 
 if CommandLine.arguments.contains("--expose-selftest") {
     let result = ExposeLayout.selfTest()
+    print(result.report)
+    exit(result.passed ? 0 : 1)
+}
+
+if CommandLine.arguments.contains("--launchpad-selftest") {
+    let result = LaunchpadSelfTest.run()
     print(result.report)
     exit(result.passed ? 0 : 1)
 }

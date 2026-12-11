@@ -23,7 +23,8 @@ enum SingleInstance {
             "--doctor", "--selftest", "--windows-selftest", "--environments-selftest",
             "--expose-selftest", "--takeover-selftest", "--switcher-selftest", "--appearance-snapshots",
             "--mission-control-selftest", "--mission-control-snapshots", "--overview-selftest",
-            "--l10n-selftest", "--native-takeover-watchdog",
+            "--l10n-selftest", "--launchpad-selftest", "--native-takeover-watchdog",
+            "--render-screenshots",
         ]
         return arguments.contains { companions.contains($0) }
     }

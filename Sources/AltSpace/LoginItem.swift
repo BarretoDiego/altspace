@@ -20,6 +20,8 @@ enum LoginItem {
     }
 
     static var status: Status {
+        // Sample renders (`--render-screenshots`) never report this Mac's login items.
+        if SpacesModel.sampleMode { return .enabled }
         guard #available(macOS 13.0, *) else { return .unsupported }
         switch SMAppService.mainApp.status {
         case .enabled: return .enabled

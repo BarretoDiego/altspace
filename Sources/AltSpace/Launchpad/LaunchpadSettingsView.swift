@@ -40,6 +40,49 @@ struct LaunchpadSettingsView: View {
                 }
             }
 
+            SettingsGroup("Arrangement") {
+                SettingsCard {
+                    VStack(spacing: 12) {
+                        SettingsRow("Arrange by",
+                                    detail: "Manual keeps your order and folders. Name, Category and My Groups show sections with headers; apps in folders are listed one by one there, and the folders come back in Manual.") {
+                            Picker("Arrange by", selection: Binding(
+                                get: { model.arrangement },
+                                set: { model.setArrangement($0) }
+                            )) {
+                                ForEach(LaunchpadArrangement.allCases) { Text($0.title).tag($0) }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 180)
+                        }
+                        SettingsDivider()
+                        SettingsRow("Layout",
+                                    detail: "Pages turn sideways like the classic Launchpad. Scroll is one vertical list with a section index on the side.") {
+                            Picker("Layout", selection: Binding(
+                                get: { model.layoutStyle },
+                                set: { model.setLayoutStyle($0) }
+                            )) {
+                                ForEach(LaunchpadLayoutStyle.allCases) { Text($0.title).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: 180)
+                        }
+                    }
+                }
+            }
+
+            SettingsGroup("My groups") {
+                SettingsCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        groupsSummary
+                        if !model.groups.isEmpty {
+                            SettingsDivider()
+                            groupList
+                        }
+                    }
+                }
+            }
+
             SettingsGroup("Hidden apps") {
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -67,6 +110,29 @@ struct LaunchpadSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("All folders are removed and every app is sorted alphabetically. This cannot be undone.")
+        }
+    }
+
+    // MARK: My groups
+
+    private var groupsSummary: some View {
+        let count = model.groups.count
+        return SettingsRow(count == 0 ? String(localized: "No groups yet") : String(localized: "\(count) groups"),
+                           detail: "Used by Arrange by › My Groups. In the Launchpad, right-click an app and choose Move to Group, or drag it onto a group. Apps in no group are listed under Ungrouped.") {
+            Button("New Group") {
+                withAnimation(.easeOut(duration: 0.15)) { _ = model.createGroup() }
+            }
+        }
+    }
+
+    private var groupList: some View {
+        VStack(spacing: 6) {
+            ForEach(model.groups) { group in
+                LaunchpadGroupRow(group: group,
+                                  isFirst: model.groups.first?.id == group.id,
+                                  isLast: model.groups.last?.id == group.id,
+                                  model: model)
+            }
         }
     }
 
@@ -105,6 +171,84 @@ struct LaunchpadSettingsView: View {
                         .accessibilityLabel("Show \(app.name)")
                 }
             }
+        }
+    }
+}
+
+/// One editable group in Settings: name field, app count, reorder and delete.
+private struct LaunchpadGroupRow: View {
+    let group: LaunchpadGroup
+    let isFirst: Bool
+    let isLast: Bool
+    let model: LaunchpadModel
+
+    /// Seeded from the group's name and refreshed whenever it changes elsewhere (the
+    /// Launchpad's own rename); committed on ↩ and when the field loses focus.
+    @State private var draft: String
+    @FocusState private var focused: Bool
+
+    init(group: LaunchpadGroup, isFirst: Bool, isLast: Bool, model: LaunchpadModel) {
+        self.group = group
+        self.isFirst = isFirst
+        self.isLast = isLast
+        self.model = model
+        _draft = State(initialValue: group.name)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.3.group")
+                .foregroundStyle(SettingsPalette.secondaryText)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            TextField("Group name", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(commit)
+                .frame(maxWidth: 240)
+            Text(String(localized: "\(group.apps.count) apps"))
+                .font(Design.Typeface.label)
+                .foregroundStyle(SettingsPalette.secondaryText)
+                .monospacedDigit()
+            Spacer(minLength: 8)
+            Button {
+                model.moveGroup(group.id, by: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(isFirst)
+            .help("Move Up")
+            .accessibilityLabel("Move Up")
+            Button {
+                model.moveGroup(group.id, by: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(isLast)
+            .help("Move Down")
+            .accessibilityLabel("Move Down")
+            Button(role: .destructive) {
+                withAnimation(.easeOut(duration: 0.15)) { model.deleteGroup(group.id) }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .help("Delete Group")
+            .accessibilityLabel("Delete Group")
+        }
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused { commit() }
+        }
+        .onChange(of: group.name) { _, name in
+            if !focused { draft = name }
+        }
+    }
+
+    private func commit() {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty {
+            draft = group.name
+        } else {
+            model.renameGroup(group.id, to: name)
         }
     }
 }

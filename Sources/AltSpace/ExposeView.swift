@@ -271,16 +271,36 @@ private struct ExposeTitleBlock: View {
         .allowsHitTesting(false)
     }
 
+    /// The app's own icon in App Exposé; for a Desktop, its number in the same badge the chips
+    /// use (accent when it is the display's current one); otherwise the mode's glyph on a tile
+    /// shaped like the chips and the mode control, so the header reads as one family.
     @ViewBuilder private var icon: some View {
-        if case .application = mode, let appPID, let icon = NSRunningApplication(processIdentifier: appPID)?.icon {
-            Image(nsImage: icon).resizable().frame(width: style.scaled(34), height: style.scaled(34))
+        let side = style.scaled(34)
+        let shape = RoundedRectangle(cornerRadius: style.radius(9), style: .continuous)
+        if case .application = mode, let appPID, let icon = SwitcherIcons.runningIcon(appPID) {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: side, height: side)
+        } else if case .currentSpace = mode, let chip = shownChip {
+            Text("\(chip.space.localNumber)")
+                .font(.system(size: style.type.size(16), weight: .semibold, design: .rounded).monospacedDigit())
+                .foregroundStyle(chip.isCurrent ? Color.white : style.primaryText)
+                .frame(width: side, height: side)
+                .background(shape.fill(chip.isCurrent ? style.accent : style.foreground.opacity(0.12)))
+                .overlay(shape.strokeBorder(style.hairline, lineWidth: max(1, style.borderWidth)))
+                .accessibilityHidden(true)
         } else {
             Image(systemName: modeSymbol)
-                .font(.system(size: style.type.size(18), weight: .semibold))
+                .font(.system(size: style.type.size(16), weight: .semibold))
                 .foregroundStyle(style.primaryText.opacity(0.85))
-                .frame(width: style.scaled(34), height: style.scaled(34))
-                .background(Circle().fill(style.controlFill))
+                .frame(width: side, height: side)
+                .background(shape.fill(style.controlFill))
+                .overlay(shape.strokeBorder(style.hairline, lineWidth: max(1, style.borderWidth)))
+                .accessibilityHidden(true)
         }
+    }
+
+    /// The chip of the Desktop this display shows: the browsed one, else the current one.
+    private var shownChip: ExposeChipModel? {
+        display.chips.first(where: \.isBrowsed) ?? display.chips.first(where: \.isCurrent)
     }
 
     private var modeSymbol: String {
@@ -325,11 +345,16 @@ private struct ExposeHintBar: View {
     var body: some View {
         // The Desktop keys only on screens with room to spare: they never push out a hint the
         // three older sizes show.
+        // Each density is measured at its ideal (fixed) width and the first that fits the bar's
+        // width wins. When none fits (a narrow screen at a large type size) ViewThatFits falls back
+        // to its LAST child at the proposed width: that one must be allowed to shrink, or a fixed
+        // bar wider than the screen overflows both edges (it is centred) and is cut off.
         ViewThatFits(in: .horizontal) {
             bar(.wide)
             bar(.full)
             bar(.compact)
             bar(.minimal)
+            bar(.minimal, shrinks: true)
         }
         .frame(maxWidth: .infinity)
         .legible(style)
@@ -338,7 +363,24 @@ private struct ExposeHintBar: View {
 
     private enum Density { case wide, full, compact, minimal }
 
-    private func bar(_ density: Density) -> some View {
+    @ViewBuilder
+    private func bar(_ density: Density, shrinks: Bool = false) -> some View {
+        if shrinks {
+            hints(density)
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, 14)
+                .frame(maxHeight: .infinity)
+                .labelPlate(style, in: Capsule())
+        } else {
+            hints(density)
+                .fixedSize()
+                .padding(.horizontal, 14)
+                .frame(maxHeight: .infinity)
+                .labelPlate(style, in: Capsule())
+        }
+    }
+
+    private func hints(_ density: Density) -> some View {
         HStack(spacing: 16) {
             hint("↩", confirming ? "Remove" : "Open")
             if density != .minimal {
@@ -364,10 +406,6 @@ private struct ExposeHintBar: View {
             hint("esc", confirming ? "Cancel" : (searching ? "Clear search" : (browsing ? "Back to current" : "Done")))
         }
         .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 14)
-        .frame(maxHeight: .infinity)
-        .labelPlate(style, in: Capsule())
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
@@ -1011,7 +1049,7 @@ struct ExposeTileView: View, Equatable {
 
     @ViewBuilder private var appBadge: some View {
         if chrome, style.labels.appIcons, !tile.isShelf, rect.width > 90,
-           let icon = NSRunningApplication(processIdentifier: tile.window.pid)?.icon {
+           let icon = SwitcherIcons.runningIcon(tile.window.pid) {
             Image(nsImage: icon)
                 .resizable()
                 .frame(width: style.scaled(34), height: style.scaled(34))
@@ -1165,7 +1203,7 @@ private struct ExposeEmptyView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            if let pid = empty.pid, let icon = NSRunningApplication(processIdentifier: pid)?.icon {
+            if let pid = empty.pid, let icon = SwitcherIcons.runningIcon(pid) {
                 Image(nsImage: icon).resizable().frame(width: style.scaled(88), height: style.scaled(88)).opacity(0.9)
             } else {
                 Image(systemName: "macwindow.on.rectangle")
@@ -1242,7 +1280,7 @@ private struct ExposePreviewView: View {
                 .overlay(shape.strokeBorder(style.border, lineWidth: max(1, style.borderWidth)))
                 .shadow(color: .black.opacity(style.isDark ? 0.6 : 0.3), radius: 30, y: 14)
                 HStack(spacing: 8) {
-                    if style.labels.appIcons, let icon = NSRunningApplication(processIdentifier: window.pid)?.icon {
+                    if style.labels.appIcons, let icon = SwitcherIcons.runningIcon(window.pid) {
                         Image(nsImage: icon).resizable().frame(width: style.scaled(22), height: style.scaled(22))
                     }
                     Text(window.displayTitle).font(style.type.title).foregroundStyle(style.primaryText).lineLimit(1)

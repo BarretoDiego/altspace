@@ -180,7 +180,10 @@ struct PendingPlacement: Equatable {
 }
 
 final class EnvironmentManager: ObservableObject {
-    static let shared = EnvironmentManager()
+    /// Offscreen renders (`--render-screenshots`): set before the first `shared` access. The shared
+    /// manager then reads this store and reports these monitors instead of the connected ones.
+    static var sample: (store: EnvironmentStore, displays: [DisplayDescriptor])?
+    static let shared = EnvironmentManager(store: sample?.store ?? EnvironmentStore())
 
     @Published private(set) var environments: [EnvironmentSetup] = []
     @Published private(set) var currentDisplays: [DisplayDescriptor] = []
@@ -290,7 +293,7 @@ final class EnvironmentManager: ObservableObject {
 
     func reload() {
         environments = store.loadAll()
-        currentDisplays = EnvironmentPlatform.displays()
+        currentDisplays = Self.sample?.displays ?? EnvironmentPlatform.displays()
         // An apply in flight holds the copy it started with. If the file changed under it (edited
         // by another path or by hand), stop it: its result must not be written back.
         if let session, environments.first(where: { $0.id == session.environment.id })?.updatedAt != session.environment.updatedAt {

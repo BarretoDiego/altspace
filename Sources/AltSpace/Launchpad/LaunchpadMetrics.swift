@@ -31,6 +31,12 @@ struct LaunchpadGridMetrics: Equatable {
     static let footerHeight: CGFloat = 28
     static let footerGap: CGFloat = 16
     static let verticalPadding: CGFloat = 22
+    /// A section header row (A–Z letter, category, group): small caps over a hairline.
+    static let sectionHeaderHeight: CGFloat = 26
+    /// Space between a header and its first row of cells.
+    static let sectionHeaderGap: CGFloat = 6
+    /// The Pages layout's section jump bar, in the footer.
+    static let jumpEntryWidth: CGFloat = 20
 
     var pageSize: Int { columns * rows }
     /// Distance between two pages in the pager (the side insets are the gutter between pages).

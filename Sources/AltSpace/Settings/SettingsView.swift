@@ -143,6 +143,8 @@ struct SettingsView: View {
     @ObservedObject private var permissions = Permissions.shared
 
     @State private var selection: SettingsSection?
+    /// The page is scrolled away from its top: the header shows its hairline.
+    @State private var scrolled = false
     @FocusState private var sidebarFocused: Bool
 
     init(section: String? = nil) {
@@ -198,19 +200,20 @@ struct SettingsView: View {
 
     // MARK: Detail
 
+    /// The page title is a pinned header with its own opaque background, drawn above the scroll
+    /// view. Under a full-size-content toolbar the scroll view's content extends up into the title
+    /// bar's safe area, so a header without a background (or drawn below the scroll view) let the
+    /// rows show through the title while scrolling. The scroll view is clipped to its own frame
+    /// and a hairline appears under the header once the page scrolls, as in System Settings.
     private var detail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(section.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, SettingsLayout.pagePadding)
-            .frame(height: SettingsLayout.toolbar)
+            SettingsPageHeader(title: section.title, showsDivider: scrolled && section != .appearance)
+                .zIndex(1)
 
             if section == .appearance {
                 AppearancePreviewBar()
+                    .background(SettingsPalette.background)
+                    .zIndex(1)
             }
 
             ScrollView {
@@ -226,10 +229,13 @@ struct SettingsView: View {
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .modifier(ScrolledPastTop(scrolled: $scrolled))
+            .clipped()
             .id(section)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SettingsPalette.background)
+        .onChange(of: section) { _, _ in scrolled = false }
     }
 
     @ViewBuilder
@@ -262,6 +268,48 @@ struct SettingsView: View {
             DiagnosticsSettingsView()
         case .about:
             AboutSettingsView()
+        }
+    }
+}
+
+/// The page title over the content column, in the toolbar row. Opaque, so nothing scrolled under
+/// it can show through; the hairline under it appears once the page is scrolled.
+private struct SettingsPageHeader: View {
+    let title: String
+    let showsDivider: Bool
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, SettingsLayout.pagePadding)
+        .frame(height: SettingsLayout.toolbar)
+        .background(SettingsPalette.background)
+        .overlay(alignment: .bottom) {
+            Divider().opacity(showsDivider ? 1 : 0)
+        }
+        .animation(.easeOut(duration: 0.15), value: showsDivider)
+    }
+}
+
+/// Reports whether a scroll view's content has moved away from its top (macOS 15+; on macOS 14
+/// the header keeps no hairline, which is how it looked before).
+private struct ScrolledPastTop: ViewModifier {
+    @Binding var scrolled: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > 1
+            } action: { _, isScrolled in
+                scrolled = isScrolled
+            }
+        } else {
+            content
         }
     }
 }
@@ -299,6 +347,8 @@ private struct GeneralSettingsView: View {
     @State private var language = AppLanguage.current
     /// The choice differs from what this process loaded: offer the relaunch that applies it.
     @State private var needsRelaunch = false
+    /// The setup guide, as a sheet on this window (the menu bar opens it as its own panel).
+    @State private var showingSetup = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -336,7 +386,7 @@ private struct GeneralSettingsView: View {
                 SettingsCard {
                     SettingsRow("Setup guide",
                                 detail: "Walks through the permissions AltSpace needs and its main shortcuts.") {
-                        SoftButton(title: "Show Setup Guide") { Panels.shared.showSetup() }
+                        SoftButton(title: "Show Setup Guide") { showingSetup = true }
                     }
                 }
             }
@@ -344,6 +394,14 @@ private struct GeneralSettingsView: View {
         .onAppear { loginStatus = LoginItem.status }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginStatus = LoginItem.status
+        }
+        .sheet(isPresented: $showingSetup, onDismiss: { loginStatus = LoginItem.status }) {
+            SetupView(presentation: .sheet, openOverview: {
+                showingSetup = false
+                Panels.shared.toggleOverview()
+            }, close: {
+                showingSetup = false
+            })
         }
     }
 
@@ -947,6 +1005,8 @@ private struct WindowSnapshotsSettingsView: View {
                 Text(displayName(layout))
                     .font(Design.Typeface.body)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(displayName(layout))
                 Text(verbatim: "\(SettingsFormat.snapshot.string(from: layout.savedAt)) · \(SettingsFormat.windows(layout.entries.count))") // l10n-ignore
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
@@ -967,16 +1027,33 @@ private struct WindowSnapshotsSettingsView: View {
         .padding(.vertical, 6)
     }
 
+    /// Autosaved snapshots are files named by a hash of the monitor arrangement ("auto-9f3c…").
+    /// People read the monitors instead: their names when connected, else how many there were.
     private func displayName(_ layout: WindowLayout) -> String {
         if layout.name.hasPrefix("auto-") {
-            let suffix = String(layout.name.suffix(6))
-            return String(localized: "Automatic · \(suffix)")
+            var displays: [String] = []
+            for entry in layout.entries {
+                // "displayUUID#n": `positionKey`, or the Space key of files from earlier builds.
+                let key = entry.positionKey ?? (entry.spaceKey.contains("#") ? entry.spaceKey : nil)
+                guard let uuid = key?.split(separator: "#").first.map(String.init), !displays.contains(uuid) else { continue }
+                displays.append(uuid)
+            }
+            let names = displays.compactMap { uuid in
+                NSScreen.screens.first(where: { $0.displayUUID == uuid }).map { Design.cleanDisplayName($0.localizedName) }
+            }
+            if !displays.isEmpty, names.count == displays.count {
+                let joined = names.joined(separator: " + ")
+                return String(localized: "Automatic · \(joined)")
+            }
+            if !displays.isEmpty { return String(localized: "Automatic · \(displays.count) displays") }
+            return String(localized: "Automatic snapshot")
         }
         return layout.name == "default" ? String(localized: "Default") : layout.name
     }
 
     private func load() {
-        snapshots = layouts.layouts()
+        // Sample renders (`--render-screenshots`) list no snapshot of this Mac's windows.
+        snapshots = SpacesModel.sampleMode ? [] : layouts.layouts()
     }
 
     private func saveNow() {
@@ -1311,35 +1388,169 @@ private struct PermissionsSettingsView: View {
 
 // MARK: - Diagnostics
 
+/// One row of the health report: a fixed English label (looked up when shown) and a typed value,
+/// so the renderer never prints a raw key, a Swift array description or an untranslated constant.
 private struct HealthEntry: Identifiable {
+    enum Value {
+        case flag(Bool)
+        case number(Int)
+        case text(String)
+        case path(String)
+        case date(Date)
+        /// Items of an array value (shown as a count that expands into the list).
+        case list([String])
+    }
+
     let id: String
     let label: String
-    let value: String
+    let value: Value
+    /// A plain-language explanation under the value (wrapped, never cut).
+    var detail: String? = nil
+}
+
+/// "Copy Path" for a path shown truncated.
+private struct CopyPathButton: View {
+    let path: String
+
+    var body: some View {
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+        }
+    }
+}
+
+/// One health-report line: the label, and the value in the regular font. Booleans read as a
+/// symbol plus Yes/No, lists as a count that expands, paths in monospace (they are paths).
+private struct HealthRow: View {
+    let entry: HealthEntry
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(loc(entry.label))
+                    .font(Design.Typeface.body)
+                    .layoutPriority(1)
+                Spacer(minLength: 8)
+                value
+            }
+            if let detail = entry.detail {
+                Text(detail)
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if case .list(let items) = entry.value, expanded, !items.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                        Label {
+                            Text(item).textSelection(.enabled)
+                        } icon: {
+                            Image(systemName: "minus").foregroundStyle(SettingsPalette.tertiary)
+                        }
+                        .font(Design.Typeface.label)
+                        .foregroundStyle(SettingsPalette.secondaryText)
+                    }
+                }
+                .padding(.leading, 2)
+                .padding(.bottom, 4)
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(minHeight: 30)
+        .accessibilityElement(children: isList ? .contain : .combine)
+    }
+
+    private var isList: Bool {
+        if case .list = entry.value { return true }
+        return false
+    }
+
+    @ViewBuilder private var value: some View {
+        switch entry.value {
+        case .flag(let on):
+            Label(on ? String(localized: "Yes") : String(localized: "No"),
+                  systemImage: on ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .font(Design.Typeface.body)
+                .foregroundStyle(on ? SettingsPalette.green : SettingsPalette.orange)
+        case .number(let number):
+            Text(number, format: .number)
+                .font(Design.Typeface.body.monospacedDigit())
+                .foregroundStyle(SettingsPalette.secondaryText)
+        case .text(let text):
+            Text(text)
+                .font(Design.Typeface.body)
+                .foregroundStyle(SettingsPalette.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(text)
+        case .path(let path):
+            Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(SettingsPalette.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help(path)
+                .contextMenu { CopyPathButton(path: path) }
+        case .date(let date):
+            Text(SettingsFormat.snapshot.string(from: date))
+                .font(Design.Typeface.body)
+                .foregroundStyle(SettingsPalette.secondaryText)
+        case .list(let items):
+            if items.isEmpty {
+                Label(String(localized: "None"), systemImage: "checkmark.circle.fill")
+                    .font(Design.Typeface.body)
+                    .foregroundStyle(SettingsPalette.green)
+            } else {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(String(localized: "\(items.count) items"))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }
+                    .font(Design.Typeface.body)
+                    .foregroundStyle(SettingsPalette.orange)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "\(items.count) items"))
+                .accessibilityHint(expanded ? String(localized: "Hide the list") : String(localized: "Show the list"))
+            }
+        }
+    }
 }
 
 private struct DiagnosticsSettingsView: View {
     @State private var entries: [HealthEntry] = []
     @State private var message: SettingsMessage?
+    /// The tiles show the same snapshot as the report below them (what the running app wrote);
+    /// only without a report do they fall back to this process's own live values.
     @State private var registered = CarbonHotKeys.shared.registered
     @State private var refused = CarbonHotKeys.shared.failures.count
     @State private var tapInstalled = HotKeys.shared.isInstalled
+    @State private var tilesFromReport = false
     @State private var refreshTimer: Timer?
     @State private var lastHealthWrite: Date?
 
-    private static let labels: [String: String] = [
-        "accessibility": "Accessibility",
-        "eventTap": "Event tap",
-        "carbonHotKeys": "Carbon hot keys",
-        "screenRecording": "Screen recording",
-        "captureWorks": "Capture works",
-        "signing": "Signing",
-        "bundle": "Bundle",
-        "updatedAt": "Updated",
-    ]
-
-    private static let order = [
-        "accessibility", "eventTap", "carbonHotKeys", "screenRecording",
-        "captureWorks", "signing", "bundle", "updatedAt",
+    /// Every key `AppDelegate.writeHealth()` writes to health.json, in display order, with the
+    /// label a person reads. A key a newer build adds is shown with a humanised name.
+    private static let fields: [(key: String, label: String)] = [
+        ("accessibility", "Accessibility"),
+        ("screenRecording", "Screen recording"),
+        ("captureWorks", "Window capture works"),
+        ("eventTap", "Keyboard event tap"),
+        ("carbonHotKeys", "Registered shortcuts"),
+        ("carbonHotKeysRefused", "Shortcuts refused by macOS"),
+        ("signing", "Code signature"),
+        ("bundle", "App location"),
+        ("updatedAt", "Last written"),
     ]
 
     private var healthURL: URL {
@@ -1348,11 +1559,14 @@ private struct DiagnosticsSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 12) {
-                statTile(title: "Carbon hot keys", value: "\(registered)", healthy: registered > 0)
+            HStack(alignment: .top, spacing: 12) {
+                statTile(title: "Registered shortcuts", value: "\(registered)", healthy: registered > 0)
                 statTile(title: "Refused by macOS", value: "\(refused)", healthy: refused == 0)
-                statTile(title: "Event tap", value: tapInstalled ? String(localized: "Installed") : String(localized: "Off"), healthy: tapInstalled)
+                statTile(title: "Keyboard event tap",
+                         value: tapInstalled ? String(localized: "Installed") : String(localized: "Off"),
+                         healthy: tapInstalled)
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             if let message {
                 SettingsNoticeView(message: message)
@@ -1369,21 +1583,7 @@ private struct DiagnosticsSettingsView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                                     if index > 0 { SettingsDivider() }
-                                    HStack(spacing: 12) {
-                                        Text(loc(entry.label))
-                                            .font(Design.Typeface.body)
-                                        Spacer(minLength: 8)
-                                        Text(entry.value)
-                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(SettingsPalette.secondaryText)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                            .textSelection(.enabled)
-                                            .help(entry.value)
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 30)
-                                    .accessibilityElement(children: .combine)
+                                    HealthRow(entry: entry)
                                 }
                             }
                         }
@@ -1397,6 +1597,7 @@ private struct DiagnosticsSettingsView: View {
                             .truncationMode(.middle)
                             .textSelection(.enabled)
                             .help(healthURL.path)
+                            .contextMenu { CopyPathButton(path: healthURL.path) }
                         Spacer(minLength: 8)
                         SettingsIconButton(icon: .restore, help: "Reload the health report") { loadHealth(force: true) }
                     }
@@ -1433,27 +1634,46 @@ private struct DiagnosticsSettingsView: View {
     }
 
     private func refreshRuntime() {
+        guard !tilesFromReport else { return }
         registered = CarbonHotKeys.shared.registered
         refused = CarbonHotKeys.shared.failures.count
         tapInstalled = HotKeys.shared.isInstalled
     }
 
+    /// The tiles' numbers from the same health.json the report rows come from.
+    private func applyReportToTiles(_ object: [String: Any]?) {
+        guard let object, let count = object["carbonHotKeys"] as? Int else {
+            tilesFromReport = false
+            refreshRuntime()
+            return
+        }
+        tilesFromReport = true
+        registered = count
+        refused = (object["carbonHotKeysRefused"] as? [Any])?.count ?? 0
+        tapInstalled = object["eventTap"] as? Bool ?? false
+    }
+
+    /// Three equal tiles; a title that does not fit on one line wraps to a second instead of
+    /// being cut ("Teclas de atalho C…"), and the row keeps the tiles the same height.
     private func statTile(title: String, value: String, healthy: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(healthy ? SettingsPalette.green : SettingsPalette.orange)
                 Text(loc(title))
                     .font(Design.Typeface.label)
                     .foregroundStyle(SettingsPalette.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
             Text(value)
                 .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
@@ -1477,32 +1697,85 @@ private struct DiagnosticsSettingsView: View {
               let raw = try? JSONSerialization.jsonObject(with: data),
               let object = raw as? [String: Any] else {
             entries = []
+            applyReportToTiles(nil)
             return
         }
+        applyReportToTiles(object)
 
         var result: [HealthEntry] = []
-        var seen = Set<String>()
-        for key in Self.order where object[key] != nil {
-            result.append(HealthEntry(id: key, label: Self.labels[key] ?? key, value: format(object[key])))
-            seen.insert(key)
+        for field in Self.fields where object[field.key] != nil {
+            result.append(HealthEntry(id: field.key, label: field.label, value: Self.value(object[field.key], key: field.key),
+                                      detail: field.key == "signing" ? Self.signingDetail(object[field.key] as? String) : nil))
         }
-        for key in object.keys.sorted() where !seen.contains(key) {
-            result.append(HealthEntry(id: key, label: key, value: format(object[key])))
+        let known = Set(Self.fields.map(\.key))
+        for key in object.keys.sorted() where !known.contains(key) {
+            result.append(HealthEntry(id: key, label: Self.humanized(key), value: Self.value(object[key], key: key)))
         }
         entries = result
     }
 
-    private func format(_ value: Any?) -> String {
-        guard let value else { return "—" }
-        if let bool = value as? Bool { return bool ? String(localized: "yes") : String(localized: "no") }
-        if let number = value as? NSNumber { return number.stringValue }
-        if let text = value as? String {
-            if let date = SettingsFormat.iso.date(from: text) {
-                return SettingsFormat.snapshot.string(from: date)
-            }
-            return text
+    private static func value(_ raw: Any?, key: String) -> HealthEntry.Value {
+        switch raw {
+        case nil, is NSNull:
+            return .text("—")
+        case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID():
+            return .flag(number.boolValue)
+        case let number as NSNumber:
+            return .number(number.intValue)
+        case let array as [Any]:
+            return .list(array.map { item in
+                let text = (item as? String) ?? "\(item)"
+                return key == "carbonHotKeysRefused" ? shortcutName(text) : text
+            })
+        case let text as String:
+            if let date = SettingsFormat.iso.date(from: text) { return .date(date) }
+            if key == "signing" { return .text(signingName(text)) }
+            if text.hasPrefix("/") { return .path(text) }
+            return .text(text)
+        case let dictionary as [String: Any]:
+            return .list(dictionary.keys.sorted().map { "\(humanized($0)): \(dictionary[$0].map { "\($0)" } ?? "—")" })
+        default:
+            return .text("\(raw!)")
         }
-        return "\(value)"
+    }
+
+    /// A refused registration is written as a shortcut id ("overview", "space3 (secure input)") or
+    /// "key 49"; show the shortcut's own title when it is one of ours.
+    private static func shortcutName(_ id: String) -> String {
+        let base = id.replacingOccurrences(of: " (secure input)", with: "")
+        guard let shortcut = ShortcutStore.shared.items.first(where: { $0.id == base }) else { return id }
+        return loc(shortcut.title)
+    }
+
+    /// Short values; what they mean goes in `signingDetail`, under the row.
+    private static func signingName(_ value: String) -> String {
+        switch value {
+        case "stable": return String(localized: "Stable")
+        case "ad-hoc": return String(localized: "Ad hoc")
+        case "developer-id": return "Developer ID" // l10n-ignore: Apple's certificate name
+        default: return value
+        }
+    }
+
+    private static func signingDetail(_ value: String?) -> String? {
+        switch value {
+        case "stable", "developer-id": return String(localized: "Permissions survive updates.")
+        case "ad-hoc": return String(localized: "macOS asks for the permissions again after each build.")
+        default: return nil
+        }
+    }
+
+    /// "someNewKey" → "Some new key", for a field this build has no label for.
+    private static func humanized(_ key: String) -> String {
+        var words: [String] = []
+        var current = ""
+        for character in key {
+            if character.isUppercase, !current.isEmpty { words.append(current); current = "" }
+            current.append(character)
+        }
+        if !current.isEmpty { words.append(current) }
+        let sentence = words.map { $0.lowercased() }.joined(separator: " ")
+        return sentence.prefix(1).uppercased() + sentence.dropFirst()
     }
 
     private func openLog() {
@@ -1549,6 +1822,12 @@ private struct AboutSettingsView: View {
               url: "https://github.com/HalberdLLC/spacepal-mcp"),
     ]
 
+    /// Third-party code AltSpace ships (keep in step with CREDITS.md and NOTICE).
+    private let components: [Credit] = [
+        .init(name: "Sparkle", license: "MIT", use: "Software updates",
+              url: "https://github.com/sparkle-project/Sparkle"),
+    ]
+
     private var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -1582,36 +1861,58 @@ private struct AboutSettingsView: View {
                 }
             }
 
-            SettingsGroup("Credits") {
-                SettingsCard {
-                    VStack(spacing: 10) {
-                        ForEach(credits) { credit in
-                            if credit.id != credits.first?.id { SettingsDivider() }
-                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Link(credit.name, destination: URL(string: credit.url)!)
-                                        .font(Design.Typeface.emphasis)
-                                    Text(loc(credit.use))
-                                        .font(Design.Typeface.label)
-                                        .foregroundStyle(SettingsPalette.secondaryText)
-                                }
-                                Spacer(minLength: 8)
-                                Text(credit.license)
-                                    .font(Design.Typeface.label)
-                                    .foregroundStyle(SettingsPalette.secondaryText)
+            SettingsGroup("Inspired by") {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsCard {
+                        VStack(spacing: 10) {
+                            ForEach(credits) { credit in
+                                if credit.id != credits.first?.id { SettingsDivider() }
+                                creditRow(credit)
                             }
-                            .accessibilityElement(children: .combine)
                         }
-                        SettingsDivider()
-                        Text("No code from these projects is included. Mission Control, App Exposé and ⌘Tab are Apple's. AltSpace uses Apple's public and some private macOS frameworks (SkyLight) to read and switch Spaces.")
-                            .font(Design.Typeface.label)
-                            .foregroundStyle(SettingsPalette.secondaryText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    SettingsFootnote("AltSpace reimplements the behavior of these projects; none of their code is included.")
+                        .padding(.horizontal, 2)
                 }
             }
+
+            SettingsGroup("Open-source components") {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsCard {
+                        VStack(spacing: 10) {
+                            ForEach(components) { component in
+                                if component.id != components.first?.id { SettingsDivider() }
+                                creditRow(component)
+                            }
+                        }
+                    }
+                    SettingsFootnote("Included in AltSpace under their own licenses.")
+                        .padding(.horizontal, 2)
+                }
+            }
+
+            SettingsFootnote("Mission Control, App Exposé and ⌘Tab are Apple's. AltSpace uses Apple's public frameworks, and some private ones (SkyLight), to read and switch Spaces.")
+                .padding(.horizontal, 2)
         }
+    }
+
+    private func creditRow(_ credit: Credit) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Link(credit.name, destination: URL(string: credit.url)!)
+                    .font(Design.Typeface.emphasis)
+                Text(loc(credit.use))
+                    .font(Design.Typeface.label)
+                    .foregroundStyle(SettingsPalette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(credit.license)
+                .font(Design.Typeface.label)
+                .foregroundStyle(SettingsPalette.secondaryText)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

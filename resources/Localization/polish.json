@@ -1,0 +1,54 @@
+{
+  "Registered shortcuts": "Atalhos registrados",
+  "Keyboard event tap": "Monitor de teclado",
+  "Window capture works": "Captura de janelas funciona",
+  "Shortcuts refused by macOS": "Atalhos recusados pelo macOS",
+  "Code signature": "Assinatura do código",
+  "App location": "Local do app",
+  "Last written": "Gravado em",
+  "Yes": "Sim",
+  "No": "Não",
+  "%lld items": {
+    "en": {
+      "one": "%lld item",
+      "other": "%lld items"
+    },
+    "pt-BR": {
+      "one": "%lld item",
+      "other": "%lld itens"
+    }
+  },
+  "Hide the list": "Ocultar a lista",
+  "Show the list": "Mostrar a lista",
+  "Inspired by": "Inspirado em",
+  "AltSpace reimplements the behavior of these projects; none of their code is included.": "O AltSpace reimplementa o comportamento desses projetos; nenhum código deles está incluído.",
+  "Open-source components": "Componentes de código aberto",
+  "Included in AltSpace under their own licenses.": "Incluídos no AltSpace sob as próprias licenças.",
+  "Software updates": "Atualizações do app",
+  "Mission Control, App Exposé and ⌘Tab are Apple's. AltSpace uses Apple's public frameworks, and some private ones (SkyLight), to read and switch Spaces.": "Mission Control, App Exposé e ⌘Tab são da Apple. O AltSpace usa frameworks públicos da Apple, e alguns privados (SkyLight), para ler e alternar Espaços.",
+  "Office": "Escritório",
+  "Laptop": "Notebook",
+  "Desktop computer": "Computador de mesa",
+  "Café": "Café",
+  "School": "Escola",
+  "Special": "Especial",
+  "Custom icon": "Ícone personalizado",
+  "Icon: %@": "Ícone: %@",
+  "Choose an Icon": "Escolha um ícone",
+  "Stable": "Estável",
+  "Ad hoc": "Ad hoc",
+  "Permissions survive updates.": "As permissões continuam valendo após as atualizações.",
+  "macOS asks for the permissions again after each build.": "O macOS pede as permissões de novo a cada build.",
+  "Copy Path": "Copiar caminho",
+  "Automatic snapshot": "Instantâneo automático",
+  "Automatic · %lld displays": {
+    "en": {
+      "one": "Automatic · %lld display",
+      "other": "Automatic · %lld displays"
+    },
+    "pt-BR": {
+      "one": "Automático · %lld monitor",
+      "other": "Automático · %lld monitores"
+    }
+  }
+}

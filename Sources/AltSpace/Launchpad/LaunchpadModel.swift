@@ -45,6 +45,15 @@ struct LaunchpadDropTarget: Equatable {
     var mode: Mode
 }
 
+/// Where the Scroll layout should scroll next (a row or a section). `nonce` makes a repeated jump
+/// to the same place still fire `onChange`.
+struct LaunchpadScrollTarget: Equatable {
+    let id: String
+    /// true = the target's top edge at the top; false = the least scrolling that shows it.
+    let top: Bool
+    let nonce: Int
+}
+
 /// The horizontal pager offset while a trackpad swipe is in flight. Its own object so the 60–120
 /// updates a second re-render only the pager's offset, not every cell.
 final class LaunchpadSwipe: ObservableObject {
@@ -68,16 +77,30 @@ final class LaunchpadModel: ObservableObject {
     // Layout (persisted)
     @Published private(set) var items: [LaunchpadItem] = [] { didSet { rebuild() } }
     @Published private(set) var hidden: Set<String> = [] { didSet { rebuild() } }
+    /// "My Groups", saved with the layout.
+    @Published private(set) var groups: [LaunchpadGroup] = [] { didSet { rebuild() } }
 
     // Preferences
     private static let agentsKey = "modules.launchpad.showAgents"
     @Published private(set) var showsAgents: Bool =
         UserDefaults.standard.object(forKey: LaunchpadModel.agentsKey) as? Bool ?? false { didSet { rebuild() } }
     @Published private(set) var density: LaunchpadDensity = .current
+    @Published private(set) var arrangement: LaunchpadArrangement = .current { didSet { rebuild() } }
+    @Published private(set) var layoutStyle: LaunchpadLayoutStyle = .current { didSet { rebuildPlan() } }
 
     // Derived (recomputed by `rebuild`, never in a view body)
+    /// The Manual layout's top level: apps and folders in the saved order.
     private(set) var rootCells: [LaunchpadCell] = []
     private(set) var searchCells: [LaunchpadCell] = []
+    /// What the grid shows, section by section (Manual: one section without a header).
+    private(set) var sections: [LaunchpadSection] = []
+    /// `sections` flattened: the top-level list the keyboard moves through.
+    private(set) var displayCells: [LaunchpadCell] = []
+    /// Rows, headers and pages for the current grid size and layout.
+    @Published private(set) var plan: LaunchpadPlan = .empty
+    /// Scrubber / jump bar entries for the current sections.
+    private(set) var indexEntries: [LaunchpadIndex.Entry] = []
+    private var displayIndex: [String: Int] = [:]
 
     // Session
     @Published var query: String = "" { didSet { if query != oldValue { queryDidChange() } } }
@@ -89,11 +112,21 @@ final class LaunchpadModel: ObservableObject {
     @Published private(set) var page: Int = 0
     @Published private(set) var openFolderID: String?
     @Published private(set) var renamingFolderID: String?
+    /// The group whose header shows the name field (My Groups).
+    @Published private(set) var renamingGroupID: String?
     @Published var renameDraft: String = ""
     @Published private(set) var draggingID: String?
     @Published private(set) var dropTarget: LaunchpadDropTarget?
     /// -1 / +1 while a drag hovers the left / right page edge.
     @Published private(set) var flipEdge: Int?
+    /// My Groups: the section a dragged app would join on release (header highlight).
+    @Published private(set) var dropSectionID: String?
+    /// Scroll layout: the next programmatic scroll (keyboard, scrubber, a new group).
+    @Published private(set) var scrollTarget: LaunchpadScrollTarget?
+    private var scrollNonce = 0
+    /// Scroll layout: how far the list is scrolled (macOS 15+ reports it; not published, so the
+    /// 60–120 updates a second re-render nothing).
+    var scrollOffset: CGFloat = 0
 
     let swipe = LaunchpadSwipe()
 
@@ -118,6 +151,26 @@ final class LaunchpadModel: ObservableObject {
         let layout = LaunchpadStore.load()
         items = layout.items
         hidden = Set(layout.hidden)
+        groups = layout.groups
+    }
+
+    /// Offscreen renders (`--render-screenshots`): a fixed catalog and layout that never scans,
+    /// and never reads or writes the saved layout or the defaults.
+    private var isSample = false
+
+    init(sample apps: [LaunchpadApp], items: [LaunchpadItem], groups: [LaunchpadGroup] = [],
+         arrangement: LaunchpadArrangement, layoutStyle: LaunchpadLayoutStyle = .pages,
+         density: LaunchpadDensity = .auto) {
+        isSample = true
+        showsAgents = false
+        self.items = items
+        self.groups = groups
+        self.arrangement = arrangement
+        self.layoutStyle = layoutStyle
+        self.density = density
+        self.apps = Dictionary(apps.map { ($0.bundleID, $0) }, uniquingKeysWith: { first, _ in first })
+        lastScan = Date()
+        rebuild()
     }
 
     // MARK: Catalog refresh
@@ -195,10 +248,10 @@ final class LaunchpadModel: ObservableObject {
 
     private func preloadIcons() {
         guard !apps.isEmpty else { return }
-        // Current page first (and the apps inside its folders), then everything else.
-        let size = pageSize
-        let start = min(page * size, rootCells.count)
-        let current = rootCells[start..<min(start + size, rootCells.count)]
+        // Current page first (and the apps inside its folders), then everything else in the
+        // order the grid shows it.
+        let range = plan.pageCells[safe: page] ?? 0..<0
+        let current = range.upperBound <= displayCells.count ? displayCells[range] : []
         var ordered: [LaunchpadApp] = []
         var seen = Set<String>()
         func add(_ id: String) {
@@ -209,6 +262,9 @@ final class LaunchpadModel: ObservableObject {
         for cell in current {
             if let app = cell.app { add(app.bundleID) }
             cell.children.prefix(9).forEach(add)
+        }
+        for cell in displayCells {
+            if let app = cell.app { add(app.bundleID) }
         }
         for item in items {
             if let id = item.bundleID { add(id) }
@@ -248,10 +304,73 @@ final class LaunchpadModel: ObservableObject {
 
     private func rebuild() {
         rootCells = items.compactMap(cell(for:))
+        sections = computeSections()
+        displayCells = sections.flatMap(\.cells)
+        displayIndex = Dictionary(displayCells.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        indexEntries = LaunchpadIndex.entries(for: sections, arrangement: arrangement)
         searchCells = computeSearchCells()
         if let id = openFolderID, folderItemIndex(id) == nil { openFolderID = nil }
         if let id = renamingFolderID, folderItemIndex(id) == nil { renamingFolderID = nil }
+        if let id = renamingGroupID, !groups.contains(where: { $0.id == id }) { renamingGroupID = nil }
+        rebuildPlan()
+    }
+
+    /// Every visible app once, folders opened up, in the saved order (the input of the
+    /// sectioned arrangements).
+    private var flattenedAppCells: [LaunchpadCell] {
+        var result: [LaunchpadCell] = []
+        var seen = Set<String>()
+        func add(_ id: String) {
+            guard let app = apps[id], isVisible(id), seen.insert(id).inserted else { return }
+            result.append(LaunchpadCell(id: id, content: .app(app), title: app.name, children: []))
+        }
+        for item in items {
+            switch item.kind {
+            case .app: item.bundleID.map(add)
+            case .folder: item.children.forEach(add)
+            }
+        }
+        return result
+    }
+
+    private func computeSections() -> [LaunchpadSection] {
+        switch arrangement {
+        case .manual:
+            return [LaunchpadSection(id: "all", kind: .all, title: "", indexLabel: "", cells: rootCells)]
+        case .alphabetical:
+            return LaunchpadSections.alphabetical(flattenedAppCells)
+        case .category:
+            return LaunchpadSections.byCategory(flattenedAppCells) { $0.app?.category }
+        case .groups:
+            return LaunchpadSections.byGroup(flattenedAppCells, groups: groups)
+        }
+    }
+
+    /// Plan geometry from the grid metrics (a 5-row stand-in before the first layout).
+    private var planGeometry: LaunchpadPlan.Geometry {
+        let m = metrics
+        let cellHeight = m?.cellHeight ?? 100
+        let rowGap = m?.rowGap ?? 0
+        return LaunchpadPlan.Geometry(
+            columns: columns,
+            pageHeight: layoutStyle == .pages ? (m?.pageHeight ?? cellHeight * 5) : nil,
+            cellHeight: cellHeight, rowGap: rowGap,
+            headerHeight: LaunchpadGridMetrics.sectionHeaderHeight,
+            headerGap: LaunchpadGridMetrics.sectionHeaderGap)
+    }
+
+    private func rebuildPlan() {
+        let inputs = sections.map { LaunchpadPlan.SectionInput(id: $0.id, count: $0.cells.count, showsHeader: $0.showsHeader) }
+        let next = LaunchpadPlan.make(sections: inputs, geometry: planGeometry)
+        if next != plan { plan = next }
         clampSelection()
+    }
+
+    /// Index of a top-level cell in `displayCells`.
+    func displayIndex(of cellID: String) -> Int? { displayIndex[cellID] }
+
+    func section(ofCell index: Int) -> LaunchpadSection? {
+        plan.section(ofCell: index).flatMap { sections[safe: $0] }
     }
 
     private var trimmedQuery: String {
@@ -321,7 +440,7 @@ final class LaunchpadModel: ObservableObject {
     var cells: [LaunchpadCell] {
         if openFolderID != nil { return folderCells }
         if isSearching { return searchCells }
-        return rootCells
+        return displayCells
     }
 
     func app(_ bundleID: String) -> LaunchpadApp? { apps[bundleID] }
@@ -335,7 +454,7 @@ final class LaunchpadModel: ObservableObject {
         return items[index].name ?? String(localized: "Folder")
     }
 
-    var isRenaming: Bool { renamingFolderID != nil }
+    var isRenaming: Bool { renamingFolderID != nil || renamingGroupID != nil }
 
     /// Folders the "Add to Folder" menu can target.
     var folderChoices: [(id: String, name: String)] {
@@ -359,13 +478,24 @@ final class LaunchpadModel: ObservableObject {
     var pageSize: Int { max(1, columns * rows) }
 
     /// Pages are computed over the visible top-level cells only: hidden apps and apps inside
-    /// folders never leave a hole or push a page.
-    var pageCount: Int { max(1, (rootCells.count + pageSize - 1) / pageSize) }
+    /// folders never leave a hole or push a page. With sections, headers take room too (see
+    /// `LaunchpadPlan`). The Scroll layout is one page.
+    var pageCount: Int { plan.pageCount }
 
+    /// The top-level cells shown on page `index` (snapshot harnesses and previews).
     func cells(onPage index: Int) -> ArraySlice<LaunchpadCell> {
-        let start = min(index * pageSize, rootCells.count)
-        return rootCells[start..<min(start + pageSize, rootCells.count)]
+        guard let range = plan.pageCells[safe: index], range.upperBound <= displayCells.count else { return [] }
+        return displayCells[range]
     }
+
+        /// Manual + Pages: the classic Launchpad, whose arrows turn pages at the row edges.
+    private var isClassicPaging: Bool { arrangement == .manual && layoutStyle == .pages }
+
+    var isScrollLayout: Bool { layoutStyle == .scroll }
+
+    /// Dragging reorders in Manual and assigns to a group in My Groups; elsewhere the order is
+    /// derived, so cells do not drag.
+    var allowsDrag: Bool { arrangement == .manual || arrangement == .groups }
 
     /// Columns of the open folder's panel: as many as it needs, up to 7 (never more than a page).
     var folderColumns: Int {
@@ -382,15 +512,15 @@ final class LaunchpadModel: ObservableObject {
         guard metrics != self.metrics || pixels != iconPixels else { return }
         self.metrics = metrics
         iconPixels = pixels
-        clampSelection()
+        rebuildPlan()
         preloadIcons()
     }
 
     // MARK: Presentation
 
     /// Called by the surface right before it shows the panel: a reopen never inherits the last
-    /// session's folder, search, rename, drag or keyboard highlight. The page is kept, like the
-    /// classic Launchpad.
+    /// session's folder, search, rename, drag or keyboard highlight. It starts on the first page,
+    /// the way the classic Launchpad opens, even if the arrangement changed since the last visit.
     func prepareForPresentation() {
         cancelTimers()
         query = ""
@@ -403,8 +533,12 @@ final class LaunchpadModel: ObservableObject {
         draggingID = nil
         dropTarget = nil
         flipEdge = nil
-        page = min(page, pageCount - 1)
-        selection = min(page * pageSize, max(0, rootCells.count - 1))
+        dropSectionID = nil
+        renamingGroupID = nil
+        scrollTarget = nil
+        scrollOffset = 0
+        page = 0
+        selection = plan.firstCell(onPage: page)
     }
 
     // MARK: Selection and keyboard
@@ -423,10 +557,43 @@ final class LaunchpadModel: ObservableObject {
     private func select(_ index: Int) {
         let count = cells.count
         guard count > 0 else { selection = 0; return }
+        let previous = selection
         selection = min(max(0, index), count - 1)
         guard openFolderID == nil, !isSearching else { return }
-        let target = selection / pageSize
-        if target != page { setPage(target) }
+        if isScrollLayout {
+            requestScroll(toCell: selection, from: previous)
+            return
+        }
+        let target = plan.page(ofCell: selection)
+        if target != page { withAnimation(pageAnimation) { setPage(target) } }
+    }
+
+    /// Scroll layout: keep the highlighted cell clear of the edges and the pinned header.
+    private func requestScroll(toCell index: Int, from previous: Int) {
+        guard let anchor = plan.scrollAnchor(for: index, from: previous, sectionIDs: sections.map(\.id)) else { return }
+        scrollNonce &+= 1
+        scrollTarget = LaunchpadScrollTarget(id: anchor.id, top: anchor.top, nonce: scrollNonce)
+    }
+
+    /// Jump bar (Pages) and scrubber (Scroll): show that section. The highlight moves to its
+    /// first app so the arrows continue from there.
+    func jump(toSection index: Int) {
+        guard sections.indices.contains(index), openFolderID == nil, !isSearching else { return }
+        let start = plan.sectionStart[safe: index] ?? 0
+        if isScrollLayout {
+            scrollNonce &+= 1
+            scrollTarget = LaunchpadScrollTarget(id: sections[index].id, top: true, nonce: scrollNonce)
+            if !sections[index].cells.isEmpty { selection = start }
+            return
+        }
+        let targetPage = plan.sectionPage[safe: index] ?? 0
+        if targetPage != page { withAnimation(pageAnimation) { setPage(targetPage) } }
+        selection = sections[index].cells.isEmpty ? plan.firstCell(onPage: targetPage) : start
+    }
+
+    /// The sections that have something on the current page (the jump bar highlights them).
+    var sectionsOnCurrentPage: Set<Int> {
+        Set((plan.pages[safe: page] ?? []).map(\.section))
     }
 
     /// The first arrow press only reveals the highlight where it already is (the first cell of
@@ -434,18 +601,31 @@ final class LaunchpadModel: ObservableObject {
     private func revealSelection() -> Bool {
         guard !showsSelection else { return false }
         showsSelection = true
-        if openFolderID == nil, !isSearching, selection / pageSize != page {
-            selection = min(page * pageSize, max(0, cells.count - 1))
+        if openFolderID == nil, !isSearching {
+            if isScrollLayout {
+                if scrollOffset > 0 {
+                    let headers = arrangement.isSectioned ? LaunchpadGridMetrics.sectionHeaderHeight : 0
+                    selection = plan.firstVisibleCell(atOffset: scrollOffset, headerHeight: headers)
+                }
+                requestScroll(toCell: selection, from: selection)
+            } else if plan.page(ofCell: selection) != page {
+                selection = plan.firstCell(onPage: page)
+            }
         }
         return true
     }
 
-    /// ← / →: one cell. On the top level, at the edge of a row it turns the page (same row,
-    /// opposite edge), like the classic Launchpad. In search and folders it wraps rows.
+    /// ← / →: one cell. In the classic Manual pages, at the edge of a row it turns the page
+    /// (same row, opposite edge), like the classic Launchpad. Everywhere else (search, folders,
+    /// sections, Scroll) it follows reading order across rows, sections and pages.
     func moveHorizontally(_ delta: Int) {
         guard !cells.isEmpty, !revealSelection() else { return }
         if openFolderID != nil || isSearching {
             select(selection + delta)
+            return
+        }
+        guard isClassicPaging else {
+            if let target = plan.horizontalTarget(from: selection, delta: delta) { select(target) }
             return
         }
         let slot = selection - page * pageSize
@@ -464,12 +644,18 @@ final class LaunchpadModel: ObservableObject {
         }
     }
 
-    /// ↑ / ↓: one row, never leaving the page (pages turn sideways).
+    /// ↑ / ↓: one row. Classic Manual pages never leave the page (pages turn sideways); with
+    /// sections or in Scroll the next row of cells may be in the next section or on the next
+    /// page, which then turns.
     func moveVertically(_ delta: Int) {
         guard !cells.isEmpty, !revealSelection() else { return }
         let width = activeColumns
         let count = cells.count
         let target = selection + delta * width
+        if openFolderID == nil, !isSearching, !isClassicPaging {
+            if let next = plan.verticalTarget(from: selection, delta: delta) { select(next) }
+            return
+        }
         if openFolderID != nil || isSearching {
             if target < 0 { return }
             if target >= count {
@@ -496,14 +682,32 @@ final class LaunchpadModel: ObservableObject {
         }
     }
 
-    /// ⌘← ⌘→ / Page Up / Page Down: the neighbouring page, keeping the highlight's slot.
+    /// ⌘← ⌘→ / Page Up / Page Down: the neighbouring page, keeping the highlight's slot. In
+    /// Scroll, a screenful of rows.
     func turnPage(_ delta: Int) {
         guard openFolderID == nil, !isSearching else { return }
+        if isScrollLayout {
+            guard !displayCells.isEmpty else { return }
+            showsSelection = true
+            var target = selection
+            for _ in 0..<max(1, rows - 1) {
+                guard let next = plan.verticalTarget(from: target, delta: delta) else { break }
+                target = next
+            }
+            select(target)
+            return
+        }
         goToPage(page + delta)
     }
 
     func goToFirstOrLastPage(last: Bool) {
         guard openFolderID == nil, !isSearching else { return }
+        if isScrollLayout {
+            guard !displayCells.isEmpty else { return }
+            showsSelection = true
+            select(last ? displayCells.count - 1 : 0)
+            return
+        }
         goToPage(last ? pageCount - 1 : 0)
     }
 
@@ -512,10 +716,10 @@ final class LaunchpadModel: ObservableObject {
     func goToPage(_ target: Int) -> Bool {
         let clamped = min(max(0, target), pageCount - 1)
         guard clamped != page else { return false }
-        let slot = max(0, selection - page * pageSize)
+        let slot = max(0, selection - plan.firstCell(onPage: page))
         withAnimation(pageAnimation) { setPage(clamped) }
-        if !rootCells.isEmpty, openFolderID == nil, !isSearching {
-            selection = min(clamped * pageSize + slot, rootCells.count - 1)
+        if !displayCells.isEmpty, openFolderID == nil, !isSearching {
+            selection = min(plan.firstCell(onPage: clamped) + slot, plan.lastCell(onPage: clamped))
         }
         return true
     }
@@ -535,7 +739,8 @@ final class LaunchpadModel: ObservableObject {
     /// Returns false when the event belongs to someone else (search results or a long folder
     /// scroll vertically).
     func handleScroll(_ event: NSEvent) -> Bool {
-        guard openFolderID == nil, !isSearching, draggingID == nil else { return false }
+        // The Scroll layout is a real scroll view: let the event through.
+        guard openFolderID == nil, !isSearching, draggingID == nil, !isScrollLayout else { return false }
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
         let delta = abs(dx) >= abs(dy) ? dx : dy
@@ -576,12 +781,14 @@ final class LaunchpadModel: ObservableObject {
         var target = page
         if offset < -stride * 0.12 { target = page + 1 } else if offset > stride * 0.12 { target = page - 1 }
         target = min(max(0, target), pageCount - 1)
-        let slot = max(0, selection - page * pageSize)
+        let slot = max(0, selection - plan.firstCell(onPage: page))
         withAnimation(pageAnimation) {
             swipe.offset = 0
             setPage(target)
         }
-        if !rootCells.isEmpty { selection = min(target * pageSize + slot, rootCells.count - 1) }
+        if !displayCells.isEmpty {
+            selection = min(plan.firstCell(onPage: target) + slot, plan.lastCell(onPage: target))
+        }
     }
 
     // MARK: Activation
@@ -619,17 +826,23 @@ final class LaunchpadModel: ObservableObject {
         if isRenaming { commitRename() }
         openFolderID = nil
         // Land on the folder again, on its page.
-        if let index = rootCells.firstIndex(where: { $0.folderID == id }) { select(index) }
+        if let index = displayCells.firstIndex(where: { $0.folderID == id }) { select(index) }
     }
 
     func beginRename(folderID: String) {
         guard let index = folderItemIndex(folderID) else { return }
+        if renamingGroupID != nil { commitRename() }
         if openFolderID != folderID { openFolder(id: folderID) }
         renameDraft = items[index].name ?? String(localized: "Folder")
         renamingFolderID = folderID
     }
 
     func commitRename() {
+        if let groupID = renamingGroupID {
+            renamingGroupID = nil
+            renameGroup(groupID, to: renameDraft)
+            return
+        }
         guard let id = renamingFolderID, let index = folderItemIndex(id) else {
             renamingFolderID = nil
             return
@@ -643,6 +856,7 @@ final class LaunchpadModel: ObservableObject {
 
     func cancelRename() {
         renamingFolderID = nil
+        renamingGroupID = nil
         renameDraft = ""
     }
 
@@ -655,7 +869,7 @@ final class LaunchpadModel: ObservableObject {
             openFolderID = nil
         }
         searchCells = computeSearchCells()
-        selection = isSearching ? 0 : min(page * pageSize, max(0, rootCells.count - 1))
+        selection = isSearching ? 0 : plan.firstCell(onPage: page)
     }
 
     func clearQuery() {
@@ -689,6 +903,7 @@ final class LaunchpadModel: ObservableObject {
         cancelTimers()
         draggingID = nil
         dropTarget = nil
+        dropSectionID = nil
         flipEdge = nil
     }
 
@@ -721,7 +936,18 @@ final class LaunchpadModel: ObservableObject {
         return Date().timeIntervalSince(dropEnteredAt) >= Self.folderDwell ? .into : .before
     }
 
+    /// My Groups at the top level: a drag never reorders, it picks the section to join.
+    private var dragAssignsGroups: Bool {
+        arrangement == .groups && openFolderID == nil && !isSearching
+    }
+
     func dragEntered(_ cell: LaunchpadCell) {
+        if dragAssignsGroups {
+            dropTarget = nil
+            let id = displayIndex(of: cell.id).flatMap { section(ofCell: $0) }?.id
+            if dropSectionID != id { dropSectionID = id }
+            return
+        }
         guard let source = draggingID, source != cell.id else {
             dropTarget = nil
             return
@@ -737,12 +963,18 @@ final class LaunchpadModel: ObservableObject {
 
     func dragUpdated(_ cell: LaunchpadCell) {
         guard draggingID != nil else { return }
+        if dragAssignsGroups { dragEntered(cell); return }
         guard dropTarget?.cellID == cell.id else { dragEntered(cell); return }
         let mode = desiredMode(for: cell)
         if dropTarget?.mode != mode { dropTarget?.mode = mode }
     }
 
     func dragExited(_ cell: LaunchpadCell) {
+        if dragAssignsGroups {
+            // Over the gaps between cells nothing would happen: say so by clearing the header.
+            dropSectionID = nil
+            return
+        }
         guard dropTarget?.cellID == cell.id else { return }
         dropTarget = nil
         dwellTimer?.invalidate()
@@ -751,6 +983,12 @@ final class LaunchpadModel: ObservableObject {
     func performDrop(on cell: LaunchpadCell) -> Bool {
         guard let source = draggingID else { return false }
         defer { endDrag() }
+        if dragAssignsGroups {
+            if let section = displayIndex(of: cell.id).flatMap({ section(ofCell: $0) }) {
+                assign(source, toSection: section)
+            }
+            return true
+        }
         guard source != cell.id else { return true }
         let mode = dropTarget?.cellID == cell.id ? desiredMode(for: cell) : .before
         HotkeyLog.write("launchpad: drop \(source) on \(cell.id) mode=\(mode)")
@@ -778,10 +1016,43 @@ final class LaunchpadModel: ObservableObject {
         defer { endDrag() }
         if openFolderID != nil {
             moveInOpenFolder(source, before: nil)
+        } else if dragAssignsGroups {
+            // Between sections: nothing to join. Dropping on a header or an app assigns.
+        } else if isScrollLayout {
+            moveToEnd(source)
         } else {
             move(source, toEndOfPage: target)
         }
         return true
+    }
+
+    // MARK: Group drops (section headers)
+
+    func dragEntered(section id: String) {
+        guard draggingID != nil, dragAssignsGroups,
+              sections.first(where: { $0.id == id })?.acceptsAppDrop == true else { return }
+        if dropSectionID != id { dropSectionID = id }
+    }
+
+    func dragExited(section id: String) {
+        if dropSectionID == id { dropSectionID = nil }
+    }
+
+    func performDrop(onSection id: String) -> Bool {
+        guard let source = draggingID else { return false }
+        defer { endDrag() }
+        guard dragAssignsGroups, let section = sections.first(where: { $0.id == id }) else { return true }
+        assign(source, toSection: section)
+        return true
+    }
+
+    private func assign(_ cellID: String, toSection section: LaunchpadSection) {
+        guard !Self.isFolderToken(cellID), apps[cellID] != nil else { return }
+        switch section.kind {
+        case .group(let groupID): assign(cellID, toGroup: groupID, reveal: false)
+        case .ungrouped: assign(cellID, toGroup: nil, reveal: false)
+        default: break
+        }
     }
 
     /// Drop on the dimmed area around an open folder, or on the backdrop: out of the folder.
@@ -790,6 +1061,10 @@ final class LaunchpadModel: ObservableObject {
         defer { endDrag() }
         if let folderID = openFolderID {
             removeFromFolder(source, folderID: folderID)
+        } else if dragAssignsGroups {
+            // Dropped on the backdrop: nothing changes.
+        } else if isScrollLayout {
+            moveToEnd(source)
         } else {
             move(source, toEndOfPage: page)
         }
@@ -815,7 +1090,7 @@ final class LaunchpadModel: ObservableObject {
     /// Holding a dragged item at the left/right edge turns the page after 0.6 s, then every
     /// 0.8 s while it stays there.
     func dragEnteredEdge(_ direction: Int) {
-        guard draggingID != nil, openFolderID == nil, !isSearching else { return }
+        guard draggingID != nil, openFolderID == nil, !isSearching, !isScrollLayout else { return }
         flipEdge = direction
         edgeTimer?.invalidate()
         edgeTimer = schedule(Self.edgeDwell, repeats: false) { [weak self] in self?.edgeTick(direction) }
@@ -891,6 +1166,15 @@ final class LaunchpadModel: ObservableObject {
         let slot = (target + 1) * pageSize - 1
         let index = slot < visible.count ? visible[slot] : (visible.last.map { $0 + 1 } ?? list.count)
         list.insert(item, at: min(index, list.count))
+        commit(list)
+        selectCell(item.cellID)
+    }
+
+    /// Scroll layout: a drop on empty space puts the item last.
+    func moveToEnd(_ source: String) {
+        var list = items
+        guard let item = Self.extract(source, from: &list) else { return }
+        list.append(item)
         commit(list)
         selectCell(item.cellID)
     }
@@ -1000,37 +1284,10 @@ final class LaunchpadModel: ObservableObject {
         return String(localized: "Folder")
     }
 
-    /// "public.app-category.developer-tools" → "Developer Tools".
+    /// "public.app-category.developer-tools" → "Developer Tools" (read during the scan; the
+    /// names live in `LaunchpadSections.categoryName`, shared with the Category arrangement).
     private static func categoryName(of app: LaunchpadApp) -> String? {
-        guard let raw = Bundle(url: app.url)?.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String,
-              raw.hasPrefix("public.app-category.") else { return nil }
-        let key = String(raw.dropFirst("public.app-category.".count))
-        switch key {
-        case "business": return String(localized: "Business")
-        case "developer-tools": return String(localized: "Developer Tools")
-        case "education": return String(localized: "Education")
-        case "entertainment": return String(localized: "Entertainment")
-        case "finance": return String(localized: "Finance")
-        case "games": return String(localized: "Games")
-        case "graphics-design": return String(localized: "Graphics & Design")
-        case "healthcare-fitness": return String(localized: "Health & Fitness")
-        case "lifestyle": return String(localized: "Lifestyle")
-        case "medical": return String(localized: "Medical")
-        case "music": return String(localized: "Music")
-        case "news": return String(localized: "News")
-        case "photography": return String(localized: "Photography")
-        case "productivity": return String(localized: "Productivity")
-        case "reference": return String(localized: "Reference")
-        case "social-networking": return String(localized: "Social")
-        case "sports": return String(localized: "Sports")
-        case "travel": return String(localized: "Travel")
-        case "utilities": return String(localized: "Utilities")
-        case "video": return String(localized: "Video")
-        case "weather": return String(localized: "Weather")
-        default:
-            let words = key.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            return words.isEmpty ? nil : words.joined(separator: " ")
-        }
+        LaunchpadSections.categoryKey(app.category).map(LaunchpadSections.categoryName)
     }
 
     // MARK: Hide / show, preferences
@@ -1067,9 +1324,143 @@ final class LaunchpadModel: ObservableObject {
         LaunchpadDensity.current = value
     }
 
+    /// A new arrangement starts at the top: the old page number means nothing in the new order.
+    func setArrangement(_ value: LaunchpadArrangement) {
+        guard value != arrangement else { return }
+        if isRenaming { commitRename() }
+        if openFolderID != nil, value != .manual { openFolderID = nil }
+        endDrag()
+        arrangement = value
+        LaunchpadArrangement.current = value
+        page = 0
+        selection = 0
+        scrollToTop()
+        preloadIcons()
+        HotkeyLog.write("launchpad: arrange by \(value.rawValue)")
+    }
+
+    /// Pages ↔ Scroll keeps the highlighted app (and shows its page / scrolls to it).
+    func setLayoutStyle(_ value: LaunchpadLayoutStyle) {
+        guard value != layoutStyle else { return }
+        if isRenaming { commitRename() }
+        endDrag()
+        swipe.offset = 0
+        let keep = isSearching || openFolderID != nil ? 0 : selection
+        layoutStyle = value
+        LaunchpadLayoutStyle.current = value
+        if value == .scroll {
+            page = 0
+            scrollNonce &+= 1
+            let id = plan.rowOfCell.indices.contains(keep) ? plan.cellRows[plan.rowOfCell[keep]].id : nil
+            if let id { scrollTarget = LaunchpadScrollTarget(id: id, top: false, nonce: scrollNonce) }
+        } else {
+            page = plan.page(ofCell: keep)
+        }
+        HotkeyLog.write("launchpad: layout \(value.rawValue)")
+    }
+
+    private func scrollToTop() {
+        guard let first = sections.first else { return }
+        scrollNonce &+= 1
+        scrollTarget = LaunchpadScrollTarget(id: first.id, top: true, nonce: scrollNonce)
+    }
+
+    // MARK: My Groups
+
+    func groupID(of bundleID: String) -> String? {
+        LaunchpadGroups.groupID(of: bundleID, in: groups)
+    }
+
+    /// `reveal`: follow the app to its new place (menu); a drop stays where the person is.
+    func assign(_ bundleID: String, toGroup groupID: String?, reveal: Bool = true) {
+        let next = LaunchpadGroups.assign(bundleID, to: groupID, in: groups)
+        guard next != groups else { return }
+        groups = next
+        save()
+        if let index = displayIndex(of: bundleID), openFolderID == nil, !isSearching, arrangement == .groups {
+            guard reveal else {
+                selection = index
+                return
+            }
+            selection = index
+            if isScrollLayout {
+                requestScroll(toCell: index, from: index)
+            } else {
+                let target = plan.page(ofCell: index)
+                if target != page { withAnimation(pageAnimation) { setPage(target) } }
+            }
+        }
+        HotkeyLog.write("launchpad: \(bundleID) → group \(groupID ?? "none")")
+    }
+
+    /// "New Group…": a group (with the app, when there is one), its name ready to edit on the
+    /// Launchpad (`rename`) or in Settings.
+    @discardableResult
+    func createGroup(named name: String? = nil, with bundleID: String? = nil, rename: Bool = false) -> String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let group = LaunchpadGroup(name: trimmed.isEmpty ? uniqueGroupName() : trimmed)
+        var next = groups + [group]
+        if let bundleID { next = LaunchpadGroups.assign(bundleID, to: group.id, in: next) }
+        groups = next
+        save()
+        if rename { beginRename(groupID: group.id) }
+        return group.id
+    }
+
+    private func uniqueGroupName() -> String {
+        let base = String(localized: "New Group")
+        let names = Set(groups.map(\.name))
+        guard names.contains(base) else { return base }
+        var number = 2
+        while names.contains("\(base) \(number)") { number += 1 }
+        return "\(base) \(number)"
+    }
+
+    func renameGroup(_ id: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let index = groups.firstIndex(where: { $0.id == id }),
+              groups[index].name != trimmed else { return }
+        groups[index].name = trimmed
+        save()
+    }
+
+    /// The apps go back to "Ungrouped"; nothing else changes.
+    func deleteGroup(_ id: String) {
+        guard groups.contains(where: { $0.id == id }) else { return }
+        if renamingGroupID == id { renamingGroupID = nil }
+        groups.removeAll { $0.id == id }
+        save()
+    }
+
+    func moveGroup(_ id: String, by delta: Int) {
+        let next = LaunchpadGroups.move(id, by: delta, in: groups)
+        guard next != groups else { return }
+        groups = next
+        save()
+    }
+
+    /// Shows the group's header (its page, or scrolled into view) with the name field.
+    func beginRename(groupID: String) {
+        guard let group = groups.first(where: { $0.id == groupID }) else { return }
+        if renamingFolderID != nil { commitRename() }
+        if openFolderID != nil { openFolderID = nil }
+        if !query.isEmpty { query = "" }
+        if arrangement == .groups, let index = sections.firstIndex(where: { $0.groupID == groupID }) {
+            if isScrollLayout {
+                scrollNonce &+= 1
+                scrollTarget = LaunchpadScrollTarget(id: sections[index].id, top: true, nonce: scrollNonce)
+            } else if let target = plan.sectionPage[safe: index], target != page {
+                withAnimation(pageAnimation) { setPage(target) }
+            }
+        }
+        renameDraft = group.name
+        renamingGroupID = groupID
+    }
+
     // MARK: Persistence
 
     func save() {
-        LaunchpadStore.save(LaunchpadLayout(version: 1, items: items, hidden: hidden.sorted()))
+        guard !isSample else { return }
+        LaunchpadStore.save(LaunchpadLayout(version: 1, items: items, hidden: hidden.sorted(), groups: groups))
     }
 }

@@ -56,6 +56,14 @@ struct LaunchpadView: View {
                 searchFocused = true
             }
         }
+        .onChange(of: model.renamingGroupID) { _, id in
+            if id != nil {
+                // The header with the field may only appear after the page turned.
+                DispatchQueue.main.async { renameFocused = true }
+            } else if !model.isRenaming {
+                searchFocused = true
+            }
+        }
         .onChange(of: renameFocused) { _, focused in
             // Clicking away from the name field keeps what was typed, like Finder.
             if !focused, model.isRenaming { model.commitRename() }
@@ -184,8 +192,38 @@ struct LaunchpadView: View {
         .accessibilityLabel("Launchpad options")
     }
 
+    /// Switching the arrangement or the layout cross-fades the grid (a plain fade under Reduce
+    /// Motion).
+    private var modeAnimation: Animation {
+        style.motion.spring(response: 0.36) ?? style.motion.ease(0.12)
+    }
+
+    private var arrangementBinding: Binding<LaunchpadArrangement> {
+        Binding(get: { model.arrangement },
+                set: { value in withAnimation(modeAnimation) { model.setArrangement(value) } })
+    }
+
+    private var layoutBinding: Binding<LaunchpadLayoutStyle> {
+        Binding(get: { model.layoutStyle },
+                set: { value in withAnimation(modeAnimation) { model.setLayoutStyle(value) } })
+    }
+
     @ViewBuilder
     private var optionsMenu: some View {
+        Picker("Arrange By", selection: arrangementBinding) {
+            ForEach(LaunchpadArrangement.allCases) { arrangement in
+                Label(arrangement.title, systemImage: arrangement.symbol).tag(arrangement)
+            }
+        }
+        Picker("Layout", selection: layoutBinding) {
+            ForEach(LaunchpadLayoutStyle.allCases) { style in
+                Label(style.title, systemImage: style.symbol).tag(style)
+            }
+        }
+        if model.arrangement == .groups {
+            Button("New Group…") { model.createGroup(rename: true) }
+        }
+        Divider()
         Toggle("Show Background Apps", isOn: Binding(
             get: { model.showsAgents },
             set: { model.setShowsAgents($0) }
@@ -221,15 +259,15 @@ struct LaunchpadView: View {
             if model.isSearching {
                 searchResults(m)
             } else {
-                pager(m)
+                topLevel(m)
                     .blur(radius: folderOpen ? 10 : 0)
                     .opacity(folderOpen ? 0.28 : 1)
                     .allowsHitTesting(!folderOpen)
                     .accessibilityHidden(folderOpen)
-                if !folderOpen {
+                if !folderOpen, !model.isScrollLayout {
                     pageEdges(m)
                 }
-                if model.rootCells.isEmpty {
+                if showsEmptyState {
                     emptyState
                 }
             }
@@ -240,6 +278,27 @@ struct LaunchpadView: View {
         .frame(width: m.cardWidth, height: m.pageHeight)
         .clipped()
         .animation(style.motion.spring(response: 0.3) ?? style.motion.ease(0.14), value: model.openFolderID)
+    }
+
+    /// Nothing to show — but empty groups still draw their headers (they are drop targets).
+    private var showsEmptyState: Bool {
+        model.displayCells.isEmpty && !(model.arrangement == .groups && !model.sections.isEmpty)
+    }
+
+    /// The arrangement and layout as one identity: a switch rebuilds (and cross-fades) the grid.
+    private var modeKey: String { "\(model.arrangement.rawValue).\(model.layoutStyle.rawValue)" }
+
+    private func topLevel(_ m: LaunchpadGridMetrics) -> some View {
+        Group {
+            if model.isScrollLayout {
+                scrollGrid(m)
+            } else {
+                pager(m)
+            }
+        }
+        .id(modeKey)
+        .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: style.motion.scale(0.985))),
+                                removal: .opacity))
     }
 
     // MARK: Pages
@@ -265,11 +324,10 @@ struct LaunchpadView: View {
         Group {
             // Only the visible page and its neighbours carry cells; the rest are empty frames
             // until the person gets near them.
-            if abs(index - model.page) <= 1 {
-                let base = index * model.pageSize
-                LazyVGrid(columns: gridColumns(m, count: m.columns), alignment: .leading, spacing: m.rowGap) {
-                    ForEach(Array(model.cells(onPage: index).enumerated()), id: \.element.id) { offset, cell in
-                        cellView(cell, index: base + offset, m: m, context: .page)
+            if abs(index - model.page) <= 1, let rows = model.plan.pages[safe: index] {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        planRow(row, m: m, pinned: false)
                     }
                 }
             } else {
@@ -280,6 +338,126 @@ struct LaunchpadView: View {
         .contentShape(Rectangle())
         .onDrop(of: LaunchpadDragPayload.types, delegate: LaunchpadPageDropDelegate(model: model, page: index))
         .contextMenu { optionsMenu }
+    }
+
+    /// One row of the plan: a section header, or a row of cells (`m.columns` wide at most).
+    @ViewBuilder
+    private func planRow(_ row: LaunchpadPlan.Row, m: LaunchpadGridMetrics, pinned: Bool) -> some View {
+        switch row.kind {
+        case .header(let continued):
+            if let section = model.sections[safe: row.section] {
+                sectionHeader(section, continued: continued, pinned: pinned)
+                    .frame(width: m.pageWidth)
+                    .padding(.bottom, LaunchpadGridMetrics.sectionHeaderGap)
+            }
+        case .cells(let start, let count):
+            let end = min(start + count, model.displayCells.count)
+            HStack(alignment: .top, spacing: m.columnGap) {
+                if start < end {
+                    ForEach(Array(zip(start..<end, model.displayCells[start..<end])), id: \.1.id) { index, cell in
+                        cellView(cell, index: index, m: m, context: .page)
+                    }
+                }
+            }
+            .frame(width: m.pageWidth, height: m.cellHeight, alignment: .topLeading)
+            .padding(.bottom, m.rowGap)
+        }
+    }
+
+    private func sectionHeader(_ section: LaunchpadSection, continued: Bool, pinned: Bool) -> some View {
+        let groupID = section.groupID
+        let renaming = !continued && groupID != nil && model.renamingGroupID == groupID
+        return LaunchpadSectionHeader(
+            title: section.title,
+            count: section.cells.count,
+            continued: continued,
+            highlighted: model.isDragging && model.dropSectionID == section.id,
+            showsDropHint: section.cells.isEmpty && groupID != nil,
+            pinned: pinned,
+            renameDraft: renaming ? $model.renameDraft : nil,
+            renameFocus: $renameFocused,
+            onCommitRename: { model.commitRename() })
+        .modifier(LaunchpadSectionDrop(model: model, sectionID: section.id, enabled: section.acceptsAppDrop))
+        .contextMenu { sectionMenu(section) }
+    }
+
+    @ViewBuilder
+    private func sectionMenu(_ section: LaunchpadSection) -> some View {
+        if let groupID = section.groupID {
+            Button("Rename…") { model.beginRename(groupID: groupID) }
+            Button("Move Up") { model.moveGroup(groupID, by: -1) }
+                .disabled(model.groups.first?.id == groupID)
+            Button("Move Down") { model.moveGroup(groupID, by: 1) }
+                .disabled(model.groups.last?.id == groupID)
+            Divider()
+            Button("Delete Group", role: .destructive) { model.deleteGroup(groupID) }
+            Divider()
+        }
+        if model.arrangement == .groups {
+            Button("New Group…") { model.createGroup(rename: true) }
+            Divider()
+        }
+        optionsMenu
+    }
+
+    // MARK: Scroll layout
+
+    /// One continuous vertical list: pinned section headers, the section index on the trailing
+    /// edge (sectioned arrangements), the keyboard highlight kept in view.
+    private func scrollGrid(_ m: LaunchpadGridMetrics) -> some View {
+        let showsIndex = model.arrangement.isSectioned && model.indexEntries.count > 1
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: !showsIndex) {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    ForEach(Array(model.sections.enumerated()), id: \.element.id) { index, section in
+                        Section {
+                            ForEach(model.plan.sectionRows[safe: index] ?? []) { row in
+                                planRow(row, m: m, pinned: false)
+                            }
+                        } header: {
+                            if section.showsHeader {
+                                sectionHeader(section, continued: false, pinned: true)
+                                    // Its backing reaches a little past the columns; the
+                                    // reported width stays the grid's.
+                                    .frame(width: m.pageWidth + 20)
+                                    .padding(.horizontal, -10)
+                                    .padding(.bottom, LaunchpadGridMetrics.sectionHeaderGap)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, m.sideInset)
+                .padding(.vertical, 4)
+            }
+            .frame(width: m.cardWidth, height: m.pageHeight)
+            .modifier(LaunchpadScrollOffsetReader(model: model))
+            .overlay(alignment: .trailing) {
+                if showsIndex {
+                    LaunchpadScrubber(entries: model.indexEntries,
+                                      letters: model.arrangement == .alphabetical,
+                                      current: model.showsSelection ? model.plan.section(ofCell: model.selection) : nil,
+                                      onJump: { model.jump(toSection: $0) })
+                        .frame(width: m.sideInset + 140, height: m.pageHeight)
+                        .padding(.trailing, 6)
+                }
+            }
+            .onDrop(of: LaunchpadDragPayload.types, delegate: LaunchpadPageDropDelegate(model: model, page: 0))
+            .contextMenu { optionsMenu }
+            .onChange(of: model.scrollTarget) { _, target in
+                guard let target else { return }
+                scroll(proxy, to: target)
+            }
+            .onAppear {
+                guard let target = model.scrollTarget else { return }
+                DispatchQueue.main.async { proxy.scrollTo(target.id, anchor: target.top ? .top : nil) }
+            }
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to target: LaunchpadScrollTarget) {
+        withAnimation(style.motion.spring(response: 0.3) ?? style.motion.ease(0.1)) {
+            proxy.scrollTo(target.id, anchor: target.top ? .top : nil)
+        }
     }
 
     /// Page arrows, and while dragging the hold-to-turn edges. They live in the card's side
@@ -428,7 +606,8 @@ struct LaunchpadView: View {
                                  dropMode: dropMode)
             .contentShape(Rectangle())
             .onTapGesture { activate(cell) }
-            .modifier(LaunchpadCellDragDrop(model: model, cell: cell, enabled: context != .search,
+            .modifier(LaunchpadCellDragDrop(model: model, cell: cell,
+                                            enabled: context != .search && (context == .folder || model.allowsDrag),
                                             preview: LaunchpadDragPreview(cell: cell, icon: icon,
                                                                           childIcons: childIcons,
                                                                           size: m.iconSize)))
@@ -462,9 +641,12 @@ struct LaunchpadView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([app.url])
             }
             Divider()
+            if model.arrangement != .manual {
+                groupMenu(app)
+            }
             if context == .folder, let folderID = model.openFolderID {
                 Button("Remove from Folder") { model.removeFromFolder(app.bundleID, folderID: folderID) }
-            } else if context == .page {
+            } else if context == .page, model.arrangement == .manual {
                 Menu("Add to Folder") {
                     ForEach(model.folderChoices, id: \.id) { choice in
                         Button(choice.name) { model.add(app.bundleID, toFolder: choice.id) }
@@ -472,7 +654,7 @@ struct LaunchpadView: View {
                     if !model.folderChoices.isEmpty { Divider() }
                     Button("New Folder") { model.makeFolder(with: app.bundleID) }
                 }
-            } else if let owner = model.folderID(containing: app.bundleID) {
+            } else if context == .search, let owner = model.folderID(containing: app.bundleID) {
                 Button("Remove from Folder") { model.removeFromFolder(app.bundleID, folderID: owner) }
             }
             Button("Hide") { model.hide(app.bundleID) }
@@ -480,6 +662,27 @@ struct LaunchpadView: View {
             Button("Open") { model.openFolder(id: folderID) }
             Button("Rename…") { model.beginRename(folderID: folderID) }
             Button("Ungroup") { model.dissolveFolder(id: folderID) }
+        }
+    }
+
+    /// "Move to Group ▸": the groups (a check on the app's own), out of its group, a new one.
+    @ViewBuilder
+    private func groupMenu(_ app: LaunchpadApp) -> some View {
+        let current = model.groupID(of: app.bundleID)
+        Menu("Move to Group") {
+            ForEach(model.groups) { group in
+                Toggle(group.name, isOn: Binding(
+                    get: { current == group.id },
+                    set: { _ in model.assign(app.bundleID, toGroup: group.id) }))
+            }
+            if !model.groups.isEmpty { Divider() }
+            if current != nil {
+                Button("Remove from Group") { model.assign(app.bundleID, toGroup: nil) }
+            }
+            Button("New Group…") {
+                if model.arrangement != .groups { model.setArrangement(.groups) }
+                model.createGroup(with: app.bundleID, rename: true)
+            }
         }
     }
 
@@ -538,13 +741,25 @@ struct LaunchpadView: View {
 
     // MARK: Footer
 
+    /// Sectioned Pages: a row of letters / section chips takes the place of the page dots.
+    private var showsJumpBar: Bool {
+        !model.isSearching && !model.isScrollLayout && model.arrangement.isSectioned && model.indexEntries.count > 1
+    }
+
     private var showsDots: Bool {
-        model.pageCount > 1 && !model.isSearching
+        model.pageCount > 1 && !model.isSearching && !model.isScrollLayout && !showsJumpBar
     }
 
     private func footer(_ m: LaunchpadGridMetrics) -> some View {
-        let dotsWidth = showsDots ? CGFloat(model.pageCount) * 24 + 18 : 0
-        let hintWidth = max(120, (m.cardWidth - m.sideInset * 2 - dotsWidth) / 2 - 12)
+        let letters = model.arrangement == .alphabetical
+        let available = m.cardWidth - m.sideInset * 2
+        let barWidth = showsJumpBar
+            // At most about half the footer, so the hint on the left stays readable; chips that
+            // do not fit scroll sideways.
+            ? min(LaunchpadJumpBar.idealWidth(for: model.indexEntries, letters: letters), max(160, (available * 0.52).rounded()))
+            : 0
+        let dotsWidth = showsDots ? CGFloat(model.pageCount) * 24 + 18 : barWidth
+        let hintWidth = max(120, (available - dotsWidth) / 2 - 12)
         return ZStack {
             HStack(spacing: 10) {
                 Text(hint)
@@ -565,6 +780,12 @@ struct LaunchpadView: View {
                 pageDots
                     .opacity(folderOpen ? 0.3 : 1)
                     .allowsHitTesting(!folderOpen)
+            } else if showsJumpBar {
+                LaunchpadJumpBar(entries: model.indexEntries, letters: letters,
+                                 highlighted: model.sectionsOnCurrentPage, width: barWidth,
+                                 onJump: { model.jump(toSection: $0) })
+                    .opacity(folderOpen ? 0.3 : 1)
+                    .allowsHitTesting(!folderOpen)
             }
         }
     }
@@ -573,6 +794,10 @@ struct LaunchpadView: View {
         if model.isSearching {
             let count = model.searchCells.count
             return String(localized: "\(count) results")
+        }
+        if model.isScrollLayout {
+            let count = model.displayCells.count
+            return count > 0 ? String(localized: "\(count) apps") : nil
         }
         if model.pageCount > 1 { return String(localized: "\(model.page + 1) of \(model.pageCount)") }
         return nil
@@ -602,6 +827,12 @@ struct LaunchpadView: View {
 
     /// Every key named here is handled by `LaunchpadSurface.handleKey`.
     private var hint: String {
+        if model.isDragging, model.arrangement == .groups, !folderOpen {
+            return String(localized: "Drop on a group or its header to move the app there")
+        }
+        if model.isDragging, model.isScrollLayout, !folderOpen {
+            return String(localized: "Hold over an app to make a folder  ·  ⌥ reorders only")
+        }
         if model.isDragging {
             if folderOpen { return String(localized: "Drop between apps to reorder  ·  Hold outside the folder to take the app out") }
             return String(localized: "Hold over an app to make a folder  ·  ⌥ reorders only  ·  Hold at a side edge to turn the page")
@@ -612,6 +843,12 @@ struct LaunchpadView: View {
         }
         if model.isSearching {
             return String(localized: "↑↓←→ select  ·  ↩ opens  ·  ⌘↩ keeps Launchpad open  ·  Esc clears")
+        }
+        if model.isScrollLayout, model.arrangement.isSectioned {
+            return String(localized: "Type to search  ·  Arrows select  ·  ↩ opens  ·  Click or drag the index to jump")
+        }
+        if model.isScrollLayout {
+            return String(localized: "Type to search  ·  Arrows select  ·  ↩ opens  ·  Scroll for more")
         }
         if model.pageCount > 1 {
             return String(localized: "Type to search  ·  Arrows select  ·  ⌘← ⌘→ or scroll to turn pages  ·  ↩ opens")
@@ -700,6 +937,41 @@ private struct LaunchpadCellDragDrop<Preview: View>: ViewModifier {
                 }
                 .onDrop(of: LaunchpadDragPayload.types,
                         delegate: LaunchpadCellDropDelegate(model: model, cell: cell))
+        } else {
+            content
+        }
+    }
+}
+
+/// Tells the model how far the Scroll layout is scrolled (macOS 15+; older systems start the
+/// keyboard highlight at the first app instead of the first visible one).
+private struct LaunchpadScrollOffsetReader: ViewModifier {
+    let model: LaunchpadModel
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { _, value in
+                model.scrollOffset = max(0, value - 4)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// A section header that takes app drops (My Groups); a plain header otherwise.
+private struct LaunchpadSectionDrop: ViewModifier {
+    let model: LaunchpadModel
+    let sectionID: String
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onDrop(of: LaunchpadDragPayload.types,
+                           delegate: LaunchpadSectionDropDelegate(model: model, sectionID: sectionID))
         } else {
             content
         }
@@ -836,6 +1108,7 @@ private struct LaunchpadIconImage: View {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)
+                .frame(width: size * 0.94, height: size * 0.94)
                 .frame(width: size, height: size)
         } else {
             RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
@@ -854,8 +1127,11 @@ struct LaunchpadFolderIcon: View {
     let style: SurfaceStyle
 
     var body: some View {
-        let mini = (size * 0.24).rounded()
-        let gap = (size * 0.05).rounded()
+        // The 3×3 grid used to reach into the rounded corners, which clipped the corner icons.
+        // A wider margin (and a slightly smaller mini icon) keeps every icon whole and gives the
+        // square the breathing room it needs at any size.
+        let mini = (size * 0.20).rounded()
+        let gap = (size * 0.06).rounded()
         let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
         ZStack {
             shape.fill(style.selectedFill)

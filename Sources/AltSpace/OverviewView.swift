@@ -20,8 +20,9 @@ struct OverviewView: View {
     /// Dock icons share one namespace per panel, so a moved window's icon glides between docks.
     @Namespace private var dockIcons
     /// Read once per open: these are system calls, not something to repeat on every render.
-    @State private var needsAccessibility = !AXIsProcessTrusted()
-    @State private var needsScreen = !CGPreflightScreenCaptureAccess()
+    /// Sample renders (`SpacesModel.sampleMode`) never show the permission banner.
+    @State private var needsAccessibility = !SpacesModel.sampleMode && !AXIsProcessTrusted()
+    @State private var needsScreen = !SpacesModel.sampleMode && !CGPreflightScreenCaptureAccess()
     /// Theme tokens for this panel's screen (`Panels` scopes the root to `.overview` + screen).
     @SurfaceTokens(.overview) private var style
 
@@ -356,11 +357,12 @@ struct OverviewView: View {
 
                 Spacer(minLength: 16)
 
-                hint(keys: "1…0", text: "jump")
-                hint(keys: "←↑↓→", text: "select")
-                hint(keys: "↵", text: "open")
-                hint(keys: "drag", text: "move window")
-                hint(keys: "esc", text: model.filter.isEmpty ? "close" : "clear")
+                // Fewer hints on a narrow screen instead of every label cut to "…".
+                ViewThatFits(in: .horizontal) {
+                    hints(compact: false).fixedSize()
+                    hints(compact: true).fixedSize()
+                    hint(keys: "esc", text: model.filter.isEmpty ? "close" : "clear").fixedSize()
+                }
             }
             .legible(style)
             .padding(.horizontal, style.inset)
@@ -371,6 +373,16 @@ struct OverviewView: View {
         .labelPlate(style, in: Rectangle())
         .overlay(alignment: .top) {
             OverviewFeedbackChip().offset(y: -46)
+        }
+    }
+
+    private func hints(compact: Bool) -> some View {
+        HStack(spacing: 14) {
+            if !compact { hint(keys: "1…0", text: "jump") }
+            hint(keys: "←↑↓→", text: "select")
+            hint(keys: "↵", text: "open")
+            if !compact { hint(keys: "drag", text: "move window") }
+            hint(keys: "esc", text: model.filter.isEmpty ? "close" : "clear")
         }
     }
 

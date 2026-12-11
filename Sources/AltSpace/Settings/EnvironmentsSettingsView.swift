@@ -29,7 +29,7 @@ struct EnvironmentsSettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         EnvironmentMonitorDiagram(displays: manager.currentDisplays, highlighted: [])
                             .frame(height: 86)
-                        SettingsRow(manager.currentDisplays.map { "\($0.name) — \($0.resolutionLabel)" }.joined(separator: " · "),
+                        SettingsRow(manager.currentDisplays.map { "\($0.displayName) — \($0.resolutionLabel)" }.joined(separator: " · "),
                                     detail: nil) {
                             SoftButton(title: "Re-check") { manager.evaluateDisplays(reason: "settings") }
                                 .help("Look at the monitors again and apply the matching environment")
@@ -553,14 +553,14 @@ struct EnvironmentMonitorDiagram: View {
                                  with: .color(SettingsPalette.tertiary))
                 }
                 if rect.width > 50 {
-                    context.draw(Text(display.name).font(.system(size: 9)).foregroundStyle(SettingsPalette.secondaryText),
+                    context.draw(Text(display.displayName).font(.system(size: 9)).foregroundStyle(SettingsPalette.secondaryText),
                                  in: rect.insetBy(dx: 4, dy: 7))
                 }
             }
         }
         .accessibilityElement()
         .accessibilityLabel(displays.isEmpty ? String(localized: "No monitors")
-                            : displays.map { $0.isMain ? String(localized: "\($0.name), \($0.resolutionLabel), main") : "\($0.name), \($0.resolutionLabel)" }.joined(separator: "; "))
+                            : displays.map { $0.isMain ? String(localized: "\($0.displayName), \($0.resolutionLabel), main") : "\($0.displayName), \($0.resolutionLabel)" }.joined(separator: "; "))
     }
 
     static func union(_ displays: [DisplayDescriptor]) -> CGRect? {
@@ -596,6 +596,97 @@ private struct SpaceLayoutDiagram: View {
         }
         .accessibilityElement()
         .accessibilityLabel(windows.isEmpty ? String(localized: "No windows") : windows.map(\.appName).joined(separator: ", "))
+    }
+}
+
+// MARK: - Icon picker
+
+/// The environment's icon: a button showing the current symbol that opens a grid of the choices,
+/// each with its name (never the SF Symbol id).
+private struct EnvironmentIconPicker: View {
+    @Binding var icon: String
+    @State private var isPresented = false
+
+    var body: some View {
+        Button { isPresented.toggle() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 15))
+                    .frame(width: 22, height: 22)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(SettingsPalette.secondaryText)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .help(String(localized: "Icon: \(EnvironmentSetup.iconTitle(icon))"))
+        .accessibilityLabel(Text("Icon"))
+        .accessibilityValue(Text(EnvironmentSetup.iconTitle(icon)))
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            EnvironmentIconGrid(selected: icon) { symbol in
+                icon = symbol
+                isPresented = false
+            }
+        }
+    }
+}
+
+/// The popover's grid: every choice with its localized name, the current one highlighted.
+private struct EnvironmentIconGrid: View {
+    let selected: String
+    let pick: (String) -> Void
+
+    private let columns = Array(repeating: GridItem(.fixed(76), spacing: 6), count: 4)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Choose an Icon")
+                .font(Design.Typeface.emphasis)
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(EnvironmentSetup.iconChoices, id: \.self) { symbol in
+                    IconChoice(symbol: symbol, isSelected: symbol == selected) { pick(symbol) }
+                }
+            }
+        }
+        .padding(14)
+    }
+
+    private struct IconChoice: View {
+        let symbol: String
+        let isSelected: Bool
+        let action: () -> Void
+        @State private var hovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            Button(action: action) {
+                VStack(spacing: 5) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 18))
+                        .frame(height: 24)
+                        .foregroundStyle(isSelected ? Color.accentColor : SettingsPalette.primaryText)
+                    Text(EnvironmentSetup.iconTitle(symbol))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.accentColor : SettingsPalette.secondaryText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(width: 76, height: 62)
+                .background(shape.fill(isSelected ? Color.accentColor.opacity(0.14)
+                                                  : (hovered ? SettingsPalette.cardFill : .clear)))
+                .overlay(shape.strokeBorder(isSelected ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
+                .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered = $0 }
+            .accessibilityLabel(Text(EnvironmentSetup.iconTitle(symbol)))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
     }
 }
 
@@ -650,20 +741,7 @@ private struct EnvironmentDetailView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Menu {
-                ForEach(EnvironmentSetup.iconChoices, id: \.self) { symbol in
-                    Button {
-                        environment.icon = symbol
-                    } label: {
-                        Label(symbol, systemImage: symbol)
-                    }
-                }
-            } label: {
-                Image(systemName: environment.icon)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .accessibilityLabel("Icon")
+            EnvironmentIconPicker(icon: $environment.icon)
 
             TextField("Name", text: $environment.name)
                 .textFieldStyle(.roundedBorder)
@@ -778,7 +856,7 @@ private struct EnvironmentDetailView: View {
                     }
                     .padding(.top, 6)
                 } label: {
-                    Text(verbatim: "\(display.descriptor.name) — \(String(localized: "\(display.spaces.count) Spaces")), \(String(localized: "\(display.windowCount) windows"))")
+                    Text(verbatim: "\(display.descriptor.displayName) — \(String(localized: "\(display.spaces.count) Spaces")), \(String(localized: "\(display.windowCount) windows"))")
                         .font(Design.Typeface.emphasis)
                 }
             }
@@ -1024,7 +1102,7 @@ private struct RulesEditor: View {
             Text(rule.wrappedValue.appName).font(Design.Typeface.body).lineLimit(1)
         }
         Picker("Monitor", selection: rule.displayUUID) {
-            ForEach(displays) { Text($0.descriptor.name).tag($0.descriptor.uuid) }
+            ForEach(displays) { Text($0.descriptor.displayName).tag($0.descriptor.uuid) }
         }
         .labelsHidden()
         .controlSize(.small)
@@ -1069,7 +1147,7 @@ private struct CaptureSheet: View {
                             EnvironmentMonitorDiagram(displays: allDisplays, highlighted: includedDisplays)
                                 .frame(height: 70)
                             ForEach(allDisplays) { display in
-                                Toggle(isOn: displayBinding(display.uuid)) { Text(verbatim: "\(display.name) — \(display.resolutionLabel)") }
+                                Toggle(isOn: displayBinding(display.uuid)) { Text(verbatim: "\(display.displayName) — \(display.resolutionLabel)") }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1101,7 +1179,7 @@ private struct CaptureSheet: View {
                         SettingsGroup("Preview") { SettingsCard {
                             VStack(alignment: .leading, spacing: 4) {
                                 ForEach(preview.displays) { display in
-                                    Text(verbatim: "\(display.descriptor.name): \(String(localized: "\(display.spaces.count) Spaces")), \(String(localized: "\(display.windowCount) windows"))")
+                                    Text(verbatim: "\(display.descriptor.displayName): \(String(localized: "\(display.spaces.count) Spaces")), \(String(localized: "\(display.windowCount) windows"))")
                                         .font(Design.Typeface.body)
                                     ForEach(display.spaces.filter { !$0.windows.isEmpty }) { space in
                                         HStack(alignment: .top, spacing: 8) {

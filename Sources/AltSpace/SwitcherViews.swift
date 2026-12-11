@@ -6,9 +6,17 @@ import AppKit
 enum SwitcherIcons {
     private static var cache: [pid_t: NSImage] = [:]
 
+    /// Offscreen renders (`--render-screenshots`): icons for sample pids that belong to no process.
+    static var samples: [pid_t: NSImage] = [:]
+
+    /// The app's icon, uncached; nil when no such process (or sample) exists.
+    static func runningIcon(_ pid: pid_t) -> NSImage? {
+        samples[pid] ?? NSRunningApplication(processIdentifier: pid)?.icon
+    }
+
     static func icon(for pid: pid_t) -> NSImage {
         if let cached = cache[pid] { return cached }
-        let icon = NSRunningApplication(processIdentifier: pid)?.icon
+        let icon = runningIcon(pid)
             ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
             ?? NSImage()
         cache[pid] = icon
@@ -156,9 +164,12 @@ private struct SwitcherFooter: View {
     private var appsRow: Bool { trigger == .apps && !expanded }
 
     var body: some View {
+        // The last child is what ViewThatFits shows when nothing fits: it shrinks instead of
+        // overflowing the panel.
         ViewThatFits(in: .horizontal) {
-            hints(full: true)
-            hints(full: false)
+            hints(full: true).fixedSize()
+            hints(full: false).fixedSize()
+            hints(full: false).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity)
     }
@@ -183,7 +194,7 @@ private struct SwitcherFooter: View {
             }
             Hint(keys: "esc", text: hasQuery ? "clear search" : "close panel")
         }
-        .fixedSize()
+        .lineLimit(1)
     }
 }
 

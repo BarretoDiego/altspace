@@ -6,10 +6,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-./build.sh release
-
 IDENTITY="AltSpace Dev"
 APP=/Applications/AltSpace.app
+
+# build.sh signs inside-out (Sparkle's helpers, the framework, then the app). The stable identity
+# gets no hardened runtime: library validation would refuse Sparkle under a self-signed signature.
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY"; then
+    SIGNED_WITH="$IDENTITY"
+    SIGN_IDENTITY="$IDENTITY" ./build.sh release
+else
+    SIGNED_WITH="ad-hoc (grants reset on every build — see docs/PERMISSIONS.md)"
+    SIGN_IDENTITY=- ./build.sh release
+fi
 
 # Quit the running copy the normal way, so it gives Mission Control, the hot corners and ⌃↑/⌃↓
 # back before its binary is replaced. Never pkill -f "MacOS/AltSpace": that also matches the
@@ -38,16 +46,10 @@ if [ -n "$(app_pids)" ]; then
     fi
 fi
 rm -rf "$APP"
-cp -R build/AltSpace.app "$APP"
-
-if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY"; then
-    codesign --force --options runtime --sign "$IDENTITY" "$APP" >/dev/null 2>&1 || \
-    codesign --force --sign "$IDENTITY" "$APP" >/dev/null 2>&1 || true
-    echo "signed with: $IDENTITY"
-else
-    codesign --force --sign - "$APP" >/dev/null 2>&1 || true
-    echo "signed ad-hoc (grants reset on every build — see docs/PERMISSIONS.md)"
-fi
+# ditto keeps Sparkle.framework's symlinks, so the signature stays valid.
+ditto build/AltSpace.app "$APP"
+codesign --verify --strict --deep "$APP"
+echo "signed with: $SIGNED_WITH"
 
 codesign -d -r- "$APP" 2>&1 | sed -n 's/^# designated => /requirement: /p'
 open "$APP"

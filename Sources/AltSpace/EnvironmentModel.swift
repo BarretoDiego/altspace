@@ -39,13 +39,17 @@ struct DisplayDescriptor: Codable, Equatable, Hashable, Identifiable {
     var approximate = false
 
     var id: String { uuid }
+    /// The name as people read it ("LG Full HD", not "LG FULL HD"); `name` stays as macOS gave it.
+    var displayName: String { Design.cleanDisplayName(name) }
     var pointSize: CGSize { frame.size }
     var hasHardwareIdentity: Bool { vendor != 0 || model != 0 }
 
     /// "3440×1440 pt · 2x" style one-liner for the UI.
     var resolutionLabel: String {
         let points = "\(Int(frame.width))×\(Int(frame.height))"
-        let pixels = pixelWidth > 0 ? " (\(pixelWidth)×\(pixelHeight) px)" : ""
+        // Pixels only when they say something the points do not (a Retina or scaled mode).
+        let samePixels = pixelWidth == Int(frame.width) && pixelHeight == Int(frame.height)
+        let pixels = pixelWidth > 0 && !samePixels ? " (\(pixelWidth)×\(pixelHeight) px)" : ""
         let rotated = rotation != 0 ? " · \(Int(rotation))°" : ""
         return points + pixels + rotated
     }
@@ -470,6 +474,26 @@ struct EnvironmentSetup: Codable, Equatable, Hashable, Identifiable {
         "display.2", "house", "building.2", "briefcase", "laptopcomputer", "desktopcomputer",
         "cup.and.saucer", "airplane", "graduationcap", "music.note", "gamecontroller", "sparkles",
     ]
+
+    /// The name a person reads for one of `iconChoices` (tooltips, VoiceOver, the icon picker).
+    /// A symbol from a newer build or a hand-edited file gets a neutral name, never its raw id.
+    static func iconTitle(_ symbol: String) -> String {
+        switch symbol {
+        case "display.2": return String(localized: "Monitors")
+        case "house": return String(localized: "Home")
+        case "building.2": return String(localized: "Office")
+        case "briefcase": return String(localized: "Work")
+        case "laptopcomputer": return String(localized: "Laptop")
+        case "desktopcomputer": return String(localized: "Desktop computer")
+        case "cup.and.saucer": return String(localized: "Café")
+        case "airplane": return String(localized: "Travel")
+        case "graduationcap": return String(localized: "School")
+        case "music.note": return String(localized: "Music")
+        case "gamecontroller": return String(localized: "Games")
+        case "sparkles": return String(localized: "Special")
+        default: return String(localized: "Custom icon")
+        }
+    }
 }
 
 // MARK: - Tolerant decoding

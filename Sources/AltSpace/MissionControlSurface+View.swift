@@ -644,17 +644,21 @@ struct MissionControlView: View {
             Text(summary)
                 .font(style.type.caption)
                 .foregroundStyle(style.secondaryText)
-                .lineLimit(1)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
+    /// Wraps to a second line rather than cutting a Space name or a message short (Portuguese
+    /// runs a third longer); the footer is tall enough for two caption lines.
     private func statusLine(icon: String, text: String, tint: Color) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.system(size: style.type.size(11), weight: .semibold))
             Text(text)
                 .font(style.type.caption)
-                .lineLimit(1)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(tint)
         .accessibilityElement(children: .combine)
@@ -688,12 +692,14 @@ struct MissionControlView: View {
         let hints: [(String, String)] = state.focus == .desk && isKeyDisplay
             ? [("←→↑↓", "window"), ("↵", "focus"), ("tab", "Spaces"), ("esc", "close")]
             : [("←/→", "Space"), ("↓", "windows"), ("↵", "open"), ("⌘N", "new"), ("⌘⌫", "remove"), ("esc", "close")]
+        // No `.fixedSize` around it: a fixed ViewThatFits is proposed no width, so it always took
+        // the full row and squeezed the status line beside it to "…". It shares the footer with
+        // the status line and drops hints when its share is too narrow.
         ViewThatFits(in: .horizontal) {
             hintRow(hints)
             hintRow(Array(hints.suffix(3)))
             hintRow(Array(hints.suffix(1)))
         }
-        .fixedSize(horizontal: true, vertical: false)
         .accessibilityHidden(true)
     }
 
@@ -708,6 +714,7 @@ struct MissionControlView: View {
                 }
             }
         }
+        .fixedSize()
     }
 
     private var summary: String {

@@ -12,6 +12,9 @@ struct LaunchpadApp: Identifiable, Equatable {
     let url: URL
     /// `LSUIElement` / `LSBackgroundOnly`: a menu-bar helper or a background service.
     let isAgent: Bool
+    /// Raw `LSApplicationCategoryType` ("public.app-category.games"), read during the scan so the
+    /// Category arrangement never opens a bundle on the main thread.
+    var category: String? = nil
 
     var id: String { bundleID }
 }
@@ -75,7 +78,9 @@ enum LaunchpadCatalog {
         let file = url.deletingPathExtension().lastPathComponent
         let name = [display, bundleName].compactMap { $0 }.first { !$0.isEmpty } ?? file
         let agent = isTrue(info["LSUIElement"]) || isTrue(info["LSBackgroundOnly"])
-        return LaunchpadApp(bundleID: identifier, name: name, url: url, isAgent: agent)
+        let category = (bundle.infoDictionary?["LSApplicationCategoryType"] as? String)
+            ?? (info["LSApplicationCategoryType"] as? String)
+        return LaunchpadApp(bundleID: identifier, name: name, url: url, isAgent: agent, category: category)
     }
 
     /// `LSUIElement` is a bool in a modern plist and "1"/"YES" in older ones.
@@ -239,15 +244,18 @@ struct LaunchpadLayout: Codable {
     var version: Int
     var items: [LaunchpadItem]
     var hidden: [String]
+    /// "My Groups": named groups of bundle ids, independent of the Manual folders.
+    var groups: [LaunchpadGroup]
 
     static let empty = LaunchpadLayout(version: 1, items: [], hidden: [])
 
-    private enum CodingKeys: String, CodingKey { case version, items, hidden }
+    private enum CodingKeys: String, CodingKey { case version, items, hidden, groups }
 
-    init(version: Int, items: [LaunchpadItem], hidden: [String]) {
+    init(version: Int, items: [LaunchpadItem], hidden: [String], groups: [LaunchpadGroup] = []) {
         self.version = version
         self.items = items
         self.hidden = hidden
+        self.groups = groups
     }
 
     /// Item by item: one unreadable entry is skipped instead of discarding the whole layout.
@@ -255,6 +263,8 @@ struct LaunchpadLayout: Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         version = (try? container.decodeIfPresent(Int.self, forKey: .version)) ?? 1
         hidden = (try? container.decodeIfPresent([String].self, forKey: .hidden)) ?? []
+        // Layouts saved before groups existed simply have none.
+        groups = LaunchpadGroups.normalized((try? container.decodeIfPresent([LaunchpadGroup].self, forKey: .groups)) ?? [])
         var list: [LaunchpadItem] = []
         if var array = try? container.nestedUnkeyedContainer(forKey: .items) {
             while !array.isAtEnd {

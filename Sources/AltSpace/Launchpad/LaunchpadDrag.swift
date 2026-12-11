@@ -65,3 +65,16 @@ struct LaunchpadOutsideDropDelegate: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool { model.performDropOutside() }
 }
+
+/// A section header in My Groups: release to move the app into that group (or out of every
+/// group, on "Ungrouped").
+struct LaunchpadSectionDropDelegate: DropDelegate {
+    let model: LaunchpadModel
+    let sectionID: String
+
+    func validateDrop(info: DropInfo) -> Bool { model.isDragging }
+    func dropEntered(info: DropInfo) { model.dragEntered(section: sectionID) }
+    func dropExited(info: DropInfo) { model.dragExited(section: sectionID) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { model.performDrop(onSection: sectionID) }
+}
