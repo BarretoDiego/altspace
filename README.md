@@ -145,6 +145,20 @@ Details are in [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
 ## Install
 
+### Download
+
+[**AltSpace-0.1.0.dmg**](https://github.com/BarretoDiego/altspace/releases/latest) from the latest
+release, or the always-current
+[altspace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg).
+Open it, drag AltSpace to Applications and launch it. The build is signed and updates itself: new
+versions arrive through Settings › About › Updates, or from the same page.
+
+You still grant Accessibility and Screen Recording on first launch — macOS asks every app that
+moves windows between Spaces. [PERMISSIONS.md](docs/PERMISSIONS.md) explains what each one is used
+for.
+
+### From source
+
 ```sh
 git clone https://github.com/BarretoDiego/altspace.git
 cd altspace

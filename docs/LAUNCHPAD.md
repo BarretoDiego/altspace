@@ -57,7 +57,33 @@ more columns. Cells are wide enough for "System Settings" on one line at the cur
 Open folders get as many columns as they need, up to 7.
 
 Pages count only visible top-level cells, so hidden apps and apps inside folders never leave a
-hole. A reopen keeps the last page but never the last folder, search, rename, drag or highlight.
+hole. Opening the Launchpad always starts on the first page, and never inherits the last folder,
+search, rename, drag or highlight.
+
+## Arranging
+
+Settings › Launchpad › **Arrange by** changes how the top level is organised, in either layout:
+
+| Arrange by | What you get |
+|---|---|
+| **Manual** | Your order and your folders, exactly as you dragged them |
+| **Name (A–Z)** | One section per letter, with `#` for names that start with a digit or a symbol |
+| **Category** | One section per App Store category, read from the app's `LSApplicationCategoryType`; apps without one go to **Other** |
+| **My Groups** | One section per group you created (Settings › Launchpad › My groups); apps in no group go to **Ungrouped** |
+
+Sections draw a header with the name and the number of apps in it. Folders are a Manual-only idea:
+in the other modes the apps inside them are listed one by one under their own section, and the
+folders come back untouched when you switch back to Manual.
+
+**Layout** picks how the sections are shown:
+
+- **Pages** keeps the classic sideways pager and adds a jump bar in the footer, with a letter or a
+  chip per section and the sections on the current page highlighted.
+- **Scroll** is one continuous vertical list with pinned headers and an index on the trailing edge:
+  letters for A–Z, one tick per section for Category and My Groups (hover or drag along it to read
+  the names and jump).
+
+Keyboard, drag, search and the context menus work the same in every mode.
 
 ## Catalog
 

@@ -148,6 +148,19 @@ rede. Detalhes em [docs/PERMISSIONS.md](docs/PERMISSIONS.md) (em inglês).
 
 ## Instalar
 
+### Baixar
+
+O [**AltSpace-0.1.0.dmg**](https://github.com/BarretoDiego/altspace/releases/latest) mais recente,
+ou o [altspace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg)
+sempre atualizado. Abra, arraste o AltSpace para Aplicativos e abra. A build é assinada e se
+atualiza sozinha em Ajustes › Sobre › Atualizações.
+
+As permissões de Acessibilidade e Gravação de Tela continuam sendo pedidas na primeira execução —
+o macOS pede para todo app que move janelas entre Espaços.
+[PERMISSIONS.md](docs/PERMISSIONS.md) explica para que serve cada uma.
+
+### A partir do código
+
 ```sh
 git clone https://github.com/BarretoDiego/altspace.git
 cd altspace
