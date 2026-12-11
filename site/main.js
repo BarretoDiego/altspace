@@ -90,6 +90,7 @@
     "install.lede": "Três caminhos, o mesmo app assinado: Homebrew, um comando de Terminal ou a imagem de disco.",
     "install.brew.t": "Homebrew",
     "install.brew.d": "Adicione o tap, confie nele uma vez e instale. Depois disso, brew upgrade mantém atualizado.",
+    "install.brew.note": "Já instalou pelo DMG? Acrescente --adopt na última linha.",
     "install.dmg.t": "Imagem de disco",
     "install.dmg.d": "O DMG, para instalar à mão: abra e arraste o AltSpace para Aplicativos.",
     "install.dmg.button": "Baixar o DMG",

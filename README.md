@@ -158,7 +158,9 @@ brew install --cask altspace
 ```
 
 Current Homebrew asks you to `trust` taps outside `homebrew/cask`; on an older version that line
-does not exist and the `install` works on its own. `brew upgrade` keeps it current.
+does not exist and the `install` works on its own. `brew upgrade` keeps it current. If you already
+have a copy in Applications from the DMG, `brew install --cask --adopt altspace` takes it over
+instead of complaining.
 
 ### Terminal, no prompt
 

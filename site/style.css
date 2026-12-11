@@ -315,3 +315,6 @@ picture { display: block; width: 100%; }
 }
 .download.small:hover { background: #3f6ccb; box-shadow: 0 10px 24px rgba(74, 123, 219, 0.35); }
 .first-run { margin-top: 8px; }
+.option-note { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+.option-note code { font: 500 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5px;
+  border-radius: 5px; background: var(--shot-bg); }

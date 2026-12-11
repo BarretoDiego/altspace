@@ -161,7 +161,9 @@ brew install --cask altspace
 ```
 
 O Homebrew atual pede `trust` para taps fora do `homebrew/cask`; em versões antigas essa linha não
-existe e o `install` funciona sozinho. `brew upgrade` mantém atualizado.
+existe e o `install` funciona sozinho. `brew upgrade` mantém atualizado. Se você já tem uma cópia
+em Aplicativos vinda do DMG, `brew install --cask --adopt altspace` assume a instalação em vez de
+reclamar.
 
 ### Terminal, sem aviso nenhum
 
