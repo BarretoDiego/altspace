@@ -318,3 +318,15 @@ picture { display: block; width: 100%; }
 .option-note { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
 .option-note code { font: 500 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5px;
   border-radius: 5px; background: var(--shot-bg); }
+
+/* A long command must scroll inside its card, never widen the page on a phone. */
+.term-row { min-width: 0; }
+.term-row pre { min-width: 0; max-width: 100%; overflow-x: auto; }
+.term-row code { white-space: pre; }
+
+/* Grid and flex items default to their content's minimum width, which a long command line would
+   otherwise hand to the whole page. Let every wrapper shrink; the phone wraps the command. */
+.two > *, .install-options, .option, .term-row { min-width: 0; }
+@media (max-width: 820px) {
+  .term-row code { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
