@@ -91,6 +91,15 @@ Keep `cert.p12` and `key.pem` out of the repository (`.gitignore` already covers
 4. Confirm the app name and URLs in `site/index.html`, `resources/AppIcon.icns` and
    `Package.swift` match the repository you publish from.
 
+## After a release
+
+The Homebrew cask in <https://github.com/BarretoDiego/homebrew-tap> follows the latest release on its
+own: a daily workflow reads the release, takes the SHA-256 of the DMG, checks its signature and
+commits `version`/`sha256`. To make it pick a release up immediately, run its *Update cask* workflow
+(`gh workflow run update-cask.yml -R BarretoDiego/homebrew-tap`). If the tap ever lags, `brew
+upgrade --cask altspace` keeps working from the previous version; it never points at a checksum it
+does not know.
+
 ## Checking a release before publishing it
 
 ```sh

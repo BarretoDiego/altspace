@@ -11,6 +11,11 @@ folder is assembled by `.github/workflows/pages.yml`.
 | `site/style.css` | All styling, including the dark/light system palette |
 | `site/main.js` | English/Portuguese toggle, release data from `releases.json`, copy button, screenshot fallback |
 | `site/install.sh` | Installer used by the Terminal one-liner on the page |
+
+The install section offers three paths to the same signed app: the Homebrew cask from
+[`BarretoDiego/homebrew-tap`](https://github.com/BarretoDiego/homebrew-tap), the `curl` installer
+above, and the DMG. The cask is refreshed by the tap's own workflow, daily and on demand, so a
+release does not need a second manual step.
 | `site/robots.txt`, `site/sitemap.xml`, `site/manifest.webmanifest` | Search engines and the home-screen icon |
 
 ## Artwork

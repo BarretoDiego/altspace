@@ -283,32 +283,46 @@
       <div class="wrap two">
         <div>
           <h2 id="install-title" data-i18n="install.title">Install in a minute</h2>
-          <ol class="steps">
-            <li>
-              <h3 data-i18n="install.1.t">Open the disk image</h3>
-              <p data-i18n="install.1.d">Download AltSpace.dmg and double-click it. In a hurry? The Terminal one-liner below installs without the Gatekeeper prompt.</p>
-            </li>
-            <li>
-              <h3 data-i18n="install.2.t">Drag AltSpace to Applications</h3>
-              <p data-i18n="install.2.d">Then eject the disk image.</p>
-            </li>
+          <p class="lede" data-i18n="install.lede">Three ways in, the same signed app: Homebrew, one Terminal command, or the disk image.</p>
+
+          <div class="install-options">
+            <article class="option">
+              <h3 data-i18n="install.brew.t">Homebrew</h3>
+              <p data-i18n="install.brew.d">Tap it, trust it once, install. After that, brew upgrade keeps it current.</p>
+              <div class="term-row">
+                <pre><code id="brew-command">brew tap barretodiego/tap
+brew trust barretodiego/tap
+brew install --cask altspace</code></pre>
+                <button type="button" class="copy" data-copy="#brew-command" data-i18n="install.copy" aria-live="polite">Copy</button>
+              </div>
+            </article>
+
+            <article class="option">
+              <h3 data-i18n="install.term.t">Terminal, no prompt</h3>
+              <p data-i18n="install.term.d">Downloads the latest release the way the browser does not (so macOS never marks it as coming from the internet), checks its signature and copies it to Applications.</p>
+              <div class="term-row">
+                <pre><code id="install-command">curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash</code></pre>
+                <button type="button" class="copy" data-copy="#install-command" data-i18n="install.copy" aria-live="polite">Copy</button>
+              </div>
+            </article>
+
+            <article class="option">
+              <h3 data-i18n="install.dmg.t">Disk image</h3>
+              <p data-i18n="install.dmg.d">The DMG, for installing by hand: open it, drag AltSpace to Applications.</p>
+              <a class="download small" href="https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg" data-i18n="install.dmg.button">Download the DMG</a>
+            </article>
+          </div>
+
+          <ol class="steps first-run">
             <li>
               <h3 data-i18n="install.3.t">Open it the first time</h3>
-              <p data-i18n="install.3.d">Releases are signed, but not notarized by Apple yet, so macOS blocks the first launch. Open System Settings › Privacy &amp; Security, find AltSpace and click Open Anyway. The same thing from Terminal: <code>xattr -dr com.apple.quarantine /Applications/AltSpace.app</code>. After that first launch, nothing asks again.</p>
+              <p data-i18n="install.3.d">Releases are signed, but not notarized by Apple yet, so macOS may block the first launch. Open System Settings › Privacy &amp; Security, find AltSpace and click Open Anyway. The same thing from Terminal: <code>xattr -dr com.apple.quarantine /Applications/AltSpace.app</code>. After that first launch, nothing asks again.</p>
             </li>
             <li>
               <h3 data-i18n="install.4.t">Grant two permissions</h3>
               <p data-i18n="install.4.d">The setup window walks you through Accessibility (shortcuts and moving windows) and Screen Recording (live previews). Without Screen Recording, cards show app icons and nothing breaks.</p>
             </li>
           </ol>
-          <div class="quick">
-            <p class="quick-t" data-i18n="install.term.t">No prompt at all: install from Terminal</p>
-            <div class="term-row">
-              <pre><code id="install-command">curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash</code></pre>
-              <button type="button" class="copy" data-copy="#install-command" data-i18n="install.copy" aria-live="polite">Copy</button>
-            </div>
-            <p class="quick-d" data-i18n="install.term.d">Downloads the latest release the way the browser does not (so macOS never marks it as coming from the internet), checks its signature and copies it to Applications.</p>
-          </div>
         </div>
         <aside class="updates" aria-labelledby="updates-title">
           <h2 id="updates-title" data-i18n="updates.title">Updates arrive by themselves</h2>

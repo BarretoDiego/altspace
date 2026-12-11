@@ -7,6 +7,14 @@ release start with its section below, followed by the list of merged pull reques
 
 ## [Unreleased]
 
+### Added
+
+- Homebrew: `brew tap barretodiego/tap`, `brew trust barretodiego/tap`,
+  `brew install --cask altspace`. The cask lives in
+  [BarretoDiego/homebrew-tap](https://github.com/BarretoDiego/homebrew-tap) and follows the latest
+  release on its own. The site now lists the three ways in (Homebrew, the Terminal one-liner and
+  the DMG) with copy buttons.
+
 ## [0.1.2]
 
 ### Changed

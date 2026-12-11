@@ -150,30 +150,47 @@ rede. Detalhes em [docs/PERMISSIONS.md](docs/PERMISSIONS.md) (em inglês).
 
 ## Instalar
 
-### Baixar
+Três caminhos, o mesmo app assinado.
 
-O [**DMG mais recente**](https://github.com/BarretoDiego/altspace/releases/latest), ou o [altspace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg)
-sempre atualizado. Abra, arraste o AltSpace para Aplicativos e abra. A build é assinada e se
-atualiza sozinha em Ajustes › Sobre › Atualizações.
+### Homebrew
 
-As permissões de Acessibilidade e Gravação de Tela continuam sendo pedidas na primeira execução —
-o macOS pede para todo app que move janelas entre Espaços.
-[PERMISSIONS.md](docs/PERMISSIONS.md) explica para que serve cada uma.
+```sh
+brew tap barretodiego/tap
+brew trust barretodiego/tap
+brew install --cask altspace
+```
 
-As releases são assinadas, mas não notarizadas pela Apple (o projeto ainda não tem conta de
-desenvolvedor paga), então o macOS bloqueia a primeira abertura. Libere em Ajustes do Sistema ›
-Privacidade e Segurança › **Abrir Mesmo Assim**, ou limpe a marca pelo Terminal:
+O Homebrew atual pede `trust` para taps fora do `homebrew/cask`; em versões antigas essa linha não
+existe e o `install` funciona sozinho. `brew upgrade` mantém atualizado.
+
+### Terminal, sem aviso nenhum
+
+O `curl` não marca o arquivo como vindo da internet, então isto instala e abre sem nada para
+aprovar:
+
+```sh
+curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash
+```
+
+Baixa a versão mais recente por HTTPS, confere a assinatura e copia para Aplicativos.
+
+### Imagem de disco
+
+[AltSpace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg) da
+[última release](https://github.com/BarretoDiego/altspace/releases/latest): abra, arraste o AltSpace
+para Aplicativos e abra. As releases são assinadas, mas não notarizadas pela Apple (o projeto ainda
+não tem conta de desenvolvedor paga), então o macOS pode bloquear a primeira abertura — libere em
+Ajustes do Sistema › Privacidade e Segurança › **Abrir Mesmo Assim**, ou limpe a marca pelo
+Terminal:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/AltSpace.app
 ```
 
-**Sem aviso nenhum.** O `curl` não marca o arquivo como vindo da internet, então isto instala e abre
-sem nada para aprovar:
-
-```sh
-curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash
-```
+Em qualquer caminho, as permissões de Acessibilidade e Gravação de Tela são pedidas na primeira
+execução — o macOS pede para todo app que move janelas entre Espaços.
+[PERMISSIONS.md](docs/PERMISSIONS.md) explica para que serve cada uma. Depois, as atualizações
+chegam em Ajustes › Sobre › Atualizações ou na barra de menus.
 
 ### A partir do código
 
