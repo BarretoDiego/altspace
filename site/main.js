@@ -9,8 +9,54 @@
     "nav.features": "Recursos",
     "nav.install": "Instalar",
     "nav.changelog": "Novidades",
+    "nav.shortcuts": "Atalhos",
+    "nav.faq": "Dúvidas",
+    "nav.download": "Baixar",
+    "hero.eyebrow": "AltSpace para macOS",
+    "hero.title": "Todos os Espaços, janelas e apps do seu Mac numa visão fluida.",
+    "sc.title": "Atalhos de teclado",
+    "sc.lede": "Cada um destes é um módulo: troque as teclas ou desligue tudo em Ajustes › Atalhos. Estes são os padrões.",
+    "sc.spaces": "Espaços",
+    "sc.overview": "Visão geral dos Espaços (segure ⌃⌥, toque Tab para percorrer)",
+    "sc.jump": "Ir direto ao Espaço 1–10",
+    "sc.next": "Próximo Espaço (⌃⌥← para o anterior)",
+    "sc.quick": "Troca rápida: digite parte do nome do Espaço",
+    "sc.windows": "Janelas",
+    "sc.switcher": "Alternador de janelas, com prévias ao vivo de todos os Espaços",
+    "sc.apps": "Alternador de apps (substitui o do sistema)",
+    "sc.send": "Mandar a janela sob o ponteiro para o Espaço 1–10",
+    "sc.find": "Achar qualquer janela pelo título, em todos os Espaços",
+    "sc.panels": "Painéis",
+    "sc.mc": "Superfície do Mission Control: Espaços em cima, janelas embaixo",
+    "sc.expose": "Exposé: todas as janelas deste Espaço",
+    "sc.appexpose": "Exposé do app: as janelas do app da frente",
+    "sc.launchpad": "Launchpad",
+    "sc.mouse": "Mouse e trackpad",
+    "sc.drag": "Arrastar",
+    "sc.drag.d": "Arraste uma janela até a borda para encaixar (estilo Rectangle) ou entre Espaços na visão geral",
+    "sc.corners": "Canto quente",
+    "sc.corners.d": "Os cantos de Mission Control e Janelas do app abrem os painéis do AltSpace (180 ms)",
+    "sc.swipe": "Deslizar",
+    "sc.swipe.d": "Vire páginas do Launchpad ou percorra a lista agrupada",
+    "sc.settings": "Ajustes, de qualquer painel",
+    "faq.title": "Perguntas frequentes",
+    "faq.q1": "O AltSpace é gratuito?",
+    "faq.a1": "Sim. É código aberto sob GPL-3.0-or-later, sem conta, sem teste e sem telemetria. O código inteiro está no GitHub e as versões são geradas por um workflow público.",
+    "faq.q2": "Ele substitui o Mission Control, o ⌘Tab, o Exposé, o Rectangle e o Launchpad?",
+    "faq.a2": "Cada um desses é um módulo. Enquanto o AltSpace roda, ele assume o Mission Control, o Exposé do app, o alternador, o encaixe e o Launchpad, e devolve todos os ajustes do macOS ao sair. Desligue o que quiser manter nativo.",
+    "faq.q3": "Quais versões do macOS e quais Macs?",
+    "faq.a3": "macOS 14 Sonoma ou posterior, em Apple Silicon e Intel. As versões são universais. O SIP continua ligado e nada roda como root.",
+    "faq.q4": "Por que ele pede Acessibilidade e Gravação de Tela?",
+    "faq.a4": "Acessibilidade permite ler títulos de janelas, mover janelas entre Espaços e registrar atalhos globais. A Gravação de Tela é usada só para desenhar as prévias ao vivo. Nada é gravado, guardado ou enviado — o app fala com este site uma vez por dia para procurar atualização e com o GitHub para baixá-la.",
+    "faq.q5": "Por que o macOS avisa na primeira abertura?",
+    "faq.a5": "As versões são assinadas, mas ainda não notarizadas pela Apple. Libere uma vez em Ajustes do Sistema › Privacidade e Segurança › Abrir Mesmo Assim, ou instale pelo comando de Terminal acima — por esse caminho o aviso nunca aparece.",
+    "faq.q6": "Consigo manter meus atalhos do Rectangle ou do Swift Shift?",
+    "faq.a6": "O AltSpace importa os atalhos de encaixe do Rectangle e os ajustes de arraste do Swift Shift na primeira execução, e pausa o encaixe enquanto o Rectangle está rodando.",
+    "faq.q7": "Dá para automatizar ou usar com um cliente de IA?",
+    "faq.a7": "Sim. Um esquema de URL altspace:// cobre troca de Espaço, mover janelas, layouts, ambientes e painéis, e o repositório traz um servidor MCP para Claude Code, Codex, Cursor e outros clientes. Nenhum dos dois usa a rede.",
+    "install.copy": "Copiar",
     "lang.label": "Idioma",
-    "hero.pitch": "Todos os Espaços, janelas e apps do seu Mac numa visão fluida. Troque de Espaço na hora, leve janelas entre mesas e mantenha cada configuração de monitores do jeito que você deixou.",
+    "hero.pitch": "Troque de Espaço sem animação, mande uma janela para outra mesa e ache qualquer uma com uma tecla. Substitui o Mission Control, o Exposé do app, o ⌘Tab e o Launchpad — e cada parte pode ser desligada.",
     "hero.download": "Baixar para Mac",
     "hero.latest": "Versão mais recente",
     "hero.requires": "macOS 14 Sonoma ou posterior",
@@ -210,5 +256,31 @@
       button.addEventListener("click", function () { storeLanguage(button.dataset.lang); apply(button.dataset.lang); });
     });
     loadReleases();
+  });
+})();
+
+// Terminal install: copy the command instead of selecting it by hand.
+(function () {
+  "use strict";
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-copy]");
+    if (!button) return;
+    var source = document.querySelector(button.dataset.copy);
+    if (!source) return;
+    var text = source.textContent.trim();
+    var done = function () {
+      var label = button.textContent;
+      button.dataset.copied = "1";
+      button.textContent = document.documentElement.lang === "pt-BR" ? "Copiado" : "Copied";
+      setTimeout(function () { delete button.dataset.copied; button.textContent = label; }, 1600);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {});
+    } else {
+      var area = document.createElement("textarea");
+      area.value = text; document.body.appendChild(area); area.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      document.body.removeChild(area);
+    }
   });
 })();

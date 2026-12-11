@@ -1,0 +1,6 @@
+# AltSpace for macOS — https://altspace.diegobarreto.dev
+User-agent: *
+Allow: /
+Disallow: /appcast.xml
+
+Sitemap: https://altspace.diegobarreto.dev/sitemap.xml

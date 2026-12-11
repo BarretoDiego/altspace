@@ -116,12 +116,12 @@ names) by `scripts/render-screenshots.sh` — nothing is captured from a real ma
 
 | | |
 |---|---|
-| **Spaces overview**<br>![Spaces overview](docs/assets/screenshots/overview.png) | **Window and app switcher**<br>![Window and app switcher](docs/assets/screenshots/switcher.png) |
-| **Exposé: every window**<br>![Exposé](docs/assets/screenshots/expose.png) | **App Exposé**<br>![App Exposé](docs/assets/screenshots/app-expose.png) |
-| **Mission Control surface**<br>![Mission Control surface](docs/assets/screenshots/mission-control.png) | **Snap with a drag preview**<br>![Snap](docs/assets/screenshots/snap.png) |
-| **Launchpad**<br>![Launchpad](docs/assets/screenshots/launchpad.png) | **Launchpad grouped A–Z**<br>![Launchpad grouped](docs/assets/screenshots/launchpad-groups.png) |
-| **Environments and profiles**<br>![Environments](docs/assets/screenshots/environments.png) | **Settings**<br>![Settings](docs/assets/screenshots/settings.png) |
-| **Menu bar**<br>![Menu bar](docs/assets/screenshots/menu-bar.png) | |
+| **Spaces overview**<br>![Spaces overview](docs/assets/screenshots/overview.webp) | **Window and app switcher**<br>![Window and app switcher](docs/assets/screenshots/switcher.webp) |
+| **Exposé: every window**<br>![Exposé](docs/assets/screenshots/expose.webp) | **App Exposé**<br>![App Exposé](docs/assets/screenshots/app-expose.webp) |
+| **Mission Control surface**<br>![Mission Control surface](docs/assets/screenshots/mission-control.webp) | **Snap with a drag preview**<br>![Snap](docs/assets/screenshots/snap.webp) |
+| **Launchpad**<br>![Launchpad](docs/assets/screenshots/launchpad.webp) | **Launchpad grouped A–Z**<br>![Launchpad grouped](docs/assets/screenshots/launchpad-groups.webp) |
+| **Environments and profiles**<br>![Environments](docs/assets/screenshots/environments.webp) | **Settings**<br>![Settings](docs/assets/screenshots/settings.webp) |
+| **Menu bar**<br>![Menu bar](docs/assets/screenshots/menu-bar.webp) | |
 
 ## Requirements
 

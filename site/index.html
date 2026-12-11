@@ -4,18 +4,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AltSpace: Spaces, windows and apps for macOS</title>
-  <meta name="description" content="AltSpace is a free, open-source menu-bar app for macOS: a Spaces overview with live previews, a window switcher, Exposé, Launchpad, Snap and per-monitor layouts.">
+  <title>AltSpace for macOS: Spaces, window switcher, Exposé, Snap and Launchpad</title>
+  <meta name="description" content="Free, open-source macOS window manager and Mission Control replacement: switch Spaces instantly, a ⌘Tab and ⌥Tab window switcher with previews, Exposé, Snap tiling, a Launchpad replacement and per-monitor layouts. No account, no telemetry.">
+  <meta name="keywords" content="macOS window manager, Mission Control alternative, Spaces macOS, window switcher, AltTab alternative, Rectangle alternative, Launchpad replacement, Exposé, snap windows macOS, open source macOS app">
+  <link rel="canonical" href="https://altspace.diegobarreto.dev/">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="author" content="Diego Barreto">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0e1430">
-  <meta property="og:title" content="AltSpace for macOS">
-  <meta property="og:description" content="Spaces, windows and apps in one fluid overview. Free and open source.">
-  <meta property="og:image" content="assets/hero.png">
-  <link rel="icon" type="image/png" href="assets/icon-256.png">
-  <link rel="apple-touch-icon" href="assets/icon-256.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AltSpace">
+  <meta property="og:url" content="https://altspace.diegobarreto.dev/">
+  <meta property="og:title" content="AltSpace for macOS: every Space, window and app in one fluid overview">
+  <meta property="og:description" content="Switch Spaces instantly, a window and app switcher with previews, Exposé, Snap and a Launchpad replacement. Free and open source (GPL-3.0), macOS 14 or later.">
+  <meta property="og:image" content="https://altspace.diegobarreto.dev/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="AltSpace: every Space, window and app in one fluid overview.">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="pt_BR">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AltSpace for macOS: Spaces, window switcher, Exposé, Snap and Launchpad">
+  <meta name="twitter:description" content="Free, open-source Mission Control, AltTab and Rectangle replacement for macOS. Instant Space switching, window previews, Snap and Launchpad.">
+  <meta name="twitter:image" content="https://altspace.diegobarreto.dev/assets/og.png">
+
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="alternate" type="application/rss+xml" title="AltSpace updates" href="appcast.xml">
+  <link rel="preload" as="image" href="assets/hero-1800.webp" imagesrcset="assets/hero-900.webp 900w, assets/hero-1800.webp 1800w" imagesizes="(max-width: 960px) 100vw, 900px" type="image/webp">
   <link rel="stylesheet" href="style.css">
   <script src="main.js" defer></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "AltSpace",
+        "url": "https://altspace.diegobarreto.dev/",
+        "applicationCategory": "UtilitiesApplication",
+        "applicationSubCategory": "Window manager",
+        "operatingSystem": "macOS 14 Sonoma or later",
+        "processorRequirements": "Apple Silicon or Intel",
+        "softwareVersion": "0.1.1",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "downloadUrl": "https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg",
+        "installUrl": "https://github.com/BarretoDiego/altspace/releases/latest",
+        "screenshot": [
+          "https://altspace.diegobarreto.dev/assets/screenshots/overview.png",
+          "https://altspace.diegobarreto.dev/assets/screenshots/switcher.png",
+          "https://altspace.diegobarreto.dev/assets/screenshots/launchpad.png",
+          "https://altspace.diegobarreto.dev/assets/screenshots/expose.png"
+        ],
+        "author": { "@type": "Person", "name": "Diego Barreto", "url": "https://diegobarreto.dev" },
+        "sameAs": ["https://github.com/BarretoDiego/altspace"],
+        "featureList": "Spaces overview with live previews, instant Space switching, window and app switcher, Exposé, Mission Control surface, Snap tiling, Launchpad, environments per monitor setup, hot corners, URL scheme and MCP server"
+      },
+      {
+        "@type": "WebSite",
+        "name": "AltSpace",
+        "url": "https://altspace.diegobarreto.dev/",
+        "inLanguage": ["en", "pt-BR"]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          { "@type": "Question", "name": "Is AltSpace free?",
+             "acceptedAnswer": { "@type": "Answer", "text": "Yes. AltSpace is free and open source under GPL-3.0-or-later, with no account, no trials and no telemetry. The source is on GitHub." } },
+          { "@type": "Question", "name": "Does AltSpace replace Mission Control, ⌘Tab, Exposé, Rectangle and Launchpad?",
+             "acceptedAnswer": { "@type": "Answer", "text": "Each of those is a module. AltSpace takes over Mission Control, App Exposé, the app switcher, snapping and Launchpad while it runs, and puts the macOS settings back when it quits. Turn off any module you do not want." } },
+          { "@type": "Question", "name": "Which macOS versions and Macs are supported?",
+             "acceptedAnswer": { "@type": "Answer", "text": "macOS 14 Sonoma or later, on Apple Silicon and Intel. Releases are universal builds; SIP stays on and no root access is needed." } },
+          { "@type": "Question", "name": "Why does AltSpace ask for Accessibility and Screen Recording?",
+             "acceptedAnswer": { "@type": "Answer", "text": "Accessibility is what lets it read window titles and move windows between Spaces and register global shortcuts. Screen Recording is only used to draw the live window previews. Nothing is recorded, stored or sent anywhere." } },
+          { "@type": "Question", "name": "Why does macOS warn about the app on first launch?",
+             "acceptedAnswer": { "@type": "Answer", "text": "Releases are signed but not notarized by Apple yet. You can approve the app once in System Settings › Privacy & Security › Open Anyway, or install it with the Terminal one-liner on the page, which never triggers the warning." } },
+          { "@type": "Question", "name": "Can I keep my Rectangle or Swift Shift shortcuts?",
+             "acceptedAnswer": { "@type": "Answer", "text": "AltSpace imports Rectangle's snap shortcuts and Swift Shift's drag settings the first time it runs." } }
+        ]
+      }
+    ]
+  }
+  </script>
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
@@ -23,14 +97,17 @@
   <header class="top">
     <div class="wrap top-row">
       <a class="brand" href="#" aria-label="AltSpace">
-        <img src="assets/icon-256.png" alt="" width="28" height="28">
+        <img src="assets/icon-192.png" alt="" width="28" height="28">
         <span>AltSpace</span>
       </a>
       <nav aria-label="Sections" class="nav">
         <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
         <a href="#install" data-i18n="nav.install">Install</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
         <a href="#changelog" data-i18n="nav.changelog">Changelog</a>
         <a href="https://github.com/BarretoDiego/altspace">GitHub</a>
+        <a class="nav-cta" href="https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg" data-i18n="nav.download">Download</a>
       </nav>
       <div class="lang" role="group" aria-label="Language" data-i18n-aria="lang.label">
         <button type="button" data-lang="en" aria-pressed="true">EN</button>
@@ -42,9 +119,10 @@
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap hero-copy">
-        <img class="hero-icon" src="assets/icon-256.png" alt="" width="112" height="112">
-        <h1 id="hero-title">AltSpace</h1>
-        <p class="pitch" data-i18n="hero.pitch">Every Space, window and app on your Mac in one fluid overview. Switch instantly, move windows between desktops, and keep each monitor setup the way you left it.</p>
+        <img class="hero-icon" src="assets/icon-192.png" alt="AltSpace app icon" width="112" height="112">
+        <p class="eyebrow" data-i18n="hero.eyebrow">AltSpace for macOS</p>
+        <h1 id="hero-title" data-i18n="hero.title">Every Space, window and app on your Mac, in one fluid overview.</h1>
+        <p class="pitch" data-i18n="hero.pitch">Switch Spaces without the slide, move a window to another desktop, and find any of them with a keystroke. It replaces Mission Control, App Exposé, ⌘Tab and Launchpad — and every part can be turned off.</p>
         <div class="cta">
           <a class="download" id="download" href="https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg">
             <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="M10 2.5v10m0 0-4-4m4 4 4-4M3.5 15.5h13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -59,7 +137,11 @@
         <p class="free" data-i18n="hero.free">Free and open source (GPL-3.0). No account, no telemetry. Updates itself.</p>
       </div>
       <figure class="wrap hero-shot">
-        <img src="assets/hero.png" width="2400" height="1350" alt="The AltSpace overview: seven desktops on two displays, each card showing its windows, with a search field at the top." data-i18n-alt="hero.alt">
+        <picture>
+          <source type="image/webp" srcset="assets/hero-900.webp 900w, assets/hero-1800.webp 1800w" sizes="(max-width: 960px) 100vw, 900px">
+          <img src="assets/hero-1800.png" width="1800" height="1013" fetchpriority="high" decoding="async"
+               alt="The AltSpace overview: seven desktops on two displays, each card showing its windows, with a search field at the top." data-i18n-alt="hero.alt">
+        </picture>
       </figure>
     </section>
 
@@ -69,82 +151,127 @@
         <p class="lede" data-i18n="features.lede">Each feature is a module. Turn off what you don't use and it stops answering its shortcuts.</p>
         <div class="features">
           <figure class="feature wide">
-            <img src="assets/screenshots/overview.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/overview.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.overview.t">Spaces overview</h3>
               <p data-i18n="f.overview.d">Every Space on every display with live window previews. Name and colour your desktops, search by app or window title, drag windows between Spaces, and swap whole desktops.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/switcher.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/switcher.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.switcher.t">Window and app switcher</h3>
               <p data-i18n="f.switcher.d">⌥Tab for windows and ⌘Tab for apps, across every Space. Type to search; close, hide or bring a window here without leaving the keyboard.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/expose.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/expose.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.expose.t">Exposé</h3>
               <p data-i18n="f.expose.d">This Space's windows side by side, or every window grouped by Space. Drop a window on another desktop to move it.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/app-expose.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/app-expose.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.appexpose.t">App Exposé</h3>
               <p data-i18n="f.appexpose.d">Only the front app's windows, from every Space, in place of the native App Exposé.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/mission-control.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/mission-control.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.mc.t">Mission Control</h3>
               <p data-i18n="f.mc.d">A display's Spaces along the top and the selected one's windows at their real positions. Drag a window onto a Space to send it there.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/launchpad.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/launchpad.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.launchpad.t">Launchpad</h3>
               <p data-i18n="f.launchpad.d">A full-screen grid of your apps with search, pages and drag reordering. It answers the keyboard's Launchpad key.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/launchpad-groups.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/launchpad-groups.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.groups.t">Folders and groups</h3>
               <p data-i18n="f.groups.d">Gather apps into folders, hide the ones you never open, and keep the layout you arranged.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/snap.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/snap.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.snap.t">Snap and Drag</h3>
               <p data-i18n="f.snap.d">Halves, quarters and thirds from the keyboard or the screen edges, with a preview of where the window lands. Hold ⌃⇧ to move or resize the window under the pointer.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/environments.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/environments.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.env.t">Environments</h3>
               <p data-i18n="f.env.d">AltSpace recognises the monitors you plug in and restores that setup's Spaces, apps and window positions.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/menu-bar.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/menu-bar.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.menu.t">In the menu bar</h3>
               <p data-i18n="f.menu.d">The current Space's name and colour, today's time per Space, and every surface one click away.</p>
             </figcaption>
           </figure>
           <figure class="feature">
-            <img src="assets/screenshots/settings.png" alt="" loading="lazy" decoding="async">
+            <img src="assets/screenshots/settings.webp" alt="" loading="lazy" decoding="async">
             <figcaption>
               <h3 data-i18n="f.settings.t">Make it yours</h3>
               <p data-i18n="f.settings.d">Themes, translucency and sizes per surface, every shortcut, and a switch for each module. In English and Brazilian Portuguese.</p>
             </figcaption>
           </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts" class="section shortcuts" aria-labelledby="shortcuts-title">
+      <div class="wrap">
+        <h2 id="shortcuts-title" data-i18n="sc.title">Keyboard shortcuts</h2>
+        <p class="lede" data-i18n="sc.lede">Every one of these is a module: change the keys or turn the whole thing off in Settings › Shortcuts. These are the defaults.</p>
+        <div class="sc-grid">
+          <div class="sc-group">
+            <h3 data-i18n="sc.spaces">Spaces</h3>
+            <dl>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>Tab</kbd></dt><dd data-i18n="sc.overview">Spaces overview (hold ⌃⌥, tap Tab to step through)</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>1</kbd>…<kbd>0</kbd></dt><dd data-i18n="sc.jump">Go straight to Space 1–10</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>→</kbd></dt><dd data-i18n="sc.next">Next Space (⌃⌥← for the previous one)</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>Space</kbd></dt><dd data-i18n="sc.quick">Quick switch: type part of a Space name</dd></div>
+            </dl>
+          </div>
+          <div class="sc-group">
+            <h3 data-i18n="sc.windows">Windows</h3>
+            <dl>
+              <div><dt><kbd>⌥</kbd><kbd>Tab</kbd></dt><dd data-i18n="sc.switcher">Window switcher, with live previews from every Space</dd></div>
+              <div><dt><kbd>⌘</kbd><kbd>Tab</kbd></dt><dd data-i18n="sc.apps">App switcher (replaces the system one)</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>⇧</kbd><kbd>⌥</kbd><kbd>1</kbd>…<kbd>0</kbd></dt><dd data-i18n="sc.send">Send the window under the pointer to Space 1–10</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>F</kbd></dt><dd data-i18n="sc.find">Find any window by title, across every Space</dd></div>
+            </dl>
+          </div>
+          <div class="sc-group">
+            <h3 data-i18n="sc.panels">Panels</h3>
+            <dl>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>↑</kbd></dt><dd data-i18n="sc.mc">Mission Control surface: Spaces above, windows below</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>↓</kbd></dt><dd data-i18n="sc.expose">Exposé: every window of this Space</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>↓</kbd></dt><dd data-i18n="sc.appexpose">App Exposé: the front app's windows</dd></div>
+              <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>L</kbd></dt><dd data-i18n="sc.launchpad">Launchpad</dd></div>
+            </dl>
+          </div>
+          <div class="sc-group">
+            <h3 data-i18n="sc.mouse">Mouse and trackpad</h3>
+            <dl>
+              <div><dt data-i18n="sc.drag">Drag</dt><dd data-i18n="sc.drag.d">Drag a window to a screen edge to snap it (Rectangle-style), or between Spaces in the overview</dd></div>
+              <div><dt data-i18n="sc.corners">Hot corner</dt><dd data-i18n="sc.corners.d">The Mission Control and App Windows corners open AltSpace's panels (180 ms dwell)</dd></div>
+              <div><dt data-i18n="sc.swipe">Swipe</dt><dd data-i18n="sc.swipe.d">Turn Launchpad pages, or scroll the grouped list</dd></div>
+              <div><dt><kbd>⌘</kbd><kbd>,</kbd></dt><dd data-i18n="sc.settings">Settings, from any panel</dd></div>
+            </dl>
+          </div>
         </div>
       </div>
     </section>
@@ -173,7 +300,10 @@
           </ol>
           <div class="quick">
             <p class="quick-t" data-i18n="install.term.t">No prompt at all: install from Terminal</p>
-            <pre><code>curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash</code></pre>
+            <div class="term-row">
+              <pre><code id="install-command">curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash</code></pre>
+              <button type="button" class="copy" data-copy="#install-command" data-i18n="install.copy" aria-live="polite">Copy</button>
+            </div>
             <p class="quick-d" data-i18n="install.term.d">Downloads the latest release the way the browser does not (so macOS never marks it as coming from the internet), checks its signature and copies it to Applications.</p>
           </div>
         </div>
@@ -183,6 +313,40 @@
           <p data-i18n="updates.d2">Change it in Settings › About › Updates, or choose Check for Updates… in the menu bar.</p>
           <p class="source"><span data-i18n="updates.source">Prefer to build it yourself?</span> <a href="https://github.com/BarretoDiego/altspace#install" data-i18n="updates.sourceLink">Build from source</a></p>
         </aside>
+      </div>
+    </section>
+
+    <section id="faq" class="section faq" aria-labelledby="faq-title">
+      <div class="wrap narrow">
+        <h2 id="faq-title" data-i18n="faq.title">Frequently asked</h2>
+        <details open>
+          <summary data-i18n="faq.q1">Is AltSpace free?</summary>
+          <p data-i18n="faq.a1">Yes. It is open source under GPL-3.0-or-later, with no account, no trial and no telemetry. The whole source is on GitHub, and releases are built by a public workflow.</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q2">Does it replace Mission Control, ⌘Tab, Exposé, Rectangle and Launchpad?</summary>
+          <p data-i18n="faq.a2">Each of those is a module. While AltSpace runs, it takes over Mission Control, App Exposé, the app switcher, snapping and Launchpad, and puts every macOS setting back when it quits. Turn off whatever you want to keep native.</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q3">Which macOS versions and Macs are supported?</summary>
+          <p data-i18n="faq.a3">macOS 14 Sonoma or later, on Apple Silicon and Intel. Releases are universal builds. SIP stays on and nothing runs as root.</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q4">Why does it ask for Accessibility and Screen Recording?</summary>
+          <p data-i18n="faq.a4">Accessibility lets AltSpace read window titles, move windows between Spaces and register global shortcuts. Screen Recording is used only to draw the live previews. Nothing is recorded, stored or sent anywhere — the app talks to this site once a day to look for an update, and to GitHub to download it.</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q5">Why does macOS warn about the app on first launch?</summary>
+          <p data-i18n="faq.a5">Releases are signed but not notarized by Apple yet. Approve it once in System Settings › Privacy &amp; Security › Open Anyway, or install with the Terminal one-liner above — that path never triggers the warning.</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q6">Can I keep my Rectangle or Swift Shift shortcuts?</summary>
+          <p data-i18n="faq.a6">AltSpace imports Rectangle's snap shortcuts and Swift Shift's drag settings the first time it runs, and pauses snapping while Rectangle is running.</p>
+        </details>
+        <details>
+          <summary data-i18n="faq.q7">Can I script it or use it with an AI client?</summary>
+          <p data-i18n="faq.a7">Yes. An <code>altspace://</code> URL scheme covers switching, moving windows, layouts, environments and panels, and the repository ships an MCP server for Claude Code, Codex, Cursor and other clients. Neither touches the network.</p>
+        </details>
       </div>
     </section>
 

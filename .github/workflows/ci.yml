@@ -48,6 +48,9 @@ jobs:
       - name: Appcast generator
         run: python3 tools/make-appcast-test.py
 
+      - name: Site artwork is up to date
+        run: python3 tools/optimize-site-images.py --check
+
       - name: Localization catalog
         run: swift tools/l10n.swift check
 
