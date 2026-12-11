@@ -127,6 +127,22 @@
   var current = "en";
   var release = null;
 
+  function queriedLanguage() {
+    var match = /[?&]lang=([^&]+)/.exec(window.location.search);
+    if (!match) { return null; }
+    var value = decodeURIComponent(match[1]).toLowerCase();
+    if (value.indexOf("pt") === 0) { return "pt-BR"; }
+    if (value.indexOf("en") === 0) { return "en"; }
+    return null;
+  }
+  function rememberInURL(lang) {
+    try {
+      var url = new URL(window.location.href);
+      url.searchParams.set("lang", lang);
+      window.history.replaceState(null, "", url.toString());
+    } catch (e) { /* old browser: the toggle still works, the URL just does not say why */ }
+  }
+
   function storedLanguage() {
     try { return window.localStorage.getItem(KEY); } catch (e) { return null; }
   }
@@ -249,11 +265,15 @@
   document.addEventListener("DOMContentLoaded", function () {
     captureEnglish();
     guardScreenshots();
-    var initial = storedLanguage() ||
+    var initial = queriedLanguage() || storedLanguage() ||
       ((navigator.language || "").toLowerCase().indexOf("pt") === 0 ? "pt-BR" : "en");
     apply(initial);
     document.querySelectorAll(".lang button").forEach(function (button) {
-      button.addEventListener("click", function () { storeLanguage(button.dataset.lang); apply(button.dataset.lang); });
+      button.addEventListener("click", function () {
+        storeLanguage(button.dataset.lang);
+        apply(button.dataset.lang);
+        rememberInURL(button.dataset.lang);
+      });
     });
     loadReleases();
   });
