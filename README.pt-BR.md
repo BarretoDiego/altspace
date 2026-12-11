@@ -150,8 +150,7 @@ rede. Detalhes em [docs/PERMISSIONS.md](docs/PERMISSIONS.md) (em inglês).
 
 ### Baixar
 
-O [**AltSpace-0.1.0.dmg**](https://github.com/BarretoDiego/altspace/releases/latest) mais recente,
-ou o [altspace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg)
+O [**DMG mais recente**](https://github.com/BarretoDiego/altspace/releases/latest), ou o [altspace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg)
 sempre atualizado. Abra, arraste o AltSpace para Aplicativos e abra. A build é assinada e se
 atualiza sozinha em Ajustes › Sobre › Atualizações.
 

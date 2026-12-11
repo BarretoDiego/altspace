@@ -147,8 +147,8 @@ Details are in [docs/PERMISSIONS.md](docs/PERMISSIONS.md).
 
 ### Download
 
-[**AltSpace-0.1.0.dmg**](https://github.com/BarretoDiego/altspace/releases/latest) from the latest
-release, or the always-current
+[**the latest DMG**](https://github.com/BarretoDiego/altspace/releases/latest) from the releases
+page, or the always-current
 [altspace.dmg](https://github.com/BarretoDiego/altspace/releases/latest/download/AltSpace.dmg).
 Open it, drag AltSpace to Applications and launch it. The build is signed and updates itself: new
 versions arrive through Settings › About › Updates, or from the same page.
