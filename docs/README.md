@@ -22,6 +22,7 @@ pages below go deeper.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Processes, modules, how Spaces are read and switched, panels, persistence, threading |
 | [TESTING.md](TESTING.md) | Static checks, self-test modes and the end-to-end QA scripts |
 | [../scripts/README.md](../scripts/README.md) | The QA helpers in `scripts/` |
+| [RELEASING.md](RELEASING.md) | How a release is cut: workflow, version, secrets, signing, appcast, rollback |
 | [../ROADMAP.md](../ROADMAP.md) | What's planned and what isn't |
 
 Translations: the README and the contributing guide are also available in Brazilian Portuguese

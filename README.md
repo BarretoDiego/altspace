@@ -26,12 +26,14 @@ ideas from [Spacepal](https://getspacepal.com) (named Spaces, instant switching)
 and reimplements them from scratch. It reads and drives Spaces through private SkyLight APIs, with
 SIP on and no root. See [Private APIs](#private-apis).
 
-> [!NOTE]
-> There are no prebuilt binaries yet. You [build it from source](#install) in about a minute.
+> [!TIP]
+> Download the latest release from [Releases](https://github.com/BarretoDiego/altspace/releases)
+> (a signed, notarised-ready DMG) or [build it from source](#install) in about a minute.
 
 ## Contents
 
 - [What it does](#what-it-does)
+- [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Usage](#usage)
@@ -104,6 +106,20 @@ relaunch.
 Other details: the menu-bar item shows the current Space's name and colour, and the time spent on
 each Space today. Settings › Appearance has themes (translucency, tint, size per surface). Settings
 › Diagnostics shows what AltSpace knows about itself.
+
+## Screenshots
+
+Every image is rendered offscreen from invented sample data (made-up desktops, windows and app
+names) by `scripts/render-screenshots.sh` — nothing is captured from a real machine.
+
+| | |
+|---|---|
+| **Spaces overview**<br>![Spaces overview](docs/assets/screenshots/overview.png) | **Window and app switcher**<br>![Window and app switcher](docs/assets/screenshots/switcher.png) |
+| **Exposé: every window**<br>![Exposé](docs/assets/screenshots/expose.png) | **App Exposé**<br>![App Exposé](docs/assets/screenshots/app-expose.png) |
+| **Mission Control surface**<br>![Mission Control surface](docs/assets/screenshots/mission-control.png) | **Snap with a drag preview**<br>![Snap](docs/assets/screenshots/snap.png) |
+| **Launchpad**<br>![Launchpad](docs/assets/screenshots/launchpad.png) | **Launchpad grouped A–Z**<br>![Launchpad grouped](docs/assets/screenshots/launchpad-groups.png) |
+| **Environments and profiles**<br>![Environments](docs/assets/screenshots/environments.png) | **Settings**<br>![Settings](docs/assets/screenshots/settings.png) |
+| **Menu bar**<br>![Menu bar](docs/assets/screenshots/menu-bar.png) | |
 
 ## Requirements
 

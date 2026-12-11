@@ -26,12 +26,14 @@ instantânea), do [AltTab](https://github.com/lwouis/alt-tab-macos) (alternânci
 alternador nativo do macOS, e reimplementa tudo do zero. Lê e controla os Espaços por APIs privadas
 do SkyLight, com o SIP ligado e sem root. Veja [APIs privadas](#apis-privadas).
 
-> [!NOTE]
-> Ainda não há binários prontos. Você [compila a partir do código](#instalar) em cerca de um minuto.
+> [!TIP]
+> Baixe a versão mais recente em [Releases](https://github.com/BarretoDiego/altspace/releases)
+> (DMG assinado) ou [compile a partir do código](#instalar) em cerca de um minuto.
 
 ## Conteúdo
 
 - [O que ele faz](#o-que-ele-faz)
+- [Capturas de tela](#capturas-de-tela)
 - [Requisitos](#requisitos)
 - [Instalar](#instalar)
 - [Uso](#uso)
@@ -107,6 +109,20 @@ de IA (Claude Code, Codex, Gemini CLI, Cursor, Claude Desktop). Nenhum dos dois 
 Outros detalhes: o item da barra de menus mostra o nome e a cor do Espaço atual, e o tempo passado
 hoje em cada Espaço. Ajustes › Aparência tem temas (translucidez, tom e tamanho por superfície).
 Ajustes › Diagnóstico mostra o que o AltSpace sabe sobre si mesmo.
+
+## Capturas de tela
+
+Cada imagem é desenhada fora da tela a partir de dados inventados (desktops, janelas e nomes de
+apps fictícios) por `scripts/render-screenshots.sh` — nada é capturado de uma máquina real.
+
+| | |
+|---|---|
+| **Visão geral dos Espaços**<br>![Visão geral dos Espaços](docs/assets/screenshots/overview-pt-BR.png) | **Alternador de janelas e apps**<br>![Alternador](docs/assets/screenshots/switcher-pt-BR.png) |
+| **Exposé: todas as janelas**<br>![Exposé](docs/assets/screenshots/expose-pt-BR.png) | **Exposé do app**<br>![Exposé do app](docs/assets/screenshots/app-expose-pt-BR.png) |
+| **Superfície do Mission Control**<br>![Mission Control](docs/assets/screenshots/mission-control-pt-BR.png) | **Snap com prévia do encaixe**<br>![Snap](docs/assets/screenshots/snap-pt-BR.png) |
+| **Launchpad**<br>![Launchpad](docs/assets/screenshots/launchpad-pt-BR.png) | **Launchpad agrupado de A–Z**<br>![Launchpad agrupado](docs/assets/screenshots/launchpad-groups-pt-BR.png) |
+| **Ambientes e perfis**<br>![Ambientes](docs/assets/screenshots/environments-pt-BR.png) | **Ajustes**<br>![Ajustes](docs/assets/screenshots/settings-pt-BR.png) |
+| **Barra de menus**<br>![Barra de menus](docs/assets/screenshots/menu-bar-pt-BR.png) | |
 
 ## Requisitos
 
