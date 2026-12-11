@@ -1,9 +1,9 @@
 name: Pages
 
 # The download site (site/) plus the Sparkle feed, rebuilt from every published release:
-#   https://barretodiego.github.io/altspace/             landing page
-#   https://barretodiego.github.io/altspace/appcast.xml  what installed copies check for updates
-#   https://barretodiego.github.io/altspace/releases.json version, size and changelog for the page
+#   https://altspace.diegobarreto.dev/             landing page (barretodiego.github.io redirects)
+#   https://altspace.diegobarreto.dev/appcast.xml  what installed copies check for updates
+#   https://altspace.diegobarreto.dev/releases.json version, size and changelog for the page
 # Repository settings › Pages › Source must be "GitHub Actions" (docs/RELEASING.md).
 
 on:
@@ -50,7 +50,7 @@ jobs:
           # The social card is regenerated from the sources, never hand-edited.
           python3 tools/optimize-site-images.py --check
           python3 tools/check-site.py
-          python3 tools/make-appcast.py --repo "$GITHUB_REPOSITORY" --out _site
+          python3 tools/make-appcast.py --repo "$GITHUB_REPOSITORY" --site-url https://altspace.diegobarreto.dev --out _site
           python3 -c "import xml.etree.ElementTree as E; E.parse('_site/appcast.xml')"
           find _site -type f | sort
 

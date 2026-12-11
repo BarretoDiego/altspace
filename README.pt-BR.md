@@ -172,7 +172,7 @@ xattr -dr com.apple.quarantine /Applications/AltSpace.app
 sem nada para aprovar:
 
 ```sh
-curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash
+curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash
 ```
 
 ### A partir do código

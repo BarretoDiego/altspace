@@ -7,6 +7,15 @@ release start with its section below, followed by the list of merged pull reques
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Changed
+
+- The project site and the update feed moved to <https://altspace.diegobarreto.dev/>. The
+  `barretodiego.github.io/altspace/` address redirects there, so copies installed before this
+  release keep checking for updates and keep finding them.
+- The Terminal one-liner now lives at `https://altspace.diegobarreto.dev/install.sh`.
+
 ## [0.1.1]
 
 ### Fixed

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Installs the latest AltSpace release into /Applications.
 #
-#   curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash
+#   curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash
 #
 # Why a script instead of the disk image: AltSpace releases are signed but not notarized by
 # Apple, and macOS treats anything a browser downloads as coming from the internet, so the first

@@ -171,7 +171,7 @@ xattr -dr com.apple.quarantine /Applications/AltSpace.app
 and opens with nothing to approve:
 
 ```sh
-curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash
+curl -fsSL https://altspace.diegobarreto.dev/install.sh | bash
 ```
 
 ### From source

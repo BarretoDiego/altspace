@@ -1,7 +1,7 @@
 # The download site
 
-`site/` is the page at <https://altspace.diegobarreto.dev> (and
-<https://barretodiego.github.io/altspace/>, which redirects to it). It is plain HTML, CSS and
+`site/` is the page at <https://altspace.diegobarreto.dev> (the old
+<https://barretodiego.github.io/altspace/> redirects to it). It is plain HTML, CSS and
 JavaScript with no build step and no dependencies: GitHub Pages serves it as it is, and the `_site`
 folder is assembled by `.github/workflows/pages.yml`.
 
@@ -46,17 +46,13 @@ built at deploy time from `releases.json`, which `tools/make-appcast.py` also wr
 
 ## Custom domain
 
-The page is written for `https://altspace.diegobarreto.dev` — canonical, Open Graph, `hreflang`,
-sitemap and robots all use it — and is served today from `barretodiego.github.io/altspace/`.
+`altspace.diegobarreto.dev` is a Cloudflare `CNAME` to `barretodiego.github.io` with the proxy
+**off** (GitHub has to terminate TLS itself to issue the certificate), kept by `site/CNAME` and by
+the repository's Pages settings, with **Enforce HTTPS** on. Canonical, Open Graph, `hreflang`,
+sitemap, robots and the update feed (`SUFeedURL`, from `build.sh`) all use the custom domain. The
+`barretodiego.github.io/altspace/` address keeps working through the redirect GitHub Pages sets up,
+which is what keeps copies installed before the change able to check for updates.
 
-To light the domain up:
-
-1. Cloudflare › DNS: `CNAME` `altspace` → `barretodiego.github.io`, proxy **DNS only**.
-2. Add `altspace.diegobarreto.dev` to `site/CNAME` so every deploy keeps it, then push.
-3. Settings › Pages: set the custom domain and wait for the certificate, then **Enforce HTTPS**.
-4. Change the update feed default in `build.sh` to
-   `https://altspace.diegobarreto.dev/appcast.xml` and cut a release, so new builds check the
-   domain; installed copies keep working because GitHub redirects the old URL.
-
-Until step 1 exists, leave `site/CNAME` out: a Pages deploy with a domain that does not resolve
-would make the `github.io` address redirect to nowhere.
+If the domain ever has to move again, the order is the opposite of intuition: DNS first, then the
+custom domain in Settings › Pages, then Enforce HTTPS. Setting a domain that does not resolve makes
+the `github.io` address redirect to nowhere.

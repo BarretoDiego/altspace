@@ -23,7 +23,7 @@ CONFIG=${1:-release}
 SCRATCH=${SCRATCH_PATH:-.build}
 APP=${APP_PATH:-build/AltSpace.app}
 SIGN_IDENTITY=${SIGN_IDENTITY:--}
-FEED_URL=${SPARKLE_FEED_URL:-https://barretodiego.github.io/altspace/appcast.xml}
+FEED_URL=${SPARKLE_FEED_URL:-https://altspace.diegobarreto.dev/appcast.xml}
 MIN_MACOS=14.0
 
 VERSION=${MARKETING_VERSION:-}
