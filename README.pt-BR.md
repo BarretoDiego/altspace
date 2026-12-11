@@ -13,6 +13,8 @@ Espaços, janelas e apps do macOS num único app da barra de menus: substitui o 
 [![Licença: GPL-3.0-or-later](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0--or--later-blue)](LICENSE)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)](#requisitos)
 [![Swift 5.9+ | 6](https://img.shields.io/badge/Swift-5.9%2B%20%7C%206-F05138?logo=swift&logoColor=white)](Package.swift)
+[![CI](https://github.com/BarretoDiego/altspace/actions/workflows/ci.yml/badge.svg)](https://github.com/BarretoDiego/altspace/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/BarretoDiego/altspace?sort=semver)](https://github.com/BarretoDiego/altspace/releases/latest)
 
 </div>
 

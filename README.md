@@ -13,6 +13,8 @@ Spaces, windows and apps on macOS, from one menu-bar app: a replacement for Miss
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)](#requirements)
 [![Swift 5.9+ | 6](https://img.shields.io/badge/Swift-5.9%2B%20%7C%206-F05138?logo=swift&logoColor=white)](Package.swift)
+[![CI](https://github.com/BarretoDiego/altspace/actions/workflows/ci.yml/badge.svg)](https://github.com/BarretoDiego/altspace/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/BarretoDiego/altspace?sort=semver)](https://github.com/BarretoDiego/altspace/releases/latest)
 
 </div>
 
