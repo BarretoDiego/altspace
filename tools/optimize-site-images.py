@@ -16,6 +16,8 @@ smaller siblings next to them, so a page load never ships a 2.4 MB illustration:
 
 Needs Pillow (`python3 -m pip install --user pillow`).
 """
+import hashlib
+import json
 import os
 import sys
 
@@ -184,17 +186,40 @@ def expected_outputs():
     return outputs
 
 
+MANIFEST = os.path.join(ASSETS, "artwork.json")
+
+
+def source_hashes(outputs):
+    """SHA-256 of every source PNG. Checked into the tree so --check is deterministic in CI,
+    where checkout mtimes say nothing useful."""
+    hashes = {}
+    for source in sorted(set(outputs.values())):
+        path = os.path.join(ASSETS, source)
+        if not os.path.exists(path):
+            continue
+        with open(path, "rb") as handle:
+            hashes[source] = hashlib.sha256(handle.read()).hexdigest()
+    return hashes
+
+
 def main():
     outputs = expected_outputs()
     if "--check" in sys.argv[1:]:
         problems = []
-        for output, source in outputs.items():
-            out = os.path.join(ASSETS, output)
-            src = os.path.join(ASSETS, source)
-            if not os.path.exists(out):
+        for output in outputs:
+            if not os.path.exists(os.path.join(ASSETS, output)):
                 problems.append(f"missing: docs/assets/{output}")
-            elif os.path.exists(src) and os.path.getmtime(out) < os.path.getmtime(src):
-                problems.append(f"stale: docs/assets/{output} (from {source})")
+        try:
+            recorded = json.load(open(MANIFEST))["sources"]
+        except (OSError, ValueError, KeyError):
+            recorded = None
+        if recorded is None:
+            problems.append("missing: docs/assets/artwork.json (run tools/optimize-site-images.py)")
+        elif recorded != source_hashes(outputs):
+            changed = sorted(set(recorded.items()) ^ set(source_hashes(outputs).items()))
+            problems.append("stale artwork: sources changed (" +
+                            ", ".join({name for name, _ in changed}) +
+                            "); run tools/optimize-site-images.py")
         for line in problems:
             print(line)
         sys.exit(1 if problems else 0)
@@ -204,6 +229,9 @@ def main():
     build_banners()
     build_icons()
     build_og()
+    with open(MANIFEST, "w") as handle:
+        json.dump({"sources": source_hashes(outputs)}, handle, indent=2, sort_keys=True)
+        handle.write("\n")
     total = 0
     for name in outputs:
         path = os.path.join(ASSETS, name)

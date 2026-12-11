@@ -1,0 +1,30 @@
+{
+  "sources": {
+    "banner-dark.png": "e5568044b78e8e63f744d45e6b16593ccc522573be351fceeed7117642b51553",
+    "banner-light.png": "3a33dcf4c3b9959e9d9a02e8c1dd8d4eb923adce326626a87bf82854f39d542f",
+    "hero.png": "c46463bea1b1127baf7837c8a3fff56bae24e135939a3b5d55dec44abb0b9472",
+    "icon-256.png": "100fcd297d7c9d5020c2a4809316fe680f598c103cac019ba912470fc3a2b546",
+    "screenshots/app-expose-pt-BR.png": "0b0514e5ae1b6e72caf9732ab3d67fa0f205bde22f2fc351bd59a7bccdedcee9",
+    "screenshots/app-expose.png": "60e06997563e458e0411b04059ca1b76a4f38ef7e41dbbd9dd0f31c87b4eeeae",
+    "screenshots/environments-pt-BR.png": "b6b211298793d80691b6f098723665f64c2f5ae664ac57e96dc1a8060dc2c032",
+    "screenshots/environments.png": "dc4abb47a284428220f6a57b70444705a45e0c486ab57b0118f39bbd768d52ee",
+    "screenshots/expose-pt-BR.png": "a51e9b8dc38c2259ffb995394c4f927395d2eb7eacbf204054035a81e999d611",
+    "screenshots/expose.png": "7936c24f0c8fee83fae58c452edb230bf2306cf322731920436d69f1b2e80f4f",
+    "screenshots/launchpad-groups-pt-BR.png": "059e044b846710407c452fa149c5448d03b8bee2c89d4743b8dd2438a6230d87",
+    "screenshots/launchpad-groups.png": "7882cf7603a76e2863c712a868b1aab33480e89694ee4bc83c22860b05b318d7",
+    "screenshots/launchpad-pt-BR.png": "70217fb795d72b595791baa83f86979675899cea2b6206050fc4e8fe44ef7e4b",
+    "screenshots/launchpad.png": "785a20bb70d68084988f30972206df7223124c76af7b6b6b71e1a3358c05e503",
+    "screenshots/menu-bar-pt-BR.png": "e1f36b8c92f55e3d96e833b48e3858c069acca3f0556088361d53158b2315954",
+    "screenshots/menu-bar.png": "08578cb4de0c8715f60b5cdc239c6211c59da8e3f8b8cd2c7217c67ce12eb8c6",
+    "screenshots/mission-control-pt-BR.png": "353e2610c93503dbef7bff1b55b03f13c85dc4cf742ec33c2d89aa32b5e2a1d1",
+    "screenshots/mission-control.png": "d7ab1b0ebaa38a7e659c62da88e5507e59b9cdc0676f948cf8dc46a1455f1e1f",
+    "screenshots/overview-pt-BR.png": "bba5b3e8752e71e50df19066bd7e3cf7cc3c9de574bbf5a512aa238521f6f1f5",
+    "screenshots/overview.png": "177e02509bba3149548b1b866b98067a09644d53796294e3878b702647060e15",
+    "screenshots/settings-pt-BR.png": "c1777cda4a2a9d38a99caec8215806e1d51e9cd2ce6fcce4e9b4c553c2cb4c7d",
+    "screenshots/settings.png": "ee06cb4cb79f3ef1eb7ff8b4135b914e2ef863bf95e273eb9a41bc56afea1330",
+    "screenshots/snap-pt-BR.png": "e153efc55e490180e53b7054cc1c69b363d307dbd207e6cd5eb4fb170e2ff2f3",
+    "screenshots/snap.png": "635f0460d5e453a0a31c0ba6b4bc640fb7a1c9f58f726ca08970f62e082b6def",
+    "screenshots/switcher-pt-BR.png": "8e31425a649f312ed771ccb1254e20c8ee4c1cca5f8b9e3cd6e08b55431a318c",
+    "screenshots/switcher.png": "f88e3385c24d27784e9a7342ed24a5aa28614df9344deab9622428e7d9d290dc"
+  }
+}
