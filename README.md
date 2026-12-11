@@ -157,6 +157,10 @@ You still grant Accessibility and Screen Recording on first launch — macOS ask
 moves windows between Spaces. [PERMISSIONS.md](docs/PERMISSIONS.md) explains what each one is used
 for.
 
+Releases are signed but not notarized by Apple (there is no paid developer account behind this
+project yet), so Gatekeeper asks once: Control-click AltSpace in Applications and choose **Open**.
+On macOS 15 or later, allow it in System Settings › Privacy & Security › **Open Anyway**.
+
 ### From source
 
 ```sh
