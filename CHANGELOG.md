@@ -7,6 +7,18 @@ release start with its section below, followed by the list of merged pull reques
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Fixed
+
+- The disk image opens with a double-click again. It is now only signed when the identity is a
+  `Developer ID Application` (signing it with the self-signed certificate made Gatekeeper refuse to
+  mount it, so the app inside could not even be approved). The app keeps its signature.
+- Installing without any Gatekeeper prompt: `curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash`
+  downloads the release, checks its signature and installs it into Applications.
+- The README and the site say what to do when macOS blocks the first launch (Settings › Privacy &
+  Security › Open Anyway, or `xattr -dr com.apple.quarantine /Applications/AltSpace.app`).
+
 ## [0.1.0]
 
 The first public release. It collects everything built during development (see the history at the

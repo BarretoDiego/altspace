@@ -194,3 +194,11 @@ a { color: var(--link); text-underline-offset: 0.18em; }
   .meta { flex-direction: column; gap: 2px; }
   .meta span + span::before { display: none; }
 }
+
+/* Terminal install: same card rhythm as the steps, monospaced only for the command. */
+.quick { margin-top: 30px; padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--shot-bg); }
+.quick-t { margin: 0 0 10px; font: 650 17px/1.3 var(--display); }
+.quick pre { margin: 0 0 10px; padding: 12px 14px; overflow-x: auto; border-radius: 8px; background: var(--night); }
+.quick code { font: 500 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8eefc; }
+.quick-d { margin: 0; color: var(--muted); font-size: 15px; }
+.quick-d code, .steps code { font: 500 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 5px; border-radius: 5px; background: var(--shot-bg); }

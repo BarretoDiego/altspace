@@ -158,8 +158,19 @@ moves windows between Spaces. [PERMISSIONS.md](docs/PERMISSIONS.md) explains wha
 for.
 
 Releases are signed but not notarized by Apple (there is no paid developer account behind this
-project yet), so Gatekeeper asks once: Control-click AltSpace in Applications and choose **Open**.
-On macOS 15 or later, allow it in System Settings › Privacy & Security › **Open Anyway**.
+project yet), so macOS blocks the first launch. Allow it in System Settings › Privacy & Security ›
+**Open Anyway**, or clear the flag from Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/AltSpace.app
+```
+
+**No prompt at all.** `curl` does not mark the file as coming from the internet, so this installs
+and opens with nothing to approve:
+
+```sh
+curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash
+```
 
 ### From source
 

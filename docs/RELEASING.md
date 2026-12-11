@@ -24,8 +24,12 @@ The version comes from the latest `v*` tag; with no tag the first release is `0.
 | `update.json` | Release asset; Pages turns it into `appcast.xml` and `releases.json` |
 | `SHA256SUMS.txt` | Release asset |
 
-The DMG is illustrated (`resources/dmg/background*.png`), signed with the identity from the
-keychain, and notarized when the Apple secrets are set.
+The DMG is illustrated (`resources/dmg/background*.png`). The app inside is always signed; the
+image itself is signed only for a `Developer ID Application` identity, because a signed but
+un-notarized image is rejected by Gatekeeper and macOS then refuses to mount it at all. Without
+notarization the first launch of the app needs approval in System Settings › Privacy & Security,
+or the `install.sh` one-liner from the site, which downloads over `curl` and so never carries the
+quarantine flag.
 
 ## Secrets
 

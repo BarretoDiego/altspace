@@ -9,7 +9,10 @@
 #
 # Environment (optional):
 #   NOTARIZED=1      use the background without the "not notarized" first-launch hint
-#   SIGN_IDENTITY    sign the image too (needed for notarizing it; skipped for "-"/unset)
+#   SIGN_IDENTITY    sign the image too, only when it is a Developer ID (notarization needs it).
+#                    A self-signed image is left unsigned on purpose: Gatekeeper rejects a signed
+#                    but un-notarized disk image and macOS then refuses to mount it, so the person
+#                    could not even reach the app to approve it. The app inside is always signed.
 #   DMGBUILD         a dmgbuild executable; otherwise one from PATH, or a pinned copy installed
 #                    into DMG_VENV (default /tmp/altspace-dmg-venv)
 set -euo pipefail
@@ -49,12 +52,10 @@ rm -f "$OUT"
     -D volume_icon=resources/AppIcon.icns \
     "$VOLUME_NAME" "$OUT"
 
-if [ -n "${SIGN_IDENTITY:-}" ] && [ "$SIGN_IDENTITY" != "-" ]; then
+if [[ "${SIGN_IDENTITY:-}" == "Developer ID Application"* ]]; then
     KEYCHAIN_FLAGS=()
     if [ -n "${SIGN_KEYCHAIN:-}" ]; then KEYCHAIN_FLAGS=(--keychain "$SIGN_KEYCHAIN"); fi
-    TIMESTAMP=--timestamp=none
-    if [[ "$SIGN_IDENTITY" == "Developer ID Application"* ]]; then TIMESTAMP=--timestamp; fi
-    codesign --force --sign "$SIGN_IDENTITY" $TIMESTAMP ${KEYCHAIN_FLAGS[@]+"${KEYCHAIN_FLAGS[@]}"} "$OUT"
+    codesign --force --sign "$SIGN_IDENTITY" --timestamp ${KEYCHAIN_FLAGS[@]+"${KEYCHAIN_FLAGS[@]}"} "$OUT"
 fi
 
 hdiutil verify "$OUT" >/dev/null

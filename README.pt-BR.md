@@ -159,9 +159,19 @@ o macOS pede para todo app que move janelas entre Espaços.
 [PERMISSIONS.md](docs/PERMISSIONS.md) explica para que serve cada uma.
 
 As releases são assinadas, mas não notarizadas pela Apple (o projeto ainda não tem conta de
-desenvolvedor paga), então o Gatekeeper pergunta uma vez: clique com o botão direito no AltSpace em
-Aplicativos e escolha **Abrir**. No macOS 15 ou mais novo, libere em Ajustes do Sistema ›
-Privacidade e Segurança › **Abrir Mesmo Assim**.
+desenvolvedor paga), então o macOS bloqueia a primeira abertura. Libere em Ajustes do Sistema ›
+Privacidade e Segurança › **Abrir Mesmo Assim**, ou limpe a marca pelo Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/AltSpace.app
+```
+
+**Sem aviso nenhum.** O `curl` não marca o arquivo como vindo da internet, então isto instala e abre
+sem nada para aprovar:
+
+```sh
+curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash
+```
 
 ### A partir do código
 

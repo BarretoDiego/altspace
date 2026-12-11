@@ -156,7 +156,7 @@
           <ol class="steps">
             <li>
               <h3 data-i18n="install.1.t">Open the disk image</h3>
-              <p data-i18n="install.1.d">Download AltSpace.dmg and double-click it.</p>
+              <p data-i18n="install.1.d">Download AltSpace.dmg and double-click it. In a hurry? The Terminal one-liner below installs without the Gatekeeper prompt.</p>
             </li>
             <li>
               <h3 data-i18n="install.2.t">Drag AltSpace to Applications</h3>
@@ -164,13 +164,18 @@
             </li>
             <li>
               <h3 data-i18n="install.3.t">Open it the first time</h3>
-              <p data-i18n="install.3.d">While releases are not notarized, macOS asks before opening an app from the internet. Control-click AltSpace in Applications and choose Open. On macOS 15 or later, open System Settings › Privacy &amp; Security and click Open Anyway.</p>
+              <p data-i18n="install.3.d">Releases are signed, but not notarized by Apple yet, so macOS blocks the first launch. Open System Settings › Privacy &amp; Security, find AltSpace and click Open Anyway. The same thing from Terminal: <code>xattr -dr com.apple.quarantine /Applications/AltSpace.app</code>. After that first launch, nothing asks again.</p>
             </li>
             <li>
               <h3 data-i18n="install.4.t">Grant two permissions</h3>
               <p data-i18n="install.4.d">The setup window walks you through Accessibility (shortcuts and moving windows) and Screen Recording (live previews). Without Screen Recording, cards show app icons and nothing breaks.</p>
             </li>
           </ol>
+          <div class="quick">
+            <p class="quick-t" data-i18n="install.term.t">No prompt at all: install from Terminal</p>
+            <pre><code>curl -fsSL https://barretodiego.github.io/altspace/install.sh | bash</code></pre>
+            <p class="quick-d" data-i18n="install.term.d">Downloads the latest release the way the browser does not (so macOS never marks it as coming from the internet), checks its signature and copies it to Applications.</p>
+          </div>
         </div>
         <aside class="updates" aria-labelledby="updates-title">
           <h2 id="updates-title" data-i18n="updates.title">Updates arrive by themselves</h2>
