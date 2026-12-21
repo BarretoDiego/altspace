@@ -8,7 +8,7 @@ let package = Package(
         // Auto-update (MIT, GPL-compatible; see CREDITS.md). Pinned exactly: build.sh embeds the
         // framework and re-signs its helpers, and the release workflow uses the sign_update tool
         // that ships in the same package artifact, so one bump here updates all three.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
     ],
     targets: [
         .executableTarget(
